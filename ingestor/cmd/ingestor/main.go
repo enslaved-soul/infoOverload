@@ -31,6 +31,25 @@ type Event struct {
 
 var ch = make(chan Event, 1000)
 
+func ensureSchema(conn driver.Conn) error {
+	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+	defer cancel()
+	return conn.Exec(ctx, `
+		CREATE TABLE IF NOT EXISTS events (
+			event_id    String,
+			event_type  LowCardinality(String),
+			event_name  LowCardinality(String),
+			ts          DateTime64(3, 'UTC'),
+			user_id     String,
+			anon_id     String,
+			session_id  String,
+			props       String
+		) ENGINE = MergeTree
+		PARTITION BY toDate(ts)
+		ORDER BY (event_name, ts)
+	`)
+}
+
 func handleEvents(w http.ResponseWriter, r *http.Request) {
 	var ev Event
 	if err := json.NewDecoder(r.Body).Decode(&ev); err != nil {
@@ -51,7 +70,7 @@ func handleEvents(w http.ResponseWriter, r *http.Request) {
 	}
 }
 
-func consumeEvents() {
+func consumeEvents(conn driver.Conn) {
 	buffer := make([]Event, 0, 1000)
 	ticker := time.NewTicker(5 * time.Second) // to remember, will put this in env file so user can balance between cost and level of staleness
 	defer ticker.Stop()
@@ -60,12 +79,12 @@ func consumeEvents() {
 		case ev := <-ch:
 			buffer = append(buffer, ev)
 			if len(buffer) >= 1000 {
-				flushEvents(buffer)
+				flushEvents(conn, buffer)
 				buffer = buffer[:0]
 			}
 		case <-ticker.C:
 			if len(buffer) > 0 {
-				flushEvents(buffer)
+				flushEvents(conn, buffer)
 				fmt.Print("FLushed using ticker")
 				buffer = buffer[:0]
 			}
@@ -74,9 +93,42 @@ func consumeEvents() {
 	}
 }
 
-func flushEvents(buffer []Event) {
-	length := len(buffer)
-	fmt.Print(length)
+func flushEvents(conn driver.Conn, buffer []Event) error {
+	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+	defer cancel()
+
+	batch, err := conn.PrepareBatch(ctx, "INSERT INTO events (event_id, event_type, event_name, ts, user_id, anon_id, session_id, props)")
+	if err != nil {
+		return err
+	}
+	defer batch.Close()
+
+	for _, ev := range buffer {
+		ts := ev.TimeStamp
+		if ts.IsZero() {
+			ts = time.Now().UTC()
+		}
+
+		props := "{}"
+		if len(ev.Props) > 0 {
+			props = string(ev.Props)
+		}
+
+		if err := batch.Append(
+			ev.EventID,
+			ev.EventType,
+			ev.EventName,
+			ts,
+			ev.UserID,
+			ev.AnonID,
+			ev.SessionID,
+			props,
+		); err != nil {
+			return err
+		}
+	}
+	
+	return batch.Send()
 }
 
 func dbConnect(addr string) (driver.Conn, error) {
@@ -103,10 +155,13 @@ func main() {
 	dbAddr := fmt.Sprintf("localhost:%d", dbPort)
 	mux := http.NewServeMux()
 	conn, err := dbConnect(dbAddr)
+	if err := ensureSchema(conn); err != nil {
+		log.Fatal(err)
+	}
 	if err != nil { log.Fatal(err) }
 	defer conn.Close()
 	mux.HandleFunc("POST /v1/event", handleEvents)
-	go consumeEvents()
+	go consumeEvents(conn)
 	log.Printf("listening on %s", addr)
 	if err := http.ListenAndServe(addr, mux); err != nil {
 		log.Fatal(err)
