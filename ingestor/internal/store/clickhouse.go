@@ -2,6 +2,7 @@ package store
 
 import (
 	"context"
+	"errors"
 	"log"
 	"time"
 
@@ -14,27 +15,47 @@ import (
 func EnsureSchema(conn driver.Conn) error {
 	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
 	defer cancel()
-	return conn.Exec(ctx, `
+	if err := conn.Exec(ctx, `
 		CREATE TABLE IF NOT EXISTS events (
-			event_id    String,
-			event_type  LowCardinality(String),
-			event_name  LowCardinality(String),
-			ts          DateTime64(3, 'UTC'),
-			user_id     String,
-			anon_id     String,
-			session_id  String,
-			props       String
+			project_id   LowCardinality(String),
+			event_id     String,
+			event_type   LowCardinality(String),
+			event_name   LowCardinality(String),
+			ts           DateTime64(3, 'UTC'),
+			user_id      String,
+			anon_id      String,
+			session_id   String,
+			platform     LowCardinality(String),
+			app_version  LowCardinality(String),
+			os_version   LowCardinality(String),
+			device_model LowCardinality(String),
+			props        String
 		) ENGINE = MergeTree
 		PARTITION BY toDate(ts)
-		ORDER BY (event_name, ts)
-	`)
+		ORDER BY (project_id, event_name, ts)
+	`); err != nil {
+		return err
+	}
+
+	// CREATE TABLE IF NOT EXISTS silently keeps a table created with an older schema.
+	var n uint64
+	if err := conn.QueryRow(ctx, `
+		SELECT count() FROM system.columns
+		WHERE database = currentDatabase() AND table = 'events' AND name = 'project_id'
+	`).Scan(&n); err != nil {
+		return err
+	}
+	if n == 0 {
+		return errors.New("events table has an outdated schema (no project_id column); drop it with `DROP TABLE events` and restart")
+	}
+	return nil
 }
 
 func FlushEvents(conn driver.Conn, buffer []event.Event) error {
 	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
 	defer cancel()
 
-	batch, err := conn.PrepareBatch(ctx, "INSERT INTO events (event_id, event_type, event_name, ts, user_id, anon_id, session_id, props)")
+	batch, err := conn.PrepareBatch(ctx, "INSERT INTO events (project_id, event_id, event_type, event_name, ts, user_id, anon_id, session_id, platform, app_version, os_version, device_model, props)")
 	if err != nil {
 		return err
 	}
@@ -52,6 +73,7 @@ func FlushEvents(conn driver.Conn, buffer []event.Event) error {
 		}
 
 		if err := batch.Append(
+			ev.ProjectID,
 			ev.EventID,
 			ev.EventType,
 			ev.EventName,
@@ -59,6 +81,10 @@ func FlushEvents(conn driver.Conn, buffer []event.Event) error {
 			ev.UserID,
 			ev.AnonID,
 			ev.SessionID,
+			ev.Context.Platform,
+			ev.Context.AppVersion,
+			ev.Context.OSVersion,
+			ev.Context.DeviceModel,
 			props,
 		); err != nil {
 			return err
@@ -68,10 +94,10 @@ func FlushEvents(conn driver.Conn, buffer []event.Event) error {
 	return batch.Send()
 }
 
-func DBConnect(addr string) (driver.Conn, error) {
+func DBConnect(addr, database, username, password string) (driver.Conn, error) {
 	conn, err := clickhouse.Open(&clickhouse.Options{
 		Addr:        []string{addr},
-		Auth:        clickhouse.Auth{Database: "default", Username: "default", Password: "dev"},
+		Auth:        clickhouse.Auth{Database: database, Username: username, Password: password},
 		DialTimeout: 5 * time.Second,
 	})
 	if err != nil {
@@ -80,6 +106,6 @@ func DBConnect(addr string) (driver.Conn, error) {
 	if err := conn.Ping(context.Background()); err != nil {
 		return nil, err
 	}
-	log.Printf("db connected on on %s", addr)
+	log.Printf("db connected on %s", addr)
 	return conn, nil
 }

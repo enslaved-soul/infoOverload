@@ -1,0 +1,94 @@
+package config
+
+import (
+	"fmt"
+	"os"
+	"strconv"
+	"strings"
+	"time"
+)
+
+type Config struct {
+	Addr               string
+	ClickHouseAddr     string
+	ClickHouseDB       string
+	ClickHouseUser     string
+	ClickHousePassword string
+	// WriteKeys maps write key to project id. Nil when INGESTOR_WRITE_KEYS is unset (dev mode).
+	WriteKeys     map[string]string
+	CORSOrigins   []string
+	QueueSize     int
+	BatchSize     int
+	FlushInterval time.Duration
+}
+
+func Load() (Config, error) {
+	cfg := Config{
+		Addr:               getenv("INGESTOR_ADDR", ":8082"),
+		ClickHouseAddr:     getenv("CLICKHOUSE_ADDR", "localhost:9001"),
+		ClickHouseDB:       getenv("CLICKHOUSE_DB", "default"),
+		ClickHouseUser:     getenv("CLICKHOUSE_USER", "default"),
+		ClickHousePassword: getenv("CLICKHOUSE_PASSWORD", "dev"),
+		CORSOrigins:        splitList(getenv("INGESTOR_CORS_ORIGINS", "*")),
+	}
+
+	var err error
+	if cfg.WriteKeys, err = parseWriteKeys(os.Getenv("INGESTOR_WRITE_KEYS")); err != nil {
+		return Config{}, err
+	}
+	if cfg.QueueSize, err = getint("INGESTOR_QUEUE_SIZE", 10000); err != nil {
+		return Config{}, err
+	}
+	if cfg.BatchSize, err = getint("INGESTOR_BATCH_SIZE", 1000); err != nil {
+		return Config{}, err
+	}
+	if cfg.FlushInterval, err = time.ParseDuration(getenv("INGESTOR_FLUSH_INTERVAL", "5s")); err != nil {
+		return Config{}, fmt.Errorf("INGESTOR_FLUSH_INTERVAL: %w", err)
+	}
+	return cfg, nil
+}
+
+// parseWriteKeys parses "key1:project1,key2:project2".
+func parseWriteKeys(s string) (map[string]string, error) {
+	if strings.TrimSpace(s) == "" {
+		return nil, nil
+	}
+	keys := make(map[string]string)
+	for _, pair := range splitList(s) {
+		key, project, ok := strings.Cut(pair, ":")
+		if !ok || key == "" || project == "" {
+			return nil, fmt.Errorf("INGESTOR_WRITE_KEYS: invalid entry %q, expected key:project_id", pair)
+		}
+		keys[key] = project
+	}
+	return keys, nil
+}
+
+func getenv(name, fallback string) string {
+	if v := os.Getenv(name); v != "" {
+		return v
+	}
+	return fallback
+}
+
+func getint(name string, fallback int) (int, error) {
+	v := os.Getenv(name)
+	if v == "" {
+		return fallback, nil
+	}
+	n, err := strconv.Atoi(v)
+	if err != nil || n <= 0 {
+		return 0, fmt.Errorf("%s: must be a positive integer, got %q", name, v)
+	}
+	return n, nil
+}
+
+func splitList(s string) []string {
+	var out []string
+	for _, part := range strings.Split(s, ",") {
+		if part = strings.TrimSpace(part); part != "" {
+			out = append(out, part)
+		}
+	}
+	return out
+}
