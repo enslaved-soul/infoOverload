@@ -4,6 +4,8 @@ React Native SDK (iOS + Android) for infoOverload. Same event model as the web S
 
 ```sh
 npm i @infooverload/react-native @react-native-async-storage/async-storage
+# recommended: instant offline/online detection (without it the SDK still works, see "Offline" below)
+npm i @react-native-community/netinfo
 # recommended: gives event IDs real randomness on Hermes
 npm i react-native-get-random-values   # and `import "react-native-get-random-values"` first in index.js
 ```
@@ -37,10 +39,22 @@ React Navigation screen tracking:
 ## What it does for you
 
 - **App lifecycle events** (disable with `trackAppLifecycle: false`): `app_opened` on launch and on every return from the background (`from_background: true|false`), and `app_backgrounded`.
-- **Offline-safe.** Events are batched (20 events / 5 s by default), retried with backoff, and sent again immediately when the app returns to the foreground. Retries keep the same `event_id`, so the server deduplicates them.
-- **Survives being killed.** When the app goes to the background the unsent queue is saved to AsyncStorage and restored on next launch. A crash with no prior background transition can lose events from the last few seconds.
+- **Offline-safe** (details below). Events are batched (20 events / 5 s by default) and sent in the background; when there's no network they are stored on the device and sent when it returns.
+- **Survives being killed.** The unsent queue is saved to AsyncStorage when the app backgrounds and, while offline, as events happen. A crash while *online* can lose events from the last few seconds (they were only in memory).
 - **Context:** `platform` (`ios`/`android`), `os_version`, `app_version`, `device_model`. React Native exposes the Android model but not the iOS one; pass `deviceModel` (e.g. from `react-native-device-info`) to set it.
 - Sessions start after 30 minutes of inactivity (`sessionTimeout`).
+
+## Offline
+
+- **Going offline** is detected instantly from NetInfo (if installed) or from a send that gets no response (no network, DNS failure, server down). From that moment events are written to AsyncStorage (on the next tick, in small batches) and the SDK stops trying to send.
+- **Checking for the network.** While offline the SDK probes `GET <endpoint>/healthz` at 10 s, then 15 s, 22 s … up to once a minute, so it costs almost nothing. It also checks right away when NetInfo reports connectivity, when the app returns to the foreground, and when you call `flush()`.
+- **Coming back.** As soon as the probe or NetInfo says the network is back, stored events are sent, oldest first, in batches of up to 500. If the network turns out not to work (a captive portal), it goes straight back to offline mode.
+- **Limit.** The queue holds `maxQueueSize` events (1000 by default); beyond that the oldest are dropped. Raise it if users can be offline for long stretches.
+- Event timestamps are set when you call `track`, so events delivered hours later still land at the right time.
+
+## Performance
+
+`track()` does no I/O and no JSON work: it appends to an in-memory queue (about 1 µs in Node, measured). Storage is touched only while offline, in small coalesced writes, plus the session timestamp at most every 15 s. Sending is batched, asynchronous and off the UI path. Loading a full stored queue at launch takes about 1 ms.
 
 ## Options
 
@@ -48,4 +62,4 @@ React Navigation screen tracking:
 
 ## Status
 
-Covered by unit tests (fake AsyncStorage / AppState / network) and a Node end-to-end run against the real gateway, ClickHouse and query API. It has **not yet been run inside a real React Native app**, so try it in a dev build before relying on it.
+Covered by unit tests (fake AsyncStorage / AppState / NetInfo / network) and Node end-to-end runs against the real gateway, ClickHouse and query API, including stopping the gateway mid-session and restarting it. It has **not yet been run inside a real React Native app**, so try it in a dev build before relying on it.

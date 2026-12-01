@@ -1,4 +1,4 @@
-import { MemoryStorage, STORAGE_KEYS, type Props, type Transport } from "@infooverload/core";
+import { MemoryStorage, queueStorageKeys, STORAGE_KEYS, type Connectivity, type Props, type Transport } from "@infooverload/core";
 import { RNClient, type AppStateLike, type RNConfig } from "./client";
 import type { PlatformLike } from "./context";
 import { HydratedStorage, type AsyncKV } from "./storage";
@@ -8,6 +8,8 @@ export interface NativeModules {
   AppState: AppStateLike;
   /** Resolves the app's AsyncStorage, or null when it isn't installed. */
   defaultStorage?: () => AsyncKV | null;
+  /** Resolves NetInfo-based connectivity, or null when @react-native-community/netinfo isn't installed. */
+  defaultConnectivity?: () => Connectivity | null;
   /** Test hook. */
   transport?: Transport;
 }
@@ -33,12 +35,22 @@ export function createSDK(native: NativeModules) {
     const kv = config.storage ?? native.defaultStorage?.() ?? null;
     let storage;
     if (kv) {
-      storage = await HydratedStorage.create(kv, Object.values(STORAGE_KEYS));
+      // The stored event queue lives in numbered segments listed by an index, so load the index first, then those.
+      const { queue: queuePrefix, ...rest } = STORAGE_KEYS;
+      storage = await HydratedStorage.create(kv, [...Object.values(rest), ...queueStorageKeys(queuePrefix, () => null)], (read) =>
+        queueStorageKeys(queuePrefix, read),
+      );
     } else {
       console.warn("[infoOverload] @react-native-async-storage/async-storage not found; identity and unsent events won't survive app restarts");
       storage = new MemoryStorage();
     }
-    const c = new RNClient(config, { storage, platform: native.Platform, appState: native.AppState, transport: native.transport });
+    const c = new RNClient(config, {
+      storage,
+      platform: native.Platform,
+      appState: native.AppState,
+      transport: native.transport,
+      connectivity: native.defaultConnectivity?.() ?? undefined,
+    });
     client = c;
     for (const fn of pending.splice(0)) fn(c);
     return c;

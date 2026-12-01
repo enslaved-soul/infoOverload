@@ -1,10 +1,19 @@
 import { AppState, Platform } from "react-native";
+import { netInfoConnectivity, type NetInfoLike } from "./connectivity";
 import { createSDK } from "./sdk";
 import type { AsyncKV } from "./storage";
 
 const sdk = createSDK({
   Platform,
   AppState,
+  defaultConnectivity: () => {
+    try {
+      const mod = require("@react-native-community/netinfo") as { default?: NetInfoLike } & NetInfoLike;
+      return netInfoConnectivity(mod.default ?? mod);
+    } catch {
+      return null; // optional: without it, outages are detected by failed sends and the periodic probe
+    }
+  },
   defaultStorage: () => {
     try {
       const mod = require("@react-native-async-storage/async-storage") as { default?: AsyncKV } & AsyncKV;

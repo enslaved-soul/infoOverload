@@ -1,5 +1,5 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
-import { batchUrl, FetchTransport } from "../src/transport";
+import { batchUrl, FetchTransport, httpProbe } from "../src/transport";
 import type { EventPayload } from "../src/types";
 
 const events = [{ event_id: "e1" }] as unknown as EventPayload[];
@@ -19,9 +19,37 @@ describe("FetchTransport", () => {
     expect(await new FetchTransport("http://x").send(events)).toBe(expected);
   });
 
-  it("retries on network errors", async () => {
+  it("reports no response at all (network down, DNS, server unreachable) as offline", async () => {
     stubFetch(async () => { throw new TypeError("Network request failed"); });
-    expect(await new FetchTransport("http://x").send(events)).toBe("retry");
+    expect(await new FetchTransport("http://x").send(events)).toBe("offline");
+  });
+
+  describe("httpProbe", () => {
+    it("is reachable on any HTTP response, even an error status", async () => {
+      stubFetch(async () => ({ ok: false, status: 503 }));
+      expect(await httpProbe("http://x/")()).toBe(true);
+    });
+
+    it("is unreachable when fetch rejects, and calls <endpoint>/healthz", async () => {
+      const f = stubFetch(async () => { throw new TypeError("offline"); });
+      expect(await httpProbe("http://x/")()).toBe(false);
+      expect(f.mock.calls[0]![0]).toBe("http://x/healthz");
+    });
+
+    it("gives up after the timeout", async () => {
+      vi.useFakeTimers();
+      vi.stubGlobal("fetch", (_u: string, init: RequestInit) => new Promise((_res, rej) => init.signal!.addEventListener("abort", () => rej(new Error("aborted")))));
+      const p = httpProbe("http://x", { timeoutMs: 1000 })();
+      await vi.advanceTimersByTimeAsync(1001);
+      expect(await p).toBe(false);
+      vi.useRealTimers();
+    });
+
+    it("uses no-cors when asked (cross-origin browser)", async () => {
+      const f = stubFetch(async () => ({ ok: true, status: 200 }));
+      await httpProbe("http://x", { opaque: true })();
+      expect(f.mock.calls[0]![1]).toMatchObject({ mode: "no-cors" });
+    });
   });
 
   it("sets keepalive only when a limit is configured and the body fits", async () => {

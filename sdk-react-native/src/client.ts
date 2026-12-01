@@ -1,4 +1,4 @@
-import { BaseClient, type Config, type Props, type Storage, type Transport } from "@infooverload/core";
+import { BaseClient, type Config, type Connectivity, type Props, type Storage, type Transport } from "@infooverload/core";
 import { reactNativeContext, type PlatformLike } from "./context";
 
 export interface AppStateLike {
@@ -18,6 +18,8 @@ export interface RNClientDeps {
   platform: PlatformLike;
   appState: AppStateLike;
   transport?: Transport;
+  /** NetInfo-backed connectivity, when @react-native-community/netinfo is installed. */
+  connectivity?: Connectivity;
 }
 
 export class RNClient extends BaseClient {
@@ -27,6 +29,7 @@ export class RNClient extends BaseClient {
     super(config, {
       storage: deps.storage,
       transport: deps.transport,
+      connectivity: deps.connectivity,
       context: reactNativeContext(deps.platform, config.appVersion ?? "", config.deviceModel),
     });
     this.attachLifecycle(deps.appState, config.trackAppLifecycle ?? true);
@@ -64,6 +67,7 @@ export class RNClient extends BaseClient {
           backgrounded = false;
           if (trackLifecycle) this.track("app_opened", { from_background: true });
           this.queue.resetBackoff(); // we may have been offline a while; don't wait out the retry timer
+          this.queue.checkConnection(); // and don't wait out the probe timer either
           void this.flush();
         }
         return;

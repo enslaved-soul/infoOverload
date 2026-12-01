@@ -18,19 +18,28 @@ export class HydratedStorage implements Storage {
 
   private constructor(private kv: AsyncKV) {}
 
-  static async create(kv: AsyncKV, keys: string[]): Promise<HydratedStorage> {
+  /**
+   * Loads `keys` into memory. `more` can name further keys once the first batch is readable, for data
+   * whose keys are listed in an index (the stored event queue).
+   */
+  static async create(kv: AsyncKV, keys: string[], more?: (read: (key: string) => string | null) => string[]): Promise<HydratedStorage> {
     const s = new HydratedStorage(kv);
+    await s.load(keys);
+    if (more) await s.load(more((k) => s.getItem(k)).filter((k) => !s.cache.has(k)));
+    return s;
+  }
+
+  private async load(keys: string[]): Promise<void> {
     await Promise.all(
       keys.map(async (k) => {
         try {
-          const v = await kv.getItem(k);
-          if (v !== null && v !== undefined) s.cache.set(k, v);
+          const v = await this.kv.getItem(k);
+          if (v !== null && v !== undefined) this.cache.set(k, v);
         } catch {
           // Unreadable key: behave as if it was never saved.
         }
       }),
     );
-    return s;
   }
 
   getItem(key: string): string | null {

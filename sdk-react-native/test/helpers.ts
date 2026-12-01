@@ -1,4 +1,4 @@
-import type { EventPayload, SendResult, Transport } from "@infooverload/core";
+import type { Connectivity, EventPayload, SendResult, Transport } from "@infooverload/core";
 import type { AppStateLike } from "../src/client";
 import type { AsyncKV } from "../src/storage";
 
@@ -33,3 +33,11 @@ export class FakeTransport implements Transport {
 
 export const IOS = { OS: "ios", Version: "17.4" };
 export const flushMicrotasks = () => new Promise<void>((r) => setTimeout(r, 0));
+
+export class FakeConnectivity implements Connectivity {
+  online: boolean | undefined = true;
+  private listeners = new Set<(o: boolean) => void>();
+  isOnline() { return this.online; }
+  subscribe(l: (o: boolean) => void) { this.listeners.add(l); return () => this.listeners.delete(l); }
+  set(o: boolean) { this.online = o; [...this.listeners].forEach((l) => l(o)); }
+}

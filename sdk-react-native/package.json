@@ -25,10 +25,12 @@
   "license": "MIT",
   "peerDependencies": {
     "@react-native-async-storage/async-storage": ">=1.17.0",
+    "@react-native-community/netinfo": ">=9.0.0",
     "react-native": ">=0.70.0"
   },
   "peerDependenciesMeta": {
-    "@react-native-async-storage/async-storage": { "optional": true }
+    "@react-native-async-storage/async-storage": { "optional": true },
+    "@react-native-community/netinfo": { "optional": true }
   },
   "devDependencies": {
     "@infooverload/core": "*",

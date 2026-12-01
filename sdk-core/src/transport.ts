@@ -1,4 +1,4 @@
-import type { EventPayload, SendResult, Transport } from "./types";
+import type { EventPayload, Probe, SendResult, Transport } from "./types";
 
 export function batchUrl(endpoint: string, writeKey: string): string {
   return `${endpoint.replace(/\/+$/, "")}/v1/batch?write_key=${encodeURIComponent(writeKey)}`;
@@ -38,10 +38,34 @@ export class FetchTransport implements Transport {
         ...(limit !== undefined ? { keepalive: byteLength(body) < limit } : {}),
       });
     } catch {
-      return "retry";
+      return "offline"; // fetch only rejects when no HTTP response came back at all
     }
     if (res.ok) return "ok";
     if (res.status === 429 || res.status >= 500) return "retry";
     return "drop";
   }
+}
+
+export interface ProbeOptions {
+  /** Cross-origin browser requests: use no-cors so a missing CORS header can't make a healthy server look down. */
+  opaque?: boolean;
+  timeoutMs?: number;
+}
+
+/** GET <endpoint>/healthz. Any HTTP response means the network and server are reachable; only silence counts as offline. */
+export function httpProbe(endpoint: string, opts: ProbeOptions = {}): Probe {
+  const url = `${endpoint.replace(/\/+$/, "")}/healthz`;
+  const timeoutMs = opts.timeoutMs ?? 5000;
+  return async () => {
+    const ctl = typeof AbortController !== "undefined" ? new AbortController() : undefined;
+    const timer = ctl ? setTimeout(() => ctl.abort(), timeoutMs) : undefined;
+    try {
+      await fetch(url, { method: "GET", cache: "no-store", signal: ctl?.signal, ...(opts.opaque ? { mode: "no-cors" as const } : {}) });
+      return true;
+    } catch {
+      return false;
+    } finally {
+      if (timer !== undefined) clearTimeout(timer);
+    }
+  };
 }

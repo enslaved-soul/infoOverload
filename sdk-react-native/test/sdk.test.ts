@@ -1,7 +1,15 @@
-import { STORAGE_KEYS, type EventPayload } from "@infooverload/core";
+import { QueueStore, STORAGE_KEYS, type EventPayload } from "@infooverload/core";
 import { describe, expect, it, vi } from "vitest";
 import { createSDK } from "../src/sdk";
 import { FakeAppState, FakeAsyncKV, FakeTransport, IOS, flushMicrotasks } from "./helpers";
+
+/** Sync view over the fake AsyncStorage contents, so tests can read what the SDK persisted. */
+class MapStorage {
+  constructor(private m: Map<string, string>) {}
+  getItem(k: string) { return this.m.get(k) ?? null; }
+  setItem(k: string, v: string) { this.m.set(k, v); }
+  removeItem(k: string) { this.m.delete(k); }
+}
 
 const cfg = { writeKey: "wk_test", endpoint: "http://localhost:8082", batchSize: 1000, appVersion: "3.1.0" };
 
@@ -57,7 +65,7 @@ describe("React Native SDK", () => {
     appState.emit("background");
     await flushMicrotasks();
 
-    const stored = JSON.parse(kv.data.get(STORAGE_KEYS.queue)!) as EventPayload[];
+    const stored = new QueueStore(new MapStorage(kv.data), STORAGE_KEYS.queue).load();
     expect(names(stored)).toEqual(["last_action"]);
     expect(transport.sent).toHaveLength(0);
   });

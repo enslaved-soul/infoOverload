@@ -1,4 +1,5 @@
 import { BaseClient, type Config, type Props, type Storage, type Transport } from "@infooverload/core";
+import { browserConnectivity } from "./connectivity";
 import { browserContext, pageProps } from "./context";
 import { browserStorage } from "./storage";
 import { KEEPALIVE_LIMIT_BYTES, sendBeacon } from "./transport";
@@ -17,6 +18,8 @@ export class Client extends BaseClient {
       transport: deps.transport,
       context: browserContext(config.appVersion ?? ""),
       keepaliveLimitBytes: KEEPALIVE_LIMIT_BYTES,
+      connectivity: browserConnectivity(),
+      probeOpaque: true,
     });
     this.attachLifecycle();
   }
@@ -36,10 +39,17 @@ export class Client extends BaseClient {
     if (typeof window === "undefined" || typeof document === "undefined") return;
 
     const onHide = () => {
+      // Offline: a beacon would be accepted by the browser and then lost. The events are already stored
+      // (or are saved now) and go out when the network is back, on this or a later visit.
+      if (this.queue.isOffline || navigator.onLine === false) {
+        this.queue.persist();
+        return;
+      }
       const unsent = this.queue.takeUnsent();
       if (unsent.length === 0) return;
-      const failed = sendBeacon(this.url, unsent);
-      if (failed.length > 0) this.queue.restore(failed);
+      const failed = new Set(sendBeacon(this.url, unsent));
+      this.queue.acknowledge(unsent.filter((e) => !failed.has(e)));
+      if (failed.size > 0) this.queue.restore([...failed]);
     };
     const onVisibility = () => {
       if (document.visibilityState === "hidden") onHide();

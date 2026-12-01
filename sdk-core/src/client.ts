@@ -1,8 +1,8 @@
 import { EventQueue } from "./queue";
 import { SessionManager } from "./session";
 import { STORAGE_KEYS } from "./storage";
-import { batchUrl, FetchTransport } from "./transport";
-import type { Config, EventContext, EventType, Props, Storage, Transport } from "./types";
+import { batchUrl, FetchTransport, httpProbe } from "./transport";
+import type { Config, Connectivity, EventContext, EventType, Probe, Props, Storage, Transport } from "./types";
 import { uuid } from "./uuid";
 
 export interface BaseClientDeps {
@@ -14,6 +14,12 @@ export interface BaseClientDeps {
   transport?: Transport;
   /** See FetchTransportOptions.keepaliveLimitBytes. */
   keepaliveLimitBytes?: number;
+  /** Device connectivity signal (online/offline events, NetInfo). Optional; sends and probes detect outages without it. */
+  connectivity?: Connectivity;
+  /** Override the offline reachability probe (tests). Defaults to GET <endpoint>/healthz. */
+  probe?: Probe;
+  /** Probe with no-cors, for cross-origin browser requests. */
+  probeOpaque?: boolean;
 }
 
 /**
@@ -51,6 +57,8 @@ export class BaseClient {
       storage: this.storage,
       storageKey: STORAGE_KEYS.queue,
       log: this.debug ? (...args) => console.log("[infoOverload]", ...args) : undefined,
+      connectivity: deps.connectivity,
+      probe: deps.probe ?? httpProbe(config.endpoint, { opaque: deps.probeOpaque }),
     });
     this.queue.start();
   }

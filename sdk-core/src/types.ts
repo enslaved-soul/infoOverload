@@ -41,7 +41,12 @@ export interface Config {
   debug?: boolean;
 }
 
-export type SendResult = "ok" | "retry" | "drop";
+/**
+ * ok: accepted. drop: rejected for good (bad key, malformed). retry: reachable but not accepted right now
+ * (5xx, 429), back off. offline: no response at all (no network, DNS, server down), so store events and
+ * wait for connectivity.
+ */
+export type SendResult = "ok" | "retry" | "drop" | "offline";
 
 export interface Transport {
   send(events: EventPayload[]): Promise<SendResult>;
@@ -53,3 +58,14 @@ export interface Storage {
   setItem(key: string, value: string): void;
   removeItem(key: string): void;
 }
+
+/** Device connectivity signal (browser online/offline events, React Native NetInfo). */
+export interface Connectivity {
+  /** Current state, or undefined when not known yet. */
+  isOnline(): boolean | undefined;
+  /** Calls back on every change. "online" is a hint (a captive portal still says online); sending or probing confirms. */
+  subscribe(listener: (online: boolean) => void): () => void;
+}
+
+/** Cheap reachability check used while offline; resolves true once the ingestor answers. */
+export type Probe = () => Promise<boolean>;
