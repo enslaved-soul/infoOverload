@@ -14,7 +14,8 @@
 
     <script src="../dist/index.global.js"></script>
     <script>
-      InfoOverload.init({ writeKey: "dev", endpoint: "http://localhost:8082", appVersion: "example", debug: true });
+      // Replace with a write key from the dashboard: Settings → API keys.
+      InfoOverload.init({ writeKey: "wk_REPLACE_ME", endpoint: "http://localhost:8082", appVersion: "example", debug: true });
       InfoOverload.page();
 
       document.getElementById("track").onclick = () => InfoOverload.track("button_clicked", { button: "demo" });

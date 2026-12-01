@@ -12,7 +12,9 @@ import (
 
 	"github.com/enslaved-soul/infoOverload/ingestor/internal/api"
 	"github.com/enslaved-soul/infoOverload/ingestor/internal/config"
+	"github.com/enslaved-soul/infoOverload/ingestor/internal/keys"
 	"github.com/enslaved-soul/infoOverload/ingestor/internal/queue"
+	"github.com/enslaved-soul/infoOverload/ingestor/internal/store"
 )
 
 func main() {
@@ -27,20 +29,33 @@ func main() {
 	}
 	defer publisher.Close()
 
-	if cfg.WriteKeys == nil {
-		log.Print("WARNING: INGESTOR_WRITE_KEYS is not set; accepting any write key and using it as the project id")
+	conn, err := store.DBConnect(cfg.ClickHouseAddr, cfg.ClickHouseDB, cfg.ClickHouseUser, cfg.ClickHousePassword)
+	if err != nil {
+		log.Fatal(err)
 	}
+	defer conn.Close()
+
+	resolver := keys.NewResolver(conn, cfg.WriteKeys)
+	initCtx, cancelInit := context.WithTimeout(context.Background(), 15*time.Second)
+	if err := resolver.EnsureSchema(initCtx); err != nil {
+		log.Fatalf("api_keys schema: %v", err)
+	}
+	if err := resolver.Refresh(initCtx); err != nil {
+		log.Fatalf("load write keys: %v", err)
+	}
+	cancelInit()
+
+	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
+	defer stop()
+	go resolver.Run(ctx)
 
 	mux := http.NewServeMux()
-	api.NewHandler(publisher, cfg.WriteKeys).Register(mux)
+	api.NewHandler(publisher, resolver).Register(mux)
 	srv := &http.Server{
 		Addr:              cfg.Addr,
 		Handler:           api.CORS(cfg.CORSOrigins, mux),
 		ReadHeaderTimeout: 5 * time.Second,
 	}
-
-	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
-	defer stop()
 
 	go func() {
 		log.Printf("ingest-api listening on %s (topic=%s brokers=%v)", cfg.Addr, cfg.KafkaTopic, cfg.KafkaBrokers)

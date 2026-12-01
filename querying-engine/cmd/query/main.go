@@ -2,6 +2,8 @@ package main
 
 import (
 	"context"
+	"crypto/rand"
+	"encoding/hex"
 	"errors"
 	"log"
 	"net/http"
@@ -11,7 +13,9 @@ import (
 	"time"
 
 	"github.com/enslaved-soul/infoOverload/querying-engine/internal/api"
+	"github.com/enslaved-soul/infoOverload/querying-engine/internal/auth"
 	"github.com/enslaved-soul/infoOverload/querying-engine/internal/config"
+	"github.com/enslaved-soul/infoOverload/querying-engine/internal/meta"
 	"github.com/enslaved-soul/infoOverload/querying-engine/internal/store"
 )
 
@@ -27,12 +31,31 @@ func main() {
 	}
 	defer conn.Close()
 
-	if cfg.ReadKeys == nil {
-		log.Print("WARNING: QUERY_READ_KEYS is not set; accepting any read key and using it as the project id")
+	store := meta.New(conn)
+	initCtx, cancelInit := context.WithTimeout(context.Background(), 30*time.Second)
+	if err := store.EnsureSchema(initCtx); err != nil {
+		log.Fatalf("meta schema: %v", err)
+	}
+	if created, p, wk, rk, err := store.Bootstrap(initCtx); err != nil {
+		log.Fatalf("bootstrap: %v", err)
+	} else if created {
+		log.Printf("created default project %s (%s)", p.ID, p.Name)
+		log.Printf("  write key: %s", wk.Key)
+		log.Printf("  read key:  %s", rk.Key)
+	}
+	cancelInit()
+
+	password := cfg.AdminPassword
+	if password == "" {
+		b := make([]byte, 9)
+		_, _ = rand.Read(b)
+		password = hex.EncodeToString(b)
+		log.Printf("WARNING: ADMIN_PASSWORD is not set; generated a temporary dashboard password: %s", password)
+		log.Print("         set ADMIN_PASSWORD so it is stable across restarts and replicas")
 	}
 
 	mux := http.NewServeMux()
-	api.NewHandler(conn, cfg.ReadKeys).Register(mux)
+	api.NewHandler(conn, store, cfg.ReadKeys, auth.New(password, cfg.AdminSecret)).Register(mux)
 	srv := &http.Server{
 		Addr:              cfg.Addr,
 		Handler:           api.CORS(cfg.CORSOrigins, mux),

@@ -1,0 +1,27 @@
+import type { FunnelStep, Report, RetentionCohort, TrendsResult } from "../types";
+import { isRunnable } from "../api";
+import { FunnelChart, RetentionGrid, TrendChart } from "./Charts";
+import { useReport } from "./useReport";
+
+export function ReportView({ project, report, run, compact }: { project: string; report: Report; run?: number; compact?: boolean }) {
+  const s = useReport<unknown>(project, report, run);
+  if (!isRunnable(report)) return <div className="empty">Choose the events to run this report.</div>;
+  if (s.error) return <div className="empty error">{s.error}</div>;
+  if (!s.data) return <div className="empty">{s.loading ? "Loading…" : ""}</div>;
+  return (
+    <div style={{ opacity: s.loading ? 0.55 : 1, transition: "opacity .15s" }}>
+      {report.type === "trends" && <TrendChart data={s.data as TrendsResult} granularity={report.trends.granularity} compact={compact} />}
+      {report.type === "funnel" && <FunnelChart steps={s.data as FunnelStep[]} />}
+      {report.type === "retention" && <RetentionGrid cohorts={s.data as RetentionCohort[]} period={report.retention.period} />}
+    </div>
+  );
+}
+
+export function reportTitle(r: Report): string {
+  if (r.type === "trends") {
+    const t = r.trends;
+    return `${t.measure === "unique_users" ? "Unique users" : "Total"} · ${t.event || "all events"}${t.group_by ? ` by ${t.group_by.replace("props.", "")}` : ""}`;
+  }
+  if (r.type === "funnel") return `Funnel · ${r.funnel.steps.filter(Boolean).join(" → ")}`;
+  return `Retention · ${r.retention.start_event} → ${r.retention.return_event}`;
+}

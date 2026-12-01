@@ -1,0 +1,184 @@
+package api
+
+import (
+	"context"
+	"encoding/json"
+	"errors"
+	"log"
+	"net/http"
+	"strings"
+	"time"
+
+	"github.com/enslaved-soul/infoOverload/querying-engine/internal/meta"
+)
+
+func (h *Handler) adminCtx(r *http.Request) (context.Context, context.CancelFunc) {
+	return context.WithTimeout(r.Context(), 10*time.Second)
+}
+
+func (h *Handler) adminFail(w http.ResponseWriter, err error) {
+	if errors.Is(err, meta.ErrNotFound) {
+		http.Error(w, "not found", http.StatusNotFound)
+		return
+	}
+	log.Printf("admin request failed: %v", err)
+	http.Error(w, "internal error", http.StatusInternalServerError)
+}
+
+func decode(w http.ResponseWriter, r *http.Request, v any) bool {
+	if err := json.NewDecoder(http.MaxBytesReader(w, r.Body, 1<<20)).Decode(v); err != nil {
+		http.Error(w, "invalid JSON body", http.StatusBadRequest)
+		return false
+	}
+	return true
+}
+
+func (h *Handler) handleListProjects(w http.ResponseWriter, r *http.Request) {
+	ctx, cancel := h.adminCtx(r)
+	defer cancel()
+	ps, err := h.meta.Projects(ctx)
+	if err != nil {
+		h.adminFail(w, err)
+		return
+	}
+	writeJSON(w, map[string]any{"projects": ps})
+}
+
+func (h *Handler) handleCreateProject(w http.ResponseWriter, r *http.Request) {
+	var body struct {
+		Name string `json:"name"`
+	}
+	if !decode(w, r, &body) {
+		return
+	}
+	name := strings.TrimSpace(body.Name)
+	if name == "" || len(name) > 100 {
+		http.Error(w, "name is required (max 100 chars)", http.StatusBadRequest)
+		return
+	}
+	ctx, cancel := h.adminCtx(r)
+	defer cancel()
+	p, err := h.meta.CreateProject(ctx, name)
+	if err != nil {
+		h.adminFail(w, err)
+		return
+	}
+	// Every project starts with one write key and one read key.
+	_, err = h.meta.CreateKey(ctx, p.ID, "write", "default")
+	if err == nil {
+		_, err = h.meta.CreateKey(ctx, p.ID, "read", "default")
+	}
+	if err != nil {
+		h.adminFail(w, err)
+		return
+	}
+	writeJSON(w, p)
+}
+
+func (h *Handler) handleListKeys(w http.ResponseWriter, r *http.Request) {
+	ctx, cancel := h.adminCtx(r)
+	defer cancel()
+	ks, err := h.meta.Keys(ctx, r.PathValue("id"))
+	if err != nil {
+		h.adminFail(w, err)
+		return
+	}
+	writeJSON(w, map[string]any{"keys": ks})
+}
+
+func (h *Handler) handleCreateKey(w http.ResponseWriter, r *http.Request) {
+	var body struct {
+		Kind string `json:"kind"`
+		Name string `json:"name"`
+	}
+	if !decode(w, r, &body) {
+		return
+	}
+	if body.Kind != "write" && body.Kind != "read" {
+		http.Error(w, "kind must be write or read", http.StatusBadRequest)
+		return
+	}
+	ctx, cancel := h.adminCtx(r)
+	defer cancel()
+	k, err := h.meta.CreateKey(ctx, r.PathValue("id"), body.Kind, strings.TrimSpace(body.Name))
+	if err != nil {
+		h.adminFail(w, err)
+		return
+	}
+	writeJSON(w, k)
+}
+
+func (h *Handler) handleRevokeKey(w http.ResponseWriter, r *http.Request) {
+	ctx, cancel := h.adminCtx(r)
+	defer cancel()
+	if err := h.meta.RevokeKey(ctx, r.PathValue("key")); err != nil {
+		h.adminFail(w, err)
+		return
+	}
+	w.WriteHeader(http.StatusNoContent)
+}
+
+func (h *Handler) handleListDashboards(w http.ResponseWriter, r *http.Request) {
+	ctx, cancel := h.adminCtx(r)
+	defer cancel()
+	ds, err := h.meta.Dashboards(ctx, r.PathValue("id"))
+	if err != nil {
+		h.adminFail(w, err)
+		return
+	}
+	writeJSON(w, map[string]any{"dashboards": ds})
+}
+
+func (h *Handler) handleCreateDashboard(w http.ResponseWriter, r *http.Request) {
+	var body struct {
+		Name string `json:"name"`
+	}
+	if !decode(w, r, &body) {
+		return
+	}
+	name := strings.TrimSpace(body.Name)
+	if name == "" || len(name) > 100 {
+		http.Error(w, "name is required (max 100 chars)", http.StatusBadRequest)
+		return
+	}
+	ctx, cancel := h.adminCtx(r)
+	defer cancel()
+	d, err := h.meta.CreateDashboard(ctx, r.PathValue("id"), name)
+	if err != nil {
+		h.adminFail(w, err)
+		return
+	}
+	writeJSON(w, d)
+}
+
+func (h *Handler) handleUpdateDashboard(w http.ResponseWriter, r *http.Request) {
+	var body struct {
+		Name  string          `json:"name"`
+		Items json.RawMessage `json:"items"`
+	}
+	if !decode(w, r, &body) {
+		return
+	}
+	if body.Items != nil && !json.Valid(body.Items) {
+		http.Error(w, "items must be JSON", http.StatusBadRequest)
+		return
+	}
+	ctx, cancel := h.adminCtx(r)
+	defer cancel()
+	d, err := h.meta.UpdateDashboard(ctx, r.PathValue("id"), strings.TrimSpace(body.Name), body.Items)
+	if err != nil {
+		h.adminFail(w, err)
+		return
+	}
+	writeJSON(w, d)
+}
+
+func (h *Handler) handleDeleteDashboard(w http.ResponseWriter, r *http.Request) {
+	ctx, cancel := h.adminCtx(r)
+	defer cancel()
+	if err := h.meta.DeleteDashboard(ctx, r.PathValue("id")); err != nil {
+		h.adminFail(w, err)
+		return
+	}
+	w.WriteHeader(http.StatusNoContent)
+}

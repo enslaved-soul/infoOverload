@@ -24,14 +24,18 @@ type Publisher interface {
 	Publish(ctx context.Context, projectID string, events []event.Event) error
 }
 
-type Handler struct {
-	publisher Publisher
-	// writeKeys maps write key to project id. A nil map means dev mode: any key is accepted and used as the project id.
-	writeKeys map[string]string
+// KeyResolver maps a write key to its project id.
+type KeyResolver interface {
+	Lookup(key string) (projectID string, ok bool)
 }
 
-func NewHandler(publisher Publisher, writeKeys map[string]string) *Handler {
-	return &Handler{publisher: publisher, writeKeys: writeKeys}
+type Handler struct {
+	publisher Publisher
+	keys      KeyResolver
+}
+
+func NewHandler(publisher Publisher, keys KeyResolver) *Handler {
+	return &Handler{publisher: publisher, keys: keys}
 }
 
 func (h *Handler) Register(mux *http.ServeMux) {
@@ -115,9 +119,5 @@ func (h *Handler) projectID(r *http.Request) (string, bool) {
 	if key == "" {
 		return "", false
 	}
-	if h.writeKeys == nil {
-		return key, true
-	}
-	projectID, ok := h.writeKeys[key]
-	return projectID, ok
+	return h.keys.Lookup(key)
 }

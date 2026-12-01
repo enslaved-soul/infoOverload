@@ -98,10 +98,10 @@ func DAU(ctx context.Context, conn driver.Conn, projectID string, from, to time.
 // Funnel runs ClickHouse windowFunnel over the given ordered event names within windowSeconds.
 func Funnel(ctx context.Context, conn driver.Conn, projectID string, steps []string, windowSeconds uint64, from, to time.Time) ([]FunnelStep, error) {
 	if len(steps) < 2 {
-		return nil, fmt.Errorf("funnel needs at least 2 steps")
+		return nil, invalid("funnel needs at least 2 steps")
 	}
 	if len(steps) > 8 {
-		return nil, fmt.Errorf("funnel supports at most 8 steps")
+		return nil, invalid("funnel supports at most 8 steps")
 	}
 
 	conds := make([]string, len(steps))

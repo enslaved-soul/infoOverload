@@ -15,6 +15,9 @@ type Config struct {
 	// ReadKeys maps read key → project id. Nil when QUERY_READ_KEYS is unset (dev mode).
 	ReadKeys    map[string]string
 	CORSOrigins []string
+	// AdminPassword protects the dashboard login. AdminSecret optionally overrides the token signing secret.
+	AdminPassword string
+	AdminSecret   string
 }
 
 func Load() (Config, error) {
@@ -25,6 +28,8 @@ func Load() (Config, error) {
 		ClickHouseUser:     getenv("CLICKHOUSE_USER", "default"),
 		ClickHousePassword: getenv("CLICKHOUSE_PASSWORD", "dev"),
 		CORSOrigins:        splitList(getenv("QUERY_CORS_ORIGINS", "*")),
+		AdminPassword:      os.Getenv("ADMIN_PASSWORD"),
+		AdminSecret:        os.Getenv("ADMIN_SECRET"),
 	}
 	var err error
 	if cfg.ReadKeys, err = parseKeys(os.Getenv("QUERY_READ_KEYS")); err != nil {

@@ -1,4 +1,5 @@
-# Local stack: nginx → ingest-api → Redpanda → worker → ClickHouse; query API on :8083
+# Local stack: nginx → ingest-api → Redpanda → worker → ClickHouse; query API on :8083, dashboard on :3000
+# Dashboard login: ADMIN_PASSWORD (default "admin" — change it). Keys are created in the dashboard.
 # Scale HTTP and writers: docker compose up -d --scale ingest-api=2 --scale worker=2
 services:
   clickhouse:
@@ -73,9 +74,16 @@ services:
       KAFKA_TOPIC: ${KAFKA_TOPIC:-events}
       INGESTOR_WRITE_KEYS: ${INGESTOR_WRITE_KEYS:-}
       INGESTOR_CORS_ORIGINS: ${INGESTOR_CORS_ORIGINS:-*}
+      # Write keys are managed in the dashboard and read from ClickHouse.
+      CLICKHOUSE_ADDR: clickhouse:9000
+      CLICKHOUSE_DB: ${CLICKHOUSE_DB:-default}
+      CLICKHOUSE_USER: ${CLICKHOUSE_USER:-default}
+      CLICKHOUSE_PASSWORD: ${CLICKHOUSE_PASSWORD:-dev}
     expose:
       - "8082"
     depends_on:
+      clickhouse:
+        condition: service_healthy
       redpanda:
         condition: service_healthy
       redpanda-init:
@@ -126,11 +134,21 @@ services:
       CLICKHOUSE_PASSWORD: ${CLICKHOUSE_PASSWORD:-dev}
       QUERY_READ_KEYS: ${QUERY_READ_KEYS:-}
       QUERY_CORS_ORIGINS: ${QUERY_CORS_ORIGINS:-*}
+      ADMIN_PASSWORD: ${ADMIN_PASSWORD:-admin}
     ports:
       - "8083:8083"
     depends_on:
       clickhouse:
         condition: service_healthy
+    restart: unless-stopped
+
+  # Dashboard UI (static SPA); proxies /api/ to the query service. Open http://localhost:3000
+  dashboard:
+    build: ./dashboard
+    ports:
+      - "3000:80"
+    depends_on:
+      - query
     restart: unless-stopped
 
 volumes:

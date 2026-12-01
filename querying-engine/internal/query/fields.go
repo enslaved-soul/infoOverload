@@ -1,0 +1,166 @@
+package query
+
+import (
+	"errors"
+	"fmt"
+	"regexp"
+	"strconv"
+	"strings"
+	"time"
+)
+
+// ErrInvalid marks errors caused by a bad query spec (HTTP 400).
+var ErrInvalid = errors.New("invalid query")
+
+func invalid(format string, a ...any) error {
+	return fmt.Errorf("%w: %s", ErrInvalid, fmt.Sprintf(format, a...))
+}
+
+const identityExpr = "if(user_id != '', user_id, anon_id)"
+
+// Filter restricts events by a column or an event property ("props.<key>").
+type Filter struct {
+	Field string `json:"field"`
+	Op    string `json:"op"`
+	Value string `json:"value"`
+}
+
+var columnFields = map[string]bool{
+	"event_type": true, "platform": true, "app_version": true,
+	"os_version": true, "device_model": true, "user_id": true, "session_id": true,
+}
+
+var propKeyRe = regexp.MustCompile(`^[A-Za-z0-9_\-. $]{1,64}$`)
+
+// stringExpr returns a SQL expression yielding the field as a string, plus its bind args.
+// Property keys are always bound as parameters, never interpolated.
+func stringExpr(field string) (string, []any, error) {
+	if columnFields[field] {
+		return field, nil, nil
+	}
+	key, ok := strings.CutPrefix(field, "props.")
+	if !ok || !propKeyRe.MatchString(key) {
+		return "", nil, invalid("unknown field %q", field)
+	}
+	// Strings come back unquoted; numbers and booleans come back as their raw JSON text.
+	return "if(JSONType(props, ?) = 'String', JSONExtractString(props, ?), JSONExtractRaw(props, ?))",
+		[]any{key, key, key}, nil
+}
+
+func numberExpr(field string) (string, []any, error) {
+	key, ok := strings.CutPrefix(field, "props.")
+	if !ok || !propKeyRe.MatchString(key) {
+		return "", nil, invalid("numeric comparison needs a props.<key> field, got %q", field)
+	}
+	return "JSONExtractFloat(props, ?)", []any{key}, nil
+}
+
+// whereClause turns filters into " AND ..." SQL with args in placeholder order.
+func whereClause(filters []Filter) (string, []any, error) {
+	if len(filters) > 10 {
+		return "", nil, invalid("at most 10 filters")
+	}
+	var sb strings.Builder
+	var args []any
+	for _, f := range filters {
+		switch f.Op {
+		case "eq", "neq", "contains", "not_contains", "set", "not_set":
+			expr, a, err := stringExpr(f.Field)
+			if err != nil {
+				return "", nil, err
+			}
+			switch f.Op {
+			case "eq":
+				fmt.Fprintf(&sb, " AND %s = ?", expr)
+				args = append(append(args, a...), f.Value)
+			case "neq":
+				fmt.Fprintf(&sb, " AND %s != ?", expr)
+				args = append(append(args, a...), f.Value)
+			case "contains":
+				fmt.Fprintf(&sb, " AND positionCaseInsensitive(%s, ?) > 0", expr)
+				args = append(append(args, a...), f.Value)
+			case "not_contains":
+				fmt.Fprintf(&sb, " AND positionCaseInsensitive(%s, ?) = 0", expr)
+				args = append(append(args, a...), f.Value)
+			case "set":
+				fmt.Fprintf(&sb, " AND %s != ''", expr)
+				args = append(args, a...)
+			case "not_set":
+				fmt.Fprintf(&sb, " AND %s = ''", expr)
+				args = append(args, a...)
+			}
+		case "gt", "gte", "lt", "lte":
+			expr, a, err := numberExpr(f.Field)
+			if err != nil {
+				return "", nil, err
+			}
+			n, perr := strconv.ParseFloat(f.Value, 64)
+			if perr != nil {
+				return "", nil, invalid("filter value %q is not a number", f.Value)
+			}
+			op := map[string]string{"gt": ">", "gte": ">=", "lt": "<", "lte": "<="}[f.Op]
+			fmt.Fprintf(&sb, " AND %s %s ?", expr, op)
+			args = append(append(args, a...), n)
+		default:
+			return "", nil, invalid("unknown filter op %q", f.Op)
+		}
+	}
+	return sb.String(), args, nil
+}
+
+// ---- time buckets ----
+
+func bucketSQL(granularity string) (string, error) {
+	switch granularity {
+	case "", "day":
+		return "toStartOfDay(ts)", nil
+	case "hour":
+		return "toStartOfHour(ts)", nil
+	case "week":
+		return "toStartOfWeek(ts, 1)", nil // Monday
+	case "month":
+		return "toStartOfMonth(ts)", nil
+	default:
+		return "", invalid("granularity must be hour, day, week or month")
+	}
+}
+
+func bucketStart(t time.Time, g string) time.Time {
+	t = t.UTC()
+	switch g {
+	case "hour":
+		return t.Truncate(time.Hour)
+	case "week":
+		d := t.Truncate(24 * time.Hour)
+		return d.AddDate(0, 0, -((int(d.Weekday()) + 6) % 7))
+	case "month":
+		return time.Date(t.Year(), t.Month(), 1, 0, 0, 0, 0, time.UTC)
+	default:
+		return t.Truncate(24 * time.Hour)
+	}
+}
+
+func bucketNext(t time.Time, g string) time.Time {
+	switch g {
+	case "hour":
+		return t.Add(time.Hour)
+	case "week":
+		return t.AddDate(0, 0, 7)
+	case "month":
+		return t.AddDate(0, 1, 0)
+	default:
+		return t.AddDate(0, 0, 1)
+	}
+}
+
+// buckets lists every bucket start in [from, to) so charts have no gaps.
+func buckets(from, to time.Time, g string) ([]time.Time, error) {
+	var out []time.Time
+	for t := bucketStart(from, g); t.Before(to); t = bucketNext(t, g) {
+		out = append(out, t)
+		if len(out) > 1000 {
+			return nil, invalid("time range too large for %s granularity", g)
+		}
+	}
+	return out, nil
+}
