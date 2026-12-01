@@ -37,6 +37,12 @@ func EnsureSchema(conn driver.Conn) error {
 		return err
 	}
 
+	// Lets the worker's duplicate check skip granules instead of scanning (see dedup.go).
+	// Existing parts are not indexed until `ALTER TABLE events MATERIALIZE INDEX idx_event_id`; dedup is still correct without it, just slower.
+	if err := conn.Exec(ctx, `ALTER TABLE events ADD INDEX IF NOT EXISTS idx_event_id event_id TYPE bloom_filter(0.01) GRANULARITY 1`); err != nil {
+		return err
+	}
+
 	// CREATE TABLE IF NOT EXISTS silently keeps a table created with an older schema.
 	var n uint64
 	if err := conn.QueryRow(ctx, `

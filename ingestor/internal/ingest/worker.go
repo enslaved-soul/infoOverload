@@ -107,7 +107,7 @@ func (w *Worker) flushWithRetry(ctx context.Context, buffer []event.Event) error
 		if ctx.Err() != nil && attempt > 1 {
 			return ctx.Err()
 		}
-		err = store.FlushEvents(w.conn, buffer)
+		_, _, err = store.InsertNew(ctx, w.conn, buffer)
 		if err == nil {
 			return nil
 		}

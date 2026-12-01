@@ -17,6 +17,7 @@ const (
 	maxBodyBytes   = 1 << 20
 	maxBatchEvents = 500
 	publishTimeout = 10 * time.Second
+	maxEventIDLen  = 128
 )
 
 // Publisher is implemented by queue.Publisher.
@@ -88,6 +89,7 @@ func (h *Handler) HandleBatch(w http.ResponseWriter, r *http.Request) {
 }
 
 func (h *Handler) accept(w http.ResponseWriter, projectID string, evs []event.Event) {
+	now := time.Now().UTC()
 	for i := range evs {
 		if evs[i].EventName == "" {
 			http.Error(w, fmt.Sprintf("event %d: event_name is required", i), http.StatusBadRequest)
@@ -95,6 +97,15 @@ func (h *Handler) accept(w http.ResponseWriter, projectID string, evs []event.Ev
 		}
 		if evs[i].EventID == "" {
 			evs[i].EventID = uuid.NewString()
+		}
+		if len(evs[i].EventID) > maxEventIDLen {
+			http.Error(w, fmt.Sprintf("event %d: event_id too long (max %d)", i, maxEventIDLen), http.StatusBadRequest)
+			return
+		}
+		// Fix the timestamp now so a retried or redelivered event is identical to the original
+		// and the worker's duplicate check can bound its lookup by time.
+		if evs[i].TimeStamp.IsZero() {
+			evs[i].TimeStamp = now
 		}
 		evs[i].ProjectID = projectID
 	}

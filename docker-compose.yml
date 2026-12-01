@@ -114,12 +114,24 @@ services:
     stop_grace_period: 30s
     restart: unless-stopped
 
+  # Ingest gateway: load-balances ingest-api, rate limits per IP and per write key, optional TLS on :8443
+  # (generate a dev cert with deploy/gen-dev-cert.sh, or mount real certs into deploy/certs).
   nginx:
     image: nginx:1.27-alpine
     ports:
       - "8082:8082"
+      - "8443:8443"
+    environment:
+      RATE_LIMIT_IP_RPS: ${RATE_LIMIT_IP_RPS:-50}
+      RATE_LIMIT_IP_BURST: ${RATE_LIMIT_IP_BURST:-100}
+      RATE_LIMIT_KEY_RPS: ${RATE_LIMIT_KEY_RPS:-2000}
+      RATE_LIMIT_KEY_BURST: ${RATE_LIMIT_KEY_BURST:-4000}
+      TRUSTED_PROXIES: ${TRUSTED_PROXIES:-}
     volumes:
-      - ./deploy/nginx.conf:/etc/nginx/nginx.conf:ro
+      - ./deploy/nginx/gateway.conf.tpl:/opt/gateway/gateway.conf.tpl:ro
+      - ./deploy/nginx/ingest.conf.tpl:/opt/gateway/ingest.conf.tpl:ro
+      - ./deploy/nginx/40-gateway.sh:/docker-entrypoint.d/40-gateway.sh:ro
+      - ./deploy/certs:/etc/nginx/certs:ro
     depends_on:
       - ingest-api
     restart: unless-stopped
@@ -147,6 +159,9 @@ services:
     build: ./dashboard
     ports:
       - "3000:80"
+      - "3443:443"   # HTTPS when certs are present in deploy/certs
+    volumes:
+      - ./deploy/certs:/etc/nginx/certs:ro
     depends_on:
       - query
     restart: unless-stopped

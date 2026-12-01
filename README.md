@@ -65,16 +65,39 @@ Helper endpoints: `GET /v1/meta/events`, `/v1/meta/properties?event=`, `/v1/meta
 |---|---|---|---|
 | `ADMIN_PASSWORD` | query | `admin` (compose) | Dashboard login. If unset outside compose, a random one is logged at startup. |
 | `ADMIN_SECRET` | query | derived from password | Token signing secret. |
+| `RATE_LIMIT_*`, `TRUSTED_PROXIES` | nginx | see above | Gateway rate limits. |
 | `QUERY_READ_KEYS` / `INGESTOR_WRITE_KEYS` | query / ingest-api | – | Optional static `key:project_id,…` lists, in addition to keys created in the dashboard. |
 | `KAFKA_PARTITIONS` | compose | 6 | Partitions of the `events` topic (max parallel workers). |
 | `INGESTOR_BATCH_SIZE`, `INGESTOR_FLUSH_INTERVAL` | worker | 1000, 5s | |
 | `*_CORS_ORIGINS` | both APIs | `*` | |
 
+## Delivery, duplicates and rate limits
+
+- **At-least-once, deduplicated.** SDK retries and worker redelivery can send an event twice, so the worker skips any event whose `(project_id, event_id)` is already stored (and repeats within a batch). Lookups are bounded by the batch's time window and use a bloom-filter index on `event_id`. The SDK generates `event_id` once per event, so retries are safe; if you call the API directly, send a stable `event_id` per event. Reusing one `event_id` for different events in a project drops all but the first. Two workers can only race on the same event across a consumer-group rebalance.
+- **Rate limiting** (nginx gateway, HTTP 429 with `Retry-After: 1`; the SDK backs off and retries). Two layers: per client IP and per write key (header or `?write_key=`). Tune with `RATE_LIMIT_IP_RPS/BURST` and `RATE_LIMIT_KEY_RPS/BURST` (defaults 50/100 and 2000/4000). Set `TRUSTED_PROXIES` (comma-separated CIDRs) when behind a load balancer so the real client IP is used. **For load tests from one machine, raise the IP limit**, e.g. `RATE_LIMIT_IP_RPS=100000 RATE_LIMIT_IP_BURST=100000 docker compose up -d nginx`.
+- The dashboard login is throttled to 10 attempts/min per IP.
+
+## TLS
+
+TLS is on when `deploy/certs/fullchain.pem` and `privkey.pem` exist (TLS 1.2/1.3, HTTP/2, HSTS):
+
+| | HTTP | HTTPS |
+|---|---|---|
+| Ingest gateway | `:8082` | `:8443` |
+| Dashboard + API | `:3000` | `:3443` |
+
+```sh
+./deploy/gen-dev-cert.sh          # self-signed, for local testing (curl -k)
+# production: copy your real certs (e.g. Let's Encrypt) into deploy/certs/, then
+docker compose up -d --force-recreate nginx dashboard
+```
+
+In production, publish only the HTTPS ports (e.g. `443:8443`, `3443:443`) and drop the plain ones in `docker-compose.yml`. The dashboard sends the admin password, so don't expose `:3000` publicly without TLS.
+
 ## Known limits
 
-- Delivery is at-least-once; a worker crash between insert and offset commit can duplicate events (no dedup on `event_id` yet).
-- No TLS or rate limiting at nginx — put it behind your own TLS terminator.
 - One admin password (no per-user accounts). Read keys are stored in plaintext in ClickHouse.
+- Existing ClickHouse parts predate the `event_id` index (new inserts are indexed); dedup is still correct, just slower on old data. Run `ALTER TABLE events MATERIALIZE INDEX idx_event_id` to backfill.
 - Properties are JSON text in one column; very property-heavy queries will be slower than typed columns.
 - Retention treats a user's cohort as their first start-event *within the selected range*.
 

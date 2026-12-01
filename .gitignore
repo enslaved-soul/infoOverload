@@ -1,3 +1,5 @@
 ingestor/learnings.txt
 ingestor/thoughtProcess.txt
 
+
+deploy/certs/*.pem
