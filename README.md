@@ -137,6 +137,23 @@ Operating notes:
 - This is still one node of ClickHouse and one of Redpanda (replication factor 1). A host failure means downtime until it is restored, not a replicated cluster.
 - The query API is not published. To use it from another service, call it through the dashboard host (`https://<host>:3443/api/v1/query`) with a read key.
 
+## Publishing the SDKs to npm
+
+`@infooverload/web` and `@infooverload/react-native` are published; `@infooverload/core` is private and bundled into both. You need an npm account that owns the `@infooverload` scope (create an org with that name, or rename the scope everywhere) and 2FA enabled.
+
+```sh
+npm login
+npm ci
+npm version patch -w @infooverload/web -w @infooverload/react-native --no-git-tag-version   # skip for the first 0.1.0
+(cd sdk-web && npm pack --dry-run)            # check the file list: dist/, README, LICENSE, package.json
+npm publish -w @infooverload/web              # prepublishOnly runs typecheck, tests and build first
+npm publish -w @infooverload/react-native
+# until you have tried the SDKs in a real app, publish under a tag so `npm i` doesn't pick them up by default:
+#   npm publish -w @infooverload/web --tag beta
+```
+
+`publishConfig.access` is already `public`. A published version can't be reused, and unpublishing is only allowed for 72 hours, so dry-run first. Afterwards tag the commit (`git tag web-v0.1.0 && git push --tags`).
+
 ## Known limits
 
 - One admin password (no per-user accounts). Read keys are stored in plaintext in ClickHouse.
