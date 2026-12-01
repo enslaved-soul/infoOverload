@@ -1,0 +1,5 @@
+<!-- Mounted into the prod ClickHouse container. By default ClickHouse may use ~90% of host RAM, which starves
+     Redpanda and the Go services on a small VM. Raise this on bigger machines (e.g. 0.7 with 16 GB+). -->
+<clickhouse>
+    <max_server_memory_usage_to_ram_ratio>0.5</max_server_memory_usage_to_ram_ratio>
+</clickhouse>

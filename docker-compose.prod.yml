@@ -37,6 +37,7 @@ services:
       - "8123"
     volumes:
       - clickhouse-data:/var/lib/clickhouse
+      - ./deploy/clickhouse/memory.xml:/etc/clickhouse-server/config.d/memory.xml:ro
     ulimits:
       nofile:
         soft: 262144

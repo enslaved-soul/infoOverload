@@ -115,6 +115,8 @@ docker compose --env-file .env.prod -f docker-compose.prod.yml up -d --build
 docker compose --env-file .env.prod -f docker-compose.prod.yml logs query | grep key   # default write/read keys, first start only
 ```
 
+On a fresh Ubuntu VM, `sudo ./deploy/vm-setup.sh <domain> <email>` does all of this for you: Docker, 2 GB swap, a Let's Encrypt certificate with automatic renewal, `.env.prod`, and starting the stack (the domain's DNS must already point at the VM, with ports 80, 443 and 3443 open). ClickHouse is capped at half the machine's RAM by [`deploy/clickhouse/memory.xml`](deploy/clickhouse/memory.xml); raise it on bigger machines.
+
 Then open `https://<host>:3443`, and point the SDKs at `https://<host>:443` (`GATEWAY_PORT`). Every variable, with what it does, is in [`.env.prod.example`](.env.prod.example); the ones you will most likely touch:
 
 | Env | Default | |
