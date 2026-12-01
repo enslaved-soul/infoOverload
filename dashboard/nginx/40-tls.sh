@@ -17,4 +17,7 @@ server {
 }
 TLS
   echo "dashboard: TLS enabled on :443"
+elif [ "${REQUIRE_TLS:-}" = "1" ]; then
+  echo "dashboard: REQUIRE_TLS=1 but /etc/nginx/certs has no fullchain.pem and privkey.pem; refusing to start" >&2
+  exit 1
 fi

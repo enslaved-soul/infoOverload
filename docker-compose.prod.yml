@@ -1,0 +1,205 @@
+# Production stack for a single host. Same services as docker-compose.yml, but:
+#   - secrets are REQUIRED (compose refuses to start without them, no "dev"/"admin" defaults)
+#   - ClickHouse, Redpanda and the query API are not published; only the two HTTPS ports are
+#   - TLS is mandatory (gateway and dashboard exit if no certs are mounted)
+#   - Redpanda runs in production mode (real fsync) instead of dev-container mode
+#   - container logs are rotated, replica counts come from env
+#
+#   deploy/gen-env.sh                      # writes .env.prod with random secrets
+#   (put fullchain.pem + privkey.pem in deploy/certs, or set CERTS_DIR)
+#   docker compose --env-file .env.prod -f docker-compose.prod.yml up -d --build
+#
+# Every variable is documented in .env.prod.example.
+name: infooverload-prod
+
+x-logging: &logging
+  driver: json-file
+  options:
+    max-size: "10m"
+    max-file: "5"
+
+x-clickhouse-env: &clickhouse-env
+  CLICKHOUSE_ADDR: clickhouse:9000
+  CLICKHOUSE_DB: ${CLICKHOUSE_DB:-default}
+  CLICKHOUSE_USER: ${CLICKHOUSE_USER:-default}
+  CLICKHOUSE_PASSWORD: ${CLICKHOUSE_PASSWORD:?set CLICKHOUSE_PASSWORD in .env.prod}
+
+services:
+  clickhouse:
+    image: clickhouse/clickhouse-server:25.8
+    environment:
+      CLICKHOUSE_DB: ${CLICKHOUSE_DB:-default}
+      CLICKHOUSE_USER: ${CLICKHOUSE_USER:-default}
+      CLICKHOUSE_PASSWORD: ${CLICKHOUSE_PASSWORD:?set CLICKHOUSE_PASSWORD in .env.prod}
+      CLICKHOUSE_DEFAULT_ACCESS_MANAGEMENT: 1
+    expose:
+      - "9000"
+      - "8123"
+    volumes:
+      - clickhouse-data:/var/lib/clickhouse
+    ulimits:
+      nofile:
+        soft: 262144
+        hard: 262144
+    healthcheck:
+      test: ["CMD-SHELL", "clickhouse-client --user \"$$CLICKHOUSE_USER\" --password \"$$CLICKHOUSE_PASSWORD\" --query 'SELECT 1'"]
+      interval: 10s
+      timeout: 5s
+      retries: 20
+      start_period: 20s
+    logging: *logging
+    restart: unless-stopped
+    stop_grace_period: 60s
+
+  redpanda:
+    image: docker.redpanda.com/redpandadata/redpanda:v25.1.1
+    command:
+      - redpanda
+      - start
+      - --kafka-addr internal://0.0.0.0:9092
+      - --advertise-kafka-addr internal://redpanda:9092
+      - --rpc-addr redpanda:33145
+      - --advertise-rpc-addr redpanda:33145
+      - --smp ${REDPANDA_SMP:-1}
+      - --memory ${REDPANDA_MEMORY:-1G}
+      - --reserve-memory 0M
+      - --overprovisioned
+      - --default-log-level=warn
+      - --set redpanda.auto_create_topics_enabled=false
+    expose:
+      - "9092"
+    volumes:
+      - redpanda-data:/var/lib/redpanda/data
+    healthcheck:
+      test: ["CMD-SHELL", "rpk cluster health | grep -E 'Healthy:.+true' || exit 1"]
+      interval: 10s
+      timeout: 5s
+      retries: 20
+      start_period: 20s
+    logging: *logging
+    restart: unless-stopped
+    stop_grace_period: 60s
+
+  redpanda-init:
+    image: docker.redpanda.com/redpandadata/redpanda:v25.1.1
+    depends_on:
+      redpanda:
+        condition: service_healthy
+    entrypoint:
+      - /bin/sh
+      - -c
+      - |
+        rpk topic create ${KAFKA_TOPIC:-events} \
+          --brokers redpanda:9092 \
+          --partitions ${KAFKA_PARTITIONS:-6} \
+          --replicas 1 \
+          || true
+    restart: "no"
+
+  ingest-api:
+    build: ./ingestor
+    entrypoint: ["/ingest-api"]
+    environment:
+      <<: *clickhouse-env
+      INGESTOR_ADDR: ":8082"
+      KAFKA_BROKERS: redpanda:9092
+      KAFKA_TOPIC: ${KAFKA_TOPIC:-events}
+      INGESTOR_WRITE_KEYS: ${INGESTOR_WRITE_KEYS:-}
+      # Write keys are public by design (they ship inside apps), so "*" is the usual choice. Restrict to your sites if you prefer.
+      INGESTOR_CORS_ORIGINS: ${INGESTOR_CORS_ORIGINS:-*}
+    expose:
+      - "8082"
+    deploy:
+      replicas: ${INGEST_REPLICAS:-2}
+    depends_on:
+      clickhouse:
+        condition: service_healthy
+      redpanda:
+        condition: service_healthy
+      redpanda-init:
+        condition: service_completed_successfully
+    stop_grace_period: 15s
+    logging: *logging
+    restart: unless-stopped
+
+  worker:
+    build: ./ingestor
+    entrypoint: ["/worker"]
+    environment:
+      <<: *clickhouse-env
+      KAFKA_BROKERS: redpanda:9092
+      KAFKA_TOPIC: ${KAFKA_TOPIC:-events}
+      KAFKA_GROUP: ${KAFKA_GROUP:-clickhouse-writers}
+      INGESTOR_BATCH_SIZE: ${INGESTOR_BATCH_SIZE:-1000}
+      INGESTOR_FLUSH_INTERVAL: ${INGESTOR_FLUSH_INTERVAL:-5s}
+    deploy:
+      replicas: ${WORKER_REPLICAS:-2}   # more than KAFKA_PARTITIONS workers just sit idle
+    depends_on:
+      clickhouse:
+        condition: service_healthy
+      redpanda:
+        condition: service_healthy
+      redpanda-init:
+        condition: service_completed_successfully
+    stop_grace_period: 30s
+    logging: *logging
+    restart: unless-stopped
+
+  # Ingest gateway: SDKs send to https://<host>:${GATEWAY_PORT}. Fails to start without TLS certs.
+  nginx:
+    image: nginx:1.27-alpine
+    ports:
+      - "${GATEWAY_BIND:-0.0.0.0}:${GATEWAY_PORT:-443}:8443"
+    environment:
+      REQUIRE_TLS: "1"
+      RATE_LIMIT_IP_RPS: ${RATE_LIMIT_IP_RPS:-50}
+      RATE_LIMIT_IP_BURST: ${RATE_LIMIT_IP_BURST:-100}
+      RATE_LIMIT_KEY_RPS: ${RATE_LIMIT_KEY_RPS:-2000}
+      RATE_LIMIT_KEY_BURST: ${RATE_LIMIT_KEY_BURST:-4000}
+      TRUSTED_PROXIES: ${TRUSTED_PROXIES:-}
+    volumes:
+      - ./deploy/nginx/gateway.conf.tpl:/opt/gateway/gateway.conf.tpl:ro
+      - ./deploy/nginx/ingest.conf.tpl:/opt/gateway/ingest.conf.tpl:ro
+      - ./deploy/nginx/40-gateway.sh:/docker-entrypoint.d/40-gateway.sh:ro
+      - ${CERTS_DIR:-./deploy/certs}:/etc/nginx/certs:ro
+    depends_on:
+      - ingest-api
+    logging: *logging
+    restart: unless-stopped
+
+  # Query + admin API. Not published: reached through the dashboard's /api proxy.
+  query:
+    build: ./querying-engine
+    environment:
+      <<: *clickhouse-env
+      QUERY_ADDR: ":8083"
+      QUERY_READ_KEYS: ${QUERY_READ_KEYS:-}
+      # The dashboard calls /api same-origin, so no cross-origin access is needed. Add origins only for browser apps that call the query API directly.
+      QUERY_CORS_ORIGINS: ${QUERY_CORS_ORIGINS:-https://localhost}
+      ADMIN_PASSWORD: ${ADMIN_PASSWORD:?set ADMIN_PASSWORD in .env.prod}
+      ADMIN_SECRET: ${ADMIN_SECRET:?set ADMIN_SECRET in .env.prod}
+    expose:
+      - "8083"
+    depends_on:
+      clickhouse:
+        condition: service_healthy
+    logging: *logging
+    restart: unless-stopped
+
+  # Dashboard UI + /api proxy, HTTPS only. Fails to start without TLS certs.
+  dashboard:
+    build: ./dashboard
+    ports:
+      - "${DASHBOARD_BIND:-0.0.0.0}:${DASHBOARD_PORT:-3443}:443"
+    environment:
+      REQUIRE_TLS: "1"
+    volumes:
+      - ${CERTS_DIR:-./deploy/certs}:/etc/nginx/certs:ro
+    depends_on:
+      - query
+    logging: *logging
+    restart: unless-stopped
+
+volumes:
+  clickhouse-data:
+  redpanda-data:

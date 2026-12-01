@@ -42,6 +42,9 @@ server {
 }
 TLS
   echo "gateway: TLS enabled on :8443"
+elif [ "${REQUIRE_TLS:-}" = "1" ]; then
+  echo "gateway: REQUIRE_TLS=1 but /etc/nginx/certs has no fullchain.pem and privkey.pem; refusing to start" >&2
+  exit 1
 else
   echo "gateway: no certs in /etc/nginx/certs (fullchain.pem, privkey.pem); serving plain HTTP only"
 fi
