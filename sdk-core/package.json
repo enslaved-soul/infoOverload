@@ -1,0 +1,13 @@
+{
+  "name": "@infooverload/core",
+  "version": "0.1.0",
+  "private": true,
+  "description": "Platform-independent core shared by the infoOverload web and React Native SDKs (bundled into them, not published separately)",
+  "type": "module",
+  "main": "./src/index.ts",
+  "types": "./src/index.ts",
+  "exports": { ".": { "types": "./src/index.ts", "default": "./src/index.ts" } },
+  "scripts": { "test": "vitest run", "typecheck": "tsc --noEmit" },
+  "license": "MIT",
+  "devDependencies": { "typescript": "^5.9.3", "vitest": "^5.1.0" }
+}

@@ -1,20 +1,4 @@
-import type { Storage } from "./types";
-
-export class MemoryStorage implements Storage {
-  private data = new Map<string, string>();
-
-  getItem(key: string): string | null {
-    return this.data.get(key) ?? null;
-  }
-
-  setItem(key: string, value: string): void {
-    this.data.set(key, value);
-  }
-
-  removeItem(key: string): void {
-    this.data.delete(key);
-  }
-}
+import { MemoryStorage, type Storage } from "@infooverload/core";
 
 /** localStorage when usable; it throws in some private modes and sandboxed iframes, so fall back to memory. */
 export function browserStorage(): Storage {

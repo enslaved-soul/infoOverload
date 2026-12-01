@@ -1,10 +1,9 @@
 import { Client } from "./client";
-import type { Config, Props } from "./types";
+import type { Config, Props } from "@infooverload/core";
 
 export { Client } from "./client";
-export { EventQueue } from "./queue";
-export { MemoryStorage } from "./storage";
-export type { Config, EventContext, EventPayload, EventType, Props, SendResult, Storage, Transport } from "./types";
+export { EventQueue, MemoryStorage } from "@infooverload/core";
+export type { Config, EventContext, EventPayload, EventType, Props, SendResult, Storage, Transport } from "@infooverload/core";
 
 let instance: Client | undefined;
 

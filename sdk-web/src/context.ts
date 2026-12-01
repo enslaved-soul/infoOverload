@@ -1,4 +1,4 @@
-import type { EventContext } from "./types";
+import type { EventContext } from "@infooverload/core";
 
 export function browserContext(appVersion: string): EventContext {
   const ua = typeof navigator !== "undefined" ? navigator.userAgent : "";

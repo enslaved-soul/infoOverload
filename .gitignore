@@ -3,3 +3,6 @@ ingestor/thoughtProcess.txt
 
 
 deploy/certs/*.pem
+
+node_modules
+dist

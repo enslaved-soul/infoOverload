@@ -1,7 +1,6 @@
 import { describe, expect, it } from "vitest";
 import { Client } from "../src/client";
-import { MemoryStorage } from "../src/storage";
-import type { EventPayload, SendResult, Transport } from "../src/types";
+import { MemoryStorage, type EventPayload, type SendResult, type Transport } from "@infooverload/core";
 
 class FakeTransport implements Transport {
   sent: EventPayload[] = [];

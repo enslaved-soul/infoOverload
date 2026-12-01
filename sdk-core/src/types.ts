@@ -1,6 +1,6 @@
 export type Props = Record<string, unknown>;
 
-export type EventType = "track" | "page" | "identify";
+export type EventType = "track" | "page" | "screen" | "identify";
 
 export interface EventContext {
   platform: string;
@@ -47,7 +47,7 @@ export interface Transport {
   send(events: EventPayload[]): Promise<SendResult>;
 }
 
-/** Synchronous key-value storage; localStorage on the web. */
+/** Synchronous key-value storage; localStorage on the web, an in-memory cache backed by AsyncStorage on React Native. */
 export interface Storage {
   getItem(key: string): string | null;
   setItem(key: string, value: string): void;

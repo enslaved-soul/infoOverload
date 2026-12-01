@@ -24,6 +24,8 @@ export class EventQueue {
   private timer: ReturnType<typeof setInterval> | undefined;
   private retryAttempt = 0;
   private nextAttemptAt = 0;
+  /** True once persist() has written the queue, so later flushes keep the stored copy accurate. */
+  private persisted = false;
 
   constructor(private opts: QueueOptions) {
     this.queue = this.loadPersisted();
@@ -87,7 +89,9 @@ export class EventQueue {
     this.queue = this.queue.filter((e) => !sent.has(e));
     this.retryAttempt = 0;
     this.nextAttemptAt = 0;
-    this.opts.storage.removeItem(this.opts.storageKey);
+    // A stored copy still lists events we just sent; without this, a crash would resend them,
+    // and an unconditional remove would lose the unsent remainder.
+    if (this.persisted) this.persist();
 
     if (this.queue.length >= this.opts.batchSize) {
       await this.flush();
@@ -110,9 +114,17 @@ export class EventQueue {
   persist(): void {
     if (this.queue.length === 0) {
       this.opts.storage.removeItem(this.opts.storageKey);
+      this.persisted = false;
       return;
     }
     this.opts.storage.setItem(this.opts.storageKey, JSON.stringify(this.queue));
+    this.persisted = true;
+  }
+
+  /** Lets the next flush run now, e.g. when the app returns to the foreground after being offline. */
+  resetBackoff(): void {
+    this.retryAttempt = 0;
+    this.nextAttemptAt = 0;
   }
 
   private loadPersisted(): EventPayload[] {

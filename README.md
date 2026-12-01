@@ -14,7 +14,9 @@ Self-hosted product analytics (Mixpanel-style). Send events from your app with a
 | `worker` | `ingestor/cmd/worker` | Consumer group: batches events (1000 / 5s), inserts into ClickHouse, then commits offsets. |
 | `query` | `querying-engine/` | Query API (`/v1/query`), plus admin API for projects, keys and saved dashboards. |
 | `dashboard` | `dashboard/` | React SPA (served by nginx, which proxies `/api` to `query`). |
-| SDK | `sdk-web/` | Browser SDK: `init`, `track`, `page`, `identify`, `reset`. |
+| Web SDK | `sdk-web/` | Browser SDK: `init`, `track`, `page`, `identify`, `reset`. |
+| React Native SDK | `sdk-react-native/` | iOS + Android: adds `screen`, app lifecycle events, offline queue ([docs](sdk-react-native/README.md)). |
+| SDK core | `sdk-core/` | Shared queue / retry / session / client logic, bundled into both SDKs (not published on its own). |
 
 ## Run it
 
@@ -106,5 +108,5 @@ In production, publish only the HTTPS ports (e.g. `443:8443`, `3443:443`) and dr
 ```sh
 cd dashboard && npm i && npm run dev     # http://localhost:5173, proxies /api to :8083
 cd ingestor && go build ./... ; cd ../querying-engine && go build ./...
-cd sdk-web && npm test
+npm install && npm test   # sdk-core, sdk-web, sdk-react-native (npm workspaces at the repo root)
 ```
