@@ -1,11 +1,12 @@
 import { useCallback, useEffect, useState } from "react";
 import { api, getSavedProject, getToken, setSavedProject, setToken, setUnauthorizedHandler } from "./api";
 import { Dashboards } from "./pages/Dashboards";
+import { Events } from "./pages/Events";
 import { Insights } from "./pages/Insights";
 import { Settings } from "./pages/Settings";
 import { defaultReport, type Project, type Report } from "./types";
 
-type Page = "insights" | "dashboards" | "settings";
+type Page = "insights" | "events" | "dashboards" | "settings";
 
 function Login({ onLogin }: { onLogin: () => void }) {
   const [pw, setPw] = useState("");
@@ -55,7 +56,7 @@ export default function App() {
   const project = projects.find((p) => p.id === projectId);
 
   const pick = (id: string) => { setProjectId(id); setSavedProject(id); };
-  const navItems: [Page, string][] = [["insights", "Insights"], ["dashboards", "Dashboards"], ["settings", "Settings"]];
+  const navItems: [Page, string][] = [["insights", "Insights"], ["events", "Events"], ["dashboards", "Dashboards"], ["settings", "Settings"]];
 
   return (
     <div className="shell">
@@ -77,6 +78,7 @@ export default function App() {
         {!project ? <div className="empty">Loading projects…</div> : (
           <>
             {page === "insights" && <Insights key={project.id} project={project.id} report={report} setReport={setReport} toast={toast} />}
+            {page === "events" && <Events project={project.id} explore={(r) => { setReport(r); setPage("insights"); }} />}
             {page === "dashboards" && <Dashboards project={project.id} openInInsights={(r) => { setReport(r); setPage("insights"); }} />}
             {page === "settings" && (
               <Settings project={project} projects={projects} toast={toast}

@@ -2,6 +2,10 @@ package query
 
 import (
 	"context"
+	"fmt"
+	"sort"
+	"strings"
+	"time"
 
 	"github.com/ClickHouse/clickhouse-go/v2/lib/driver"
 )
@@ -88,4 +92,156 @@ func PropertyValues(ctx context.Context, conn driver.Conn, projectID, event, fie
 		out = append(out, v)
 	}
 	return out, rows.Err()
+}
+
+// ---- schema explorer ----
+
+// sampleEvents bounds how many recent events per event name are inspected for property discovery,
+// so the cost doesn't grow with volume.
+const sampleEvents = 1000
+
+type PropertyInfo struct {
+	Key      string   `json:"key"`
+	Types    []string `json:"types"`    // string | number | boolean | array | object | null (usually one)
+	Count    uint64   `json:"count"`    // sampled events carrying the key
+	Coverage float64  `json:"coverage"` // Count / sampled events for this event name
+	Samples  []string `json:"samples"`
+}
+
+type EventSchema struct {
+	Name       string         `json:"name"`
+	Count      uint64         `json:"count"`
+	Users      uint64         `json:"users"`
+	FirstSeen  time.Time      `json:"first_seen"`
+	LastSeen   time.Time      `json:"last_seen"`
+	EventTypes []string       `json:"event_types"`
+	Platforms  []string       `json:"platforms"`
+	Sampled    uint64         `json:"sampled"`
+	Properties []PropertyInfo `json:"properties"`
+}
+
+func sortedNonEmpty(in []string) []string {
+	out := make([]string, 0, len(in))
+	for _, v := range in {
+		if v != "" {
+			out = append(out, v)
+		}
+	}
+	sort.Strings(out)
+	return out
+}
+
+// jsonKind maps ClickHouse's JSONType names onto the few kinds users care about.
+func jsonKind(t string) string {
+	switch t {
+	case "Int64", "UInt64", "Double":
+		return "number"
+	case "Bool":
+		return "boolean"
+	case "String", "Array", "Object", "Null":
+		return strings.ToLower(t)
+	default:
+		return strings.ToLower(t)
+	}
+}
+
+// Schema describes every event name seen since `from`: volume, users, activity window and the
+// properties (with types, coverage and sample values) found in the most recent events of each.
+func Schema(ctx context.Context, conn driver.Conn, projectID string, from time.Time) ([]EventSchema, error) {
+	rows, err := conn.Query(ctx, `
+		SELECT event_name, count() AS c, uniqExact(`+identityExpr+`) AS users, min(ts), max(ts),
+		       groupUniqArray(10)(event_type), groupUniqArray(10)(platform)
+		FROM events
+		WHERE project_id = ? AND ts >= ?
+		GROUP BY event_name
+		ORDER BY c DESC
+		LIMIT 500`, projectID, from)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+
+	out := []EventSchema{}
+	index := map[string]int{}
+	for rows.Next() {
+		var e EventSchema
+		if err := rows.Scan(&e.Name, &e.Count, &e.Users, &e.FirstSeen, &e.LastSeen, &e.EventTypes, &e.Platforms); err != nil {
+			return nil, err
+		}
+		e.EventTypes = sortedNonEmpty(e.EventTypes)
+		e.Platforms = sortedNonEmpty(e.Platforms)
+		e.Sampled = min(e.Count, sampleEvents)
+		e.Properties = []PropertyInfo{}
+		index[e.Name] = len(out)
+		out = append(out, e)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	if len(out) == 0 {
+		return out, nil
+	}
+
+	prows, err := conn.Query(ctx, fmt.Sprintf(`
+		SELECT event_name, k, toString(JSONType(props, k)) AS t, count() AS c,
+		       groupUniqArray(3)(substring(if(t = 'String', JSONExtractString(props, k), JSONExtractRaw(props, k)), 1, 60)) AS samples
+		FROM (
+			SELECT event_name, props FROM events
+			WHERE project_id = ? AND ts >= ?
+			ORDER BY event_name, ts DESC
+			LIMIT %d BY event_name
+		)
+		ARRAY JOIN JSONExtractKeys(props) AS k
+		GROUP BY event_name, k, t`, sampleEvents), projectID, from)
+	if err != nil {
+		return nil, err
+	}
+	defer prows.Close()
+
+	byKey := map[string]*PropertyInfo{} // event\x00key → merged (a key can appear with several types)
+	for prows.Next() {
+		var name, key, typ string
+		var count uint64
+		var samples []string
+		if err := prows.Scan(&name, &key, &typ, &count, &samples); err != nil {
+			return nil, err
+		}
+		i, ok := index[name]
+		if !ok {
+			continue
+		}
+		id := name + "\x00" + key
+		p := byKey[id]
+		if p == nil {
+			out[i].Properties = append(out[i].Properties, PropertyInfo{Key: key})
+			p = &out[i].Properties[len(out[i].Properties)-1]
+			byKey[id] = p
+		}
+		p.Types = append(p.Types, jsonKind(typ))
+		p.Count += count
+		for _, s := range samples {
+			if len(p.Samples) < 3 {
+				p.Samples = append(p.Samples, s)
+			}
+		}
+	}
+	if err := prows.Err(); err != nil {
+		return nil, err
+	}
+
+	for i := range out {
+		props := out[i].Properties
+		for j := range props {
+			if out[i].Sampled > 0 {
+				props[j].Coverage = float64(props[j].Count) / float64(out[i].Sampled)
+			}
+		}
+		sort.Slice(props, func(a, b int) bool {
+			if props[a].Count != props[b].Count {
+				return props[a].Count > props[b].Count
+			}
+			return props[a].Key < props[b].Key
+		})
+	}
+	return out, nil
 }

@@ -6,6 +6,7 @@ import (
 	"errors"
 	"log"
 	"net/http"
+	"strconv"
 	"strings"
 	"time"
 
@@ -46,6 +47,7 @@ func (h *Handler) Register(mux *http.ServeMux) {
 	mux.HandleFunc("GET /v1/meta/events", h.handleMetaEvents)
 	mux.HandleFunc("GET /v1/meta/properties", h.handleMetaProperties)
 	mux.HandleFunc("GET /v1/meta/values", h.handleMetaValues)
+	mux.HandleFunc("GET /v1/meta/schema", h.handleMetaSchema)
 
 	// Admin (dashboard): projects, keys, saved dashboards.
 	mux.HandleFunc("POST /v1/admin/login", h.handleLogin)
@@ -328,6 +330,32 @@ func (h *Handler) handleMetaValues(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	writeJSON(w, map[string]any{"values": vals})
+}
+
+func (h *Handler) handleMetaSchema(w http.ResponseWriter, r *http.Request) {
+	projectID, ok := h.projectID(r)
+	if !ok {
+		http.Error(w, "invalid or missing credentials", http.StatusUnauthorized)
+		return
+	}
+	days := 30
+	if v := r.URL.Query().Get("days"); v != "" {
+		n, err := strconv.Atoi(v)
+		if err != nil || n < 1 || n > 365 {
+			http.Error(w, "days must be between 1 and 365", http.StatusBadRequest)
+			return
+		}
+		days = n
+	}
+	from := time.Now().UTC().Add(-time.Duration(days) * 24 * time.Hour)
+	ctx, cancel := context.WithTimeout(r.Context(), queryTimeout)
+	defer cancel()
+	events, err := query.Schema(ctx, h.conn, projectID, from)
+	if err != nil {
+		h.fail(w, err)
+		return
+	}
+	writeJSON(w, map[string]any{"days": days, "events": events})
 }
 
 // ---- time parsing ----

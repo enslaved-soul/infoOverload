@@ -34,7 +34,7 @@ docker compose up -d --scale ingest-api=2 --scale worker=2
    init({ writeKey: "wk_...", endpoint: "http://localhost:8082" });
    track("app_opened", { plan: "pro" });
    ```
-4. **Insights** to build a report, **Save to dashboard** to pin it.
+4. **Events** lists every event type with its volume, users, platforms and properties (type, how often it appears, example values), with one-click hand-off to Insights. **Insights** builds a report and **Save to dashboard** pins it.
 
 ## Concepts
 
@@ -59,7 +59,7 @@ docker compose up -d --scale ingest-api=2 --scale worker=2
 
 Filter `field`: a column (`platform`, `app_version`, `os_version`, `device_model`, `event_type`, `user_id`) or `props.<key>`. Ops: `eq neq contains not_contains gt gte lt lte set not_set` (numeric ops need a `props.` field). Property keys and values are always bound as query parameters.
 
-Helper endpoints: `GET /v1/meta/events`, `/v1/meta/properties?event=`, `/v1/meta/values?event=&field=`.
+Helper endpoints: `GET /v1/meta/events`, `/v1/meta/properties?event=`, `/v1/meta/values?event=&field=`, and `GET /v1/meta/schema?days=30` (per-event counts, users, first/last seen, platforms, and property types/coverage/examples; properties are sampled from each event's latest 1000 occurrences).
 
 ## Configuration
 

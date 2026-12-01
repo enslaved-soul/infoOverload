@@ -44,3 +44,9 @@ export const defaultReport = (): Report => ({
   funnel: { steps: ["", ""], window_days: 7 },
   retention: { start_event: "", return_event: "", period: "day", periods: 7 },
 });
+
+export interface PropertyInfo { key: string; types: string[]; count: number; coverage: number; samples: string[] }
+export interface EventSchema {
+  name: string; count: number; users: number; first_seen: string; last_seen: string;
+  event_types: string[]; platforms: string[]; sampled: number; properties: PropertyInfo[];
+}

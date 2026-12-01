@@ -1,4 +1,4 @@
-import type { ApiKey, Dashboard, DashboardItem, EventInfo, Project, Report } from "./types";
+import type { ApiKey, Dashboard, DashboardItem, EventInfo, EventSchema, Project, Report } from "./types";
 
 const TOKEN_KEY = "io:token";
 const PROJECT_KEY = "io:project";
@@ -50,6 +50,9 @@ export const api = {
     call<{ properties: string[] }>("GET", `/v1/meta/properties?event=${encodeURIComponent(event)}`, undefined, project).then((r) => r.properties),
   values: (project: string, event: string, field: string) =>
     call<{ values: string[] }>("GET", `/v1/meta/values?event=${encodeURIComponent(event)}&field=${encodeURIComponent(field)}`, undefined, project).then((r) => r.values),
+
+  schema: (project: string, days: number) =>
+    call<{ events: EventSchema[] }>("GET", `/v1/meta/schema?days=${days}`, undefined, project).then((r) => r.events),
 
   query: <T>(project: string, report: Report) => call<{ result: T }>("POST", "/v1/query", toQueryBody(report), project).then((r) => r.result),
 };
