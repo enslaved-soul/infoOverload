@@ -6,7 +6,7 @@ const events = [{ event_id: "e1" }] as unknown as EventPayload[];
 afterEach(() => vi.unstubAllGlobals());
 
 const stubFetch = (impl: () => Promise<Partial<Response>>) => {
-  const f = vi.fn(impl);
+  const f = vi.fn((_url?: unknown, _init?: RequestInit) => impl());
   vi.stubGlobal("fetch", f);
   return f;
 };
