@@ -1,3 +1,5 @@
+# Local stack: nginx → ingest-api → Redpanda → worker → ClickHouse; query API on :8083
+# Scale HTTP and writers: docker compose up -d --scale ingest-api=2 --scale worker=2
 services:
   clickhouse:
     image: clickhouse/clickhouse-server:25.8
@@ -22,27 +24,115 @@ services:
       retries: 20
       start_period: 10s
 
-  ingestor:
+  redpanda:
+    image: docker.redpanda.com/redpandadata/redpanda:v25.1.1
+    command:
+      - redpanda
+      - start
+      - --kafka-addr internal://0.0.0.0:9092,external://0.0.0.0:19092
+      - --advertise-kafka-addr internal://redpanda:9092,external://localhost:19092
+      - --rpc-addr redpanda:33145
+      - --advertise-rpc-addr redpanda:33145
+      - --mode dev-container
+      - --smp 1
+      - --default-log-level=warn
+      - --set redpanda.auto_create_topics_enabled=false
+    ports:
+      - "19092:19092"
+    volumes:
+      - redpanda-data:/var/lib/redpanda/data
+    healthcheck:
+      test: ["CMD-SHELL", "rpk cluster health | grep -E 'Healthy:.+true' || exit 1"]
+      interval: 5s
+      timeout: 5s
+      retries: 20
+      start_period: 15s
+
+  redpanda-init:
+    image: docker.redpanda.com/redpandadata/redpanda:v25.1.1
+    depends_on:
+      redpanda:
+        condition: service_healthy
+    entrypoint:
+      - /bin/sh
+      - -c
+      - |
+        rpk topic create events \
+          --brokers redpanda:9092 \
+          --partitions ${KAFKA_PARTITIONS:-6} \
+          --replicas 1 \
+          || true
+    restart: "no"
+
+  ingest-api:
     build: ./ingestor
+    entrypoint: ["/ingest-api"]
     environment:
       INGESTOR_ADDR: ":8082"
+      KAFKA_BROKERS: redpanda:9092
+      KAFKA_TOPIC: ${KAFKA_TOPIC:-events}
+      INGESTOR_WRITE_KEYS: ${INGESTOR_WRITE_KEYS:-}
+      INGESTOR_CORS_ORIGINS: ${INGESTOR_CORS_ORIGINS:-*}
+    expose:
+      - "8082"
+    depends_on:
+      redpanda:
+        condition: service_healthy
+      redpanda-init:
+        condition: service_completed_successfully
+    stop_grace_period: 15s
+    restart: unless-stopped
+
+  worker:
+    build: ./ingestor
+    entrypoint: ["/worker"]
+    environment:
+      KAFKA_BROKERS: redpanda:9092
+      KAFKA_TOPIC: ${KAFKA_TOPIC:-events}
+      KAFKA_GROUP: ${KAFKA_GROUP:-clickhouse-writers}
       CLICKHOUSE_ADDR: clickhouse:9000
       CLICKHOUSE_DB: ${CLICKHOUSE_DB:-default}
       CLICKHOUSE_USER: ${CLICKHOUSE_USER:-default}
       CLICKHOUSE_PASSWORD: ${CLICKHOUSE_PASSWORD:-dev}
-      INGESTOR_WRITE_KEYS: ${INGESTOR_WRITE_KEYS:-}
-      INGESTOR_CORS_ORIGINS: ${INGESTOR_CORS_ORIGINS:-*}
-      INGESTOR_QUEUE_SIZE: ${INGESTOR_QUEUE_SIZE:-10000}
       INGESTOR_BATCH_SIZE: ${INGESTOR_BATCH_SIZE:-1000}
       INGESTOR_FLUSH_INTERVAL: ${INGESTOR_FLUSH_INTERVAL:-5s}
-    ports:
-      - "8082:8082"
     depends_on:
       clickhouse:
         condition: service_healthy
-    # Covers the 10s HTTP drain plus flush retries, so queued events reach ClickHouse before the container is killed.
+      redpanda:
+        condition: service_healthy
+      redpanda-init:
+        condition: service_completed_successfully
     stop_grace_period: 30s
+    restart: unless-stopped
+
+  nginx:
+    image: nginx:1.27-alpine
+    ports:
+      - "8082:8082"
+    volumes:
+      - ./deploy/nginx.conf:/etc/nginx/nginx.conf:ro
+    depends_on:
+      - ingest-api
+    restart: unless-stopped
+
+  query:
+    build: ./querying-engine
+    environment:
+      QUERY_ADDR: ":8083"
+      CLICKHOUSE_ADDR: clickhouse:9000
+      CLICKHOUSE_DB: ${CLICKHOUSE_DB:-default}
+      CLICKHOUSE_USER: ${CLICKHOUSE_USER:-default}
+      CLICKHOUSE_PASSWORD: ${CLICKHOUSE_PASSWORD:-dev}
+      QUERY_READ_KEYS: ${QUERY_READ_KEYS:-}
+      QUERY_CORS_ORIGINS: ${QUERY_CORS_ORIGINS:-*}
+    ports:
+      - "8083:8083"
+    depends_on:
+      clickhouse:
+        condition: service_healthy
     restart: unless-stopped
 
 volumes:
   clickhouse-data:
+  redpanda-data:

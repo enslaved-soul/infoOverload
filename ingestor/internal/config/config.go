@@ -17,9 +17,11 @@ type Config struct {
 	// WriteKeys maps write key to project id. Nil when INGESTOR_WRITE_KEYS is unset (dev mode).
 	WriteKeys     map[string]string
 	CORSOrigins   []string
-	QueueSize     int
 	BatchSize     int
 	FlushInterval time.Duration
+	KafkaBrokers  []string
+	KafkaTopic    string
+	KafkaGroup    string
 }
 
 func Load() (Config, error) {
@@ -30,13 +32,13 @@ func Load() (Config, error) {
 		ClickHouseUser:     getenv("CLICKHOUSE_USER", "default"),
 		ClickHousePassword: getenv("CLICKHOUSE_PASSWORD", "dev"),
 		CORSOrigins:        splitList(getenv("INGESTOR_CORS_ORIGINS", "*")),
+		KafkaBrokers:       splitList(getenv("KAFKA_BROKERS", "localhost:19092")),
+		KafkaTopic:         getenv("KAFKA_TOPIC", "events"),
+		KafkaGroup:         getenv("KAFKA_GROUP", "clickhouse-writers"),
 	}
 
 	var err error
 	if cfg.WriteKeys, err = parseWriteKeys(os.Getenv("INGESTOR_WRITE_KEYS")); err != nil {
-		return Config{}, err
-	}
-	if cfg.QueueSize, err = getint("INGESTOR_QUEUE_SIZE", 10000); err != nil {
 		return Config{}, err
 	}
 	if cfg.BatchSize, err = getint("INGESTOR_BATCH_SIZE", 1000); err != nil {
@@ -44,6 +46,9 @@ func Load() (Config, error) {
 	}
 	if cfg.FlushInterval, err = time.ParseDuration(getenv("INGESTOR_FLUSH_INTERVAL", "5s")); err != nil {
 		return Config{}, fmt.Errorf("INGESTOR_FLUSH_INTERVAL: %w", err)
+	}
+	if len(cfg.KafkaBrokers) == 0 {
+		return Config{}, fmt.Errorf("KAFKA_BROKERS must not be empty")
 	}
 	return cfg, nil
 }

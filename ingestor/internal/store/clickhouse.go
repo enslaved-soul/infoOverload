@@ -68,7 +68,7 @@ func FlushEvents(conn driver.Conn, buffer []event.Event) error {
 		}
 
 		props := "{}"
-		if len(ev.Props) > 0 {
+		if len(ev.Props) > 0 && string(ev.Props) != "null" {
 			props = string(ev.Props)
 		}
 

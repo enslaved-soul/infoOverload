@@ -1,34 +1,48 @@
 package api
 
 import (
+	"context"
 	"encoding/json"
 	"fmt"
+	"log"
 	"net/http"
+	"time"
 
 	"github.com/google/uuid"
 
 	"github.com/enslaved-soul/infoOverload/ingestor/internal/event"
-	"github.com/enslaved-soul/infoOverload/ingestor/internal/ingest"
 )
 
 const (
 	maxBodyBytes   = 1 << 20
 	maxBatchEvents = 500
+	publishTimeout = 10 * time.Second
 )
 
+// Publisher is implemented by queue.Publisher.
+type Publisher interface {
+	Publish(ctx context.Context, projectID string, events []event.Event) error
+}
+
 type Handler struct {
-	batcher *ingest.Batcher
+	publisher Publisher
 	// writeKeys maps write key to project id. A nil map means dev mode: any key is accepted and used as the project id.
 	writeKeys map[string]string
 }
 
-func NewHandler(batcher *ingest.Batcher, writeKeys map[string]string) *Handler {
-	return &Handler{batcher: batcher, writeKeys: writeKeys}
+func NewHandler(publisher Publisher, writeKeys map[string]string) *Handler {
+	return &Handler{publisher: publisher, writeKeys: writeKeys}
 }
 
 func (h *Handler) Register(mux *http.ServeMux) {
 	mux.HandleFunc("POST /v1/event", h.HandleEvent)
 	mux.HandleFunc("POST /v1/batch", h.HandleBatch)
+	mux.HandleFunc("GET /healthz", h.HandleHealth)
+}
+
+func (h *Handler) HandleHealth(w http.ResponseWriter, _ *http.Request) {
+	w.WriteHeader(http.StatusOK)
+	_, _ = w.Write([]byte("ok"))
 }
 
 func (h *Handler) HandleEvent(w http.ResponseWriter, r *http.Request) {
@@ -81,8 +95,11 @@ func (h *Handler) accept(w http.ResponseWriter, projectID string, evs []event.Ev
 		evs[i].ProjectID = projectID
 	}
 
-	if !h.batcher.Enqueue(evs) {
-		http.Error(w, "overloaded", http.StatusTooManyRequests)
+	ctx, cancel := context.WithTimeout(context.Background(), publishTimeout)
+	defer cancel()
+	if err := h.publisher.Publish(ctx, projectID, evs); err != nil {
+		log.Printf("publish failed: %v", err)
+		http.Error(w, "broker unavailable", http.StatusServiceUnavailable)
 		return
 	}
 	w.WriteHeader(http.StatusAccepted)

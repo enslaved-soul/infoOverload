@@ -12,8 +12,7 @@ import (
 
 	"github.com/enslaved-soul/infoOverload/ingestor/internal/api"
 	"github.com/enslaved-soul/infoOverload/ingestor/internal/config"
-	"github.com/enslaved-soul/infoOverload/ingestor/internal/ingest"
-	"github.com/enslaved-soul/infoOverload/ingestor/internal/store"
+	"github.com/enslaved-soul/infoOverload/ingestor/internal/queue"
 )
 
 func main() {
@@ -22,25 +21,18 @@ func main() {
 		log.Fatal(err)
 	}
 
-	conn, err := store.DBConnect(cfg.ClickHouseAddr, cfg.ClickHouseDB, cfg.ClickHouseUser, cfg.ClickHousePassword)
+	publisher, err := queue.NewPublisher(cfg.KafkaBrokers, cfg.KafkaTopic)
 	if err != nil {
 		log.Fatal(err)
 	}
-	defer conn.Close()
-	if err := store.EnsureSchema(conn); err != nil {
-		log.Fatal(err)
-	}
+	defer publisher.Close()
 
 	if cfg.WriteKeys == nil {
 		log.Print("WARNING: INGESTOR_WRITE_KEYS is not set; accepting any write key and using it as the project id")
 	}
 
-	batcher := ingest.NewBatcher(conn, cfg.QueueSize, cfg.BatchSize, cfg.FlushInterval)
-	batcherCtx, stopBatcher := context.WithCancel(context.Background())
-	go batcher.Run(batcherCtx)
-
 	mux := http.NewServeMux()
-	api.NewHandler(batcher, cfg.WriteKeys).Register(mux)
+	api.NewHandler(publisher, cfg.WriteKeys).Register(mux)
 	srv := &http.Server{
 		Addr:              cfg.Addr,
 		Handler:           api.CORS(cfg.CORSOrigins, mux),
@@ -51,21 +43,17 @@ func main() {
 	defer stop()
 
 	go func() {
-		log.Printf("listening on %s", cfg.Addr)
+		log.Printf("ingest-api listening on %s (topic=%s brokers=%v)", cfg.Addr, cfg.KafkaTopic, cfg.KafkaBrokers)
 		if err := srv.ListenAndServe(); err != nil && !errors.Is(err, http.ErrServerClosed) {
 			log.Fatal(err)
 		}
 	}()
 
 	<-ctx.Done()
-	log.Print("shutting down: draining in-flight requests")
+	log.Print("shutting down ingest-api")
 	shutdownCtx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
 	defer cancel()
 	if err := srv.Shutdown(shutdownCtx); err != nil {
 		log.Printf("http shutdown: %v", err)
 	}
-
-	stopBatcher()
-	<-batcher.Done()
-	log.Print("flushed remaining events")
 }

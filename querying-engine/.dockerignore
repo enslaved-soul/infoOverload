@@ -1,0 +1,3 @@
+*.txt
+Dockerfile
+.dockerignore

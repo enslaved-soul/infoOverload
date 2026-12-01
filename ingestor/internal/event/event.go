@@ -13,8 +13,9 @@ type Context struct {
 }
 
 type Event struct {
-	// ProjectID is resolved server-side from the write key and must never be taken from the request body.
-	ProjectID string          `json:"-"`
+	// ProjectID is stamped server-side from the write key. Included in Kafka so workers can insert it.
+	// HTTP handlers always overwrite whatever the client sent.
+	ProjectID string          `json:"project_id"`
 	EventID   string          `json:"event_id"`
 	EventType string          `json:"event_type"`
 	EventName string          `json:"event_name"`

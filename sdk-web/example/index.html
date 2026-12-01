@@ -1,0 +1,26 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <title>infoOverload SDK example</title>
+  </head>
+  <body>
+    <h1>infoOverload web SDK</h1>
+    <p>Open the console to see queued events. Events are sent every 5s, after 20 events, or when you leave the tab.</p>
+    <button id="track">track("button_clicked")</button>
+    <button id="identify">identify("user-42")</button>
+    <button id="reset">reset()</button>
+    <button id="flush">flush()</button>
+
+    <script src="../dist/index.global.js"></script>
+    <script>
+      InfoOverload.init({ writeKey: "dev", endpoint: "http://localhost:8082", appVersion: "example", debug: true });
+      InfoOverload.page();
+
+      document.getElementById("track").onclick = () => InfoOverload.track("button_clicked", { button: "demo" });
+      document.getElementById("identify").onclick = () => InfoOverload.identify("user-42", { plan: "pro" });
+      document.getElementById("reset").onclick = () => InfoOverload.reset();
+      document.getElementById("flush").onclick = () => InfoOverload.flush();
+    </script>
+  </body>
+</html>
