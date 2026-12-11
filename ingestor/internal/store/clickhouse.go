@@ -43,6 +43,10 @@ func EnsureSchema(conn driver.Conn) error {
 		return err
 	}
 
+	if err := ensureIdentities(ctx, conn); err != nil {
+		return err
+	}
+
 	// CREATE TABLE IF NOT EXISTS silently keeps a table created with an older schema.
 	var n uint64
 	if err := conn.QueryRow(ctx, `

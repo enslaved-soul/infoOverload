@@ -1,9 +1,11 @@
 import { useMemo, useState } from "react";
 import { Bar, BarChart, CartesianGrid, Line, LineChart, ResponsiveContainer, Tooltip, XAxis, YAxis } from "recharts";
-import type { FunnelStep, Granularity, RetentionCohort, TrendsResult } from "../types";
+import type { ActiveResult, ActiveSummary, FunnelResult, FunnelStep, Granularity, RetentionCohort, Series, TrendsResult } from "../types";
 import { FUNNEL_DARK, FUNNEL_LIGHT, useDark, useSeriesColors } from "../theme";
 
-const fmt = (n: number) => n.toLocaleString();
+/** Integers with separators; fractions with up to 2 decimals (averages, ratios, formulas). */
+export const fmt = (n: number) => (Number.isInteger(n) ? n.toLocaleString() : n.toLocaleString(undefined, { maximumFractionDigits: 2 }));
+export const pct = (n: number, digits = 1) => `${(n * 100).toFixed(digits)}%`;
 const MAX_SHOWN = 8;
 
 export function bucketLabel(iso: string, g: Granularity | "day" | "week" | "month", long = false): string {
@@ -14,7 +16,27 @@ export function bucketLabel(iso: string, g: Granularity | "day" | "week" | "mont
   return d.toLocaleDateString(undefined, { ...o, month: "short", day: "numeric", year: long ? "numeric" : undefined });
 }
 
-interface TipProps { active?: boolean; label?: string; payload?: { name: string; value: number; color: string }[] }
+/** "+12.5%" against the previous period; text and an arrow carry the direction, not colour alone. */
+export function Delta({ now, prev, invert = false }: { now: number; prev?: number | null; invert?: boolean }) {
+  if (prev === undefined || prev === null) return null;
+  if (prev === 0) return <span className="delta flat">{now === 0 ? "no change" : "new"}</span>;
+  const change = (now - prev) / prev;
+  const good = invert ? change < 0 : change > 0;
+  const cls = Math.abs(change) < 0.0005 ? "flat" : good ? "up" : "down";
+  return <span className={`delta ${cls}`} title={`previous period: ${fmt(prev)}`}>{change > 0 ? "▲" : change < 0 ? "▼" : "■"} {Math.abs(change * 100).toFixed(1)}%</span>;
+}
+
+export function Tile({ label, value, prev, hint, format = fmt }: { label: string; value: number; prev?: number | null; hint?: string; format?: (n: number) => string }) {
+  return (
+    <div className="tile">
+      <div className="tile-label" title={hint ?? label}>{label}</div>
+      <div className="tile-value">{format(value)}</div>
+      <Delta now={value} prev={prev} />
+    </div>
+  );
+}
+
+interface TipProps { active?: boolean; label?: string; payload?: { name: string; value: number; color: string; strokeDasharray?: string }[] }
 
 function Tip({ active, label, payload }: TipProps) {
   if (!active || !payload?.length) return null;
@@ -23,7 +45,7 @@ function Tip({ active, label, payload }: TipProps) {
       <div className="t">{label}</div>
       {payload.map((p) => (
         <div className="r" key={p.name}>
-          <span><i style={{ background: p.color }} />{p.name}</span>
+          <span><i style={{ background: p.color, opacity: p.strokeDasharray ? 0.5 : 1 }} />{p.name}</span>
           <b>{fmt(p.value)}</b>
         </div>
       ))}
@@ -31,37 +53,57 @@ function Tip({ active, label, payload }: TipProps) {
   );
 }
 
+const PREV = " (previous)";
+
 export function TrendChart({ data, granularity, compact }: { data: TrendsResult; granularity: Granularity; compact?: boolean }) {
   const colors = useSeriesColors();
   const [view, setView] = useState<"line" | "bar" | "table">("line");
 
-  // Fold series beyond the palette into one capped view; the legend says so.
-  const series = data.series.slice(0, MAX_SHOWN);
-  const hidden = data.series.length - series.length + (data.truncated ? 1 : 0);
+  // With a formula, the formula is the answer: chart it alone; the metrics behind it stay in the tiles.
+  const hasFormula = data.series.some((s) => s.key === "formula");
+  const charted = hasFormula ? data.series.filter((s) => s.key === "formula") : data.series;
+  const series = charted.slice(0, MAX_SHOWN);
+  const hidden = charted.length - series.length + (data.truncated ? 1 : 0);
+  const withPrev = series.length <= 3 && series.some((s) => s.prev_points);
+  const names = series.map((s) => s.name || "Events");
+
   const rows = useMemo(
     () => (series[0]?.points ?? []).map((p, i) => {
       const row: Record<string, string | number> = { label: bucketLabel(p.bucket, granularity), iso: p.bucket };
-      series.forEach((s) => { row[s.name || "Events"] = s.points[i]?.count ?? 0; });
+      series.forEach((s, k) => {
+        row[names[k]] = s.points[i]?.value ?? 0;
+        if (withPrev && s.prev_points) row[names[k] + PREV] = s.prev_points[i] ?? 0;
+      });
       return row;
     }),
-    [series, granularity],
+    [series, names, granularity, withPrev],
   );
-  const names = series.map((s) => s.name || "Events");
-  const single = series.length === 1;
-  const grandTotal = single ? series[0].total : 0;
-  const allZero = series.every((s) => s.total === 0);
+  const allZero = series.every((s) => s.total === 0 && s.points.every((p) => p.value === 0));
+  // One tile per metric (no breakdown), so a multi-metric report reads like a KPI row.
+  const tiles: Series[] = data.series.filter((s) => !s.group).slice(0, 6);
 
+  if (!data.series.length) return <div className="empty">No matching events in this range.</div>;
   return (
     <div>
+      {!compact && tiles.length > 0 && (
+        <div className="tiles">
+          {tiles.map((s) => <Tile key={s.key + s.name} label={s.key === "formula" ? s.label : `${s.key} · ${s.label}`} value={s.total} prev={s.prev_total} />)}
+        </div>
+      )}
       {!compact && (
         <div className="toolbar">
-          {single && <div><div className="big">{fmt(grandTotal)}</div><div className="muted small">in period (sum of buckets)</div></div>}
+          <span className="muted small">{tiles.length ? "Totals are for the whole range (unique counts are not summed across days)." : ""}</span>
           <span className="grow" />
           <div className="seg" role="group" aria-label="Chart view">
             {(["line", "bar", "table"] as const).map((v) => (
               <button key={v} aria-pressed={view === v} onClick={() => setView(v)}>{v[0].toUpperCase() + v.slice(1)}</button>
             ))}
           </div>
+        </div>
+      )}
+      {compact && tiles.length === 1 && (
+        <div className="row" style={{ alignItems: "baseline", marginBottom: 4 }}>
+          <span className="big sm">{fmt(tiles[0].total)}</span><Delta now={tiles[0].total} prev={tiles[0].prev_total} />
         </div>
       )}
       {allZero && <div className="muted small" style={{ marginBottom: 6 }}>No matching events in this range.</div>}
@@ -73,6 +115,7 @@ export function TrendChart({ data, granularity, compact }: { data: TrendsResult;
               {rows.map((r) => (
                 <tr key={r.iso as string}><td>{r.label}</td>{names.map((n) => <td key={n}>{fmt(r[n] as number)}</td>)}</tr>
               ))}
+              <tr className="total-row"><td>Total for range</td>{series.map((s) => <td key={s.name}>{fmt(s.total)}</td>)}</tr>
             </tbody>
           </table>
         </div>
@@ -83,19 +126,22 @@ export function TrendChart({ data, granularity, compact }: { data: TrendsResult;
               <BarChart data={rows} margin={{ top: 8, right: 8, bottom: 0, left: -8 }}>
                 <CartesianGrid vertical={false} stroke="var(--grid)" />
                 <XAxis dataKey="label" tickLine={false} axisLine={false} tick={{ fill: "var(--text-2)", fontSize: 11 }} minTickGap={24} />
-                <YAxis tickLine={false} axisLine={false} tick={{ fill: "var(--text-2)", fontSize: 11 }} allowDecimals={false} />
+                <YAxis tickLine={false} axisLine={false} tick={{ fill: "var(--text-2)", fontSize: 11 }} />
                 <Tooltip content={<Tip />} cursor={{ fill: "var(--surface-2)" }} />
                 {names.map((n, i) => (
-                  <Bar key={n} dataKey={n} stackId="a" fill={colors[i]} stroke="var(--surface)" strokeWidth={1}
-                    radius={i === names.length - 1 ? [4, 4, 0, 0] : 0} maxBarSize={36} isAnimationActive={false} />
+                  <Bar key={n} dataKey={n} stackId={hasFormula || series.some((s) => s.key !== series[0].key) ? undefined : "a"} fill={colors[i]} stroke="var(--surface)" strokeWidth={1}
+                    radius={[4, 4, 0, 0]} maxBarSize={36} isAnimationActive={false} />
                 ))}
               </BarChart>
             ) : (
               <LineChart data={rows} margin={{ top: 8, right: 8, bottom: 0, left: -8 }}>
                 <CartesianGrid vertical={false} stroke="var(--grid)" />
                 <XAxis dataKey="label" tickLine={false} axisLine={false} tick={{ fill: "var(--text-2)", fontSize: 11 }} minTickGap={24} />
-                <YAxis tickLine={false} axisLine={false} tick={{ fill: "var(--text-2)", fontSize: 11 }} allowDecimals={false} />
+                <YAxis tickLine={false} axisLine={false} tick={{ fill: "var(--text-2)", fontSize: 11 }} />
                 <Tooltip content={<Tip />} cursor={{ stroke: "var(--text-3)", strokeDasharray: "3 3" }} />
+                {withPrev && names.map((n, i) => (
+                  <Line key={n + PREV} type="linear" dataKey={n + PREV} stroke={colors[i]} strokeOpacity={0.45} strokeWidth={1.5} strokeDasharray="4 4" dot={false} isAnimationActive={false} />
+                ))}
                 {names.map((n, i) => (
                   <Line key={n} type="linear" dataKey={n} stroke={colors[i]} strokeWidth={2} dot={rows.length <= 14 ? { r: 3, strokeWidth: 0, fill: colors[i] } : false}
                     activeDot={{ r: 5, stroke: "var(--surface)", strokeWidth: 2 }} isAnimationActive={false} />
@@ -105,9 +151,10 @@ export function TrendChart({ data, granularity, compact }: { data: TrendsResult;
           </ResponsiveContainer>
         </div>
       )}
-      {names.length > 1 && view !== "table" && (
+      {(names.length > 1 || withPrev) && view !== "table" && (
         <ul className="legend">
           {names.map((n, i) => <li key={n}><i style={{ background: colors[i] }} />{n}</li>)}
+          {withPrev && <li><i className="dashed" />previous period</li>}
           {hidden > 0 && <li>+ more values not shown (top {MAX_SHOWN} by volume)</li>}
         </ul>
       )}
@@ -115,40 +162,124 @@ export function TrendChart({ data, granularity, compact }: { data: TrendsResult;
   );
 }
 
-export function FunnelChart({ steps }: { steps: FunnelStep[] }) {
+function FunnelBars({ steps, ramp }: { steps: FunnelStep[]; ramp: string[] }) {
+  return (
+    <div className="funnel">
+      {steps.map((s, i) => {
+        const prev = i > 0 ? steps[i - 1].users : 0;
+        const drop = i > 0 && prev > 0 ? 1 - s.users / prev : 0;
+        return (
+          <div className="step" key={i}>
+            <div className="name" title={s.event_name}>{i + 1}. {s.event_name}</div>
+            <div className="bar" title={`${fmt(s.users)} users`}>
+              <div style={{ width: `${Math.max(s.rate * 100, 0.5)}%`, background: ramp[Math.min(i, ramp.length - 1)] }} />
+            </div>
+            <div className="num">
+              <b>{fmt(s.users)}</b> <span className="muted">· {pct(s.rate)}</span>
+              {i > 0 && <div className="muted small">−{pct(drop)} from prev</div>}
+            </div>
+          </div>
+        );
+      })}
+    </div>
+  );
+}
+
+export function FunnelChart({ data }: { data: FunnelResult }) {
   const dark = useDark();
   const ramp = dark ? FUNNEL_DARK : FUNNEL_LIGHT;
+  const steps = data.steps;
   if (steps.every((s) => s.users === 0)) return <div className="empty">No users completed the first step in this range.</div>;
   const overall = steps.length ? steps[steps.length - 1].rate : 0;
   return (
     <div>
-      <div className="toolbar"><div><div className="big">{(overall * 100).toFixed(1)}%</div><div className="muted small">overall conversion</div></div></div>
-      <div className="funnel">
-        {steps.map((s, i) => {
-          const prev = i > 0 ? steps[i - 1].users : 0;
-          const drop = i > 0 && prev > 0 ? 1 - s.users / prev : 0;
-          return (
-            <div className="step" key={i}>
-              <div className="name" title={s.event_name}>{i + 1}. {s.event_name}</div>
-              <div className="bar" title={`${fmt(s.users)} users`}>
-                <div style={{ width: `${Math.max(s.rate * 100, 0.5)}%`, background: ramp[Math.min(i, ramp.length - 1)] }} />
-              </div>
-              <div className="num">
-                <b>{fmt(s.users)}</b> <span className="muted">· {(s.rate * 100).toFixed(1)}%</span>
-                {i > 0 && <div className="muted small">−{(drop * 100).toFixed(1)}% from prev</div>}
-              </div>
-            </div>
-          );
-        })}
+      <div className="toolbar"><div><div className="big">{pct(overall)}</div><div className="muted small">overall conversion · {fmt(steps[0].users)} people started</div></div></div>
+      <FunnelBars steps={steps} ramp={ramp} />
+      {data.breakdown && data.breakdown.length > 0 && (
+        <div className="scroll-x" style={{ marginTop: 18 }}>
+          <table className="data">
+            <thead><tr><th>Breakdown</th><th>Started</th>{steps.slice(1).map((s, i) => <th key={i}>→ {s.event_name}</th>)}<th>Overall</th></tr></thead>
+            <tbody>
+              {data.breakdown.map((g) => (
+                <tr key={g.group}>
+                  <td>{g.group}</td><td>{fmt(g.steps[0].users)}</td>
+                  {g.steps.slice(1).map((s, i) => <td key={i}>{fmt(s.users)} <span className="muted">({pct(s.rate, 0)})</span></td>)}
+                  <td><b>{pct(g.steps[g.steps.length - 1].rate)}</b></td>
+                </tr>
+              ))}
+            </tbody>
+          </table>
+        </div>
+      )}
+    </div>
+  );
+}
+
+export function ActiveTiles({ s, prev }: { s: ActiveSummary; prev?: ActiveSummary }) {
+  return (
+    <div className="tiles">
+      <Tile label="Active users" hint="Distinct people active in the range" value={s.active_users} prev={prev?.active_users} />
+      <Tile label="Avg DAU" hint="Average daily active people" value={Math.round(s.avg_dau)} prev={prev ? Math.round(prev.avg_dau) : undefined} />
+      <Tile label="WAU" hint="Distinct people in the 7 days ending on the last day" value={s.wau} prev={prev?.wau} />
+      <Tile label="MAU" hint="Distinct people in the 30 days ending on the last day" value={s.mau} prev={prev?.mau} />
+      <Tile label="Stickiness" hint="Average DAU / MAU: how many days a month people come back" value={s.stickiness} prev={prev?.stickiness} format={(n) => pct(n)} />
+      <Tile label="New users" hint="People whose first-ever event was in the range" value={s.new_users} prev={prev?.new_users} />
+    </div>
+  );
+}
+
+export function ActiveChart({ data, compact, show = "active" }: { data: ActiveResult; compact?: boolean; show?: "active" | "stickiness" | "new" }) {
+  const colors = useSeriesColors();
+  const rows = data.points.map((p) => ({ label: bucketLabel(p.day, "day"), DAU: p.dau, WAU: p.wau, MAU: p.mau, Stickiness: Math.round(p.stickiness * 1000) / 10, "New users": p.new_users }));
+  const lines = show === "active" ? ["DAU", "WAU", "MAU"] : show === "stickiness" ? ["Stickiness"] : [];
+  return (
+    <div>
+      {!compact && <ActiveTiles s={data.summary} prev={data.previous} />}
+      <div className={compact ? "chart-wrap sm" : "chart-wrap"}>
+        <ResponsiveContainer width="100%" height="100%">
+          {show === "new" ? (
+            <BarChart data={rows} margin={{ top: 8, right: 8, bottom: 0, left: -8 }}>
+              <CartesianGrid vertical={false} stroke="var(--grid)" />
+              <XAxis dataKey="label" tickLine={false} axisLine={false} tick={{ fill: "var(--text-2)", fontSize: 11 }} minTickGap={24} />
+              <YAxis tickLine={false} axisLine={false} tick={{ fill: "var(--text-2)", fontSize: 11 }} allowDecimals={false} />
+              <Tooltip content={<Tip />} cursor={{ fill: "var(--surface-2)" }} />
+              <Bar dataKey="New users" fill={colors[2]} radius={[4, 4, 0, 0]} maxBarSize={28} isAnimationActive={false} />
+            </BarChart>
+          ) : (
+            <LineChart data={rows} margin={{ top: 8, right: 8, bottom: 0, left: -8 }}>
+              <CartesianGrid vertical={false} stroke="var(--grid)" />
+              <XAxis dataKey="label" tickLine={false} axisLine={false} tick={{ fill: "var(--text-2)", fontSize: 11 }} minTickGap={24} />
+              <YAxis tickLine={false} axisLine={false} tick={{ fill: "var(--text-2)", fontSize: 11 }} unit={show === "stickiness" ? "%" : undefined} />
+              <Tooltip content={<Tip />} cursor={{ stroke: "var(--text-3)", strokeDasharray: "3 3" }} />
+              {lines.map((n, i) => (
+                <Line key={n} type="linear" dataKey={n} stroke={colors[show === "stickiness" ? 3 : i]} strokeWidth={2} dot={false}
+                  activeDot={{ r: 5, stroke: "var(--surface)", strokeWidth: 2 }} isAnimationActive={false} />
+              ))}
+            </LineChart>
+          )}
+        </ResponsiveContainer>
       </div>
+      {lines.length > 1 && (
+        <ul className="legend">{lines.map((n, i) => <li key={n}><i style={{ background: colors[i] }} />{n}{n === "DAU" ? " (daily)" : n === "WAU" ? " (rolling 7 days)" : " (rolling 30 days)"}</li>)}</ul>
+      )}
     </div>
   );
 }
 
 export function RetentionGrid({ cohorts, period }: { cohorts: RetentionCohort[]; period: "day" | "week" | "month" }) {
-  if (!cohorts.length) return <div className="empty">No users fired the start event in this range.</div>;
+  if (!cohorts.length) return <div className="empty">No users started a cohort in this range.</div>;
   const n = cohorts[0].retained.length;
   const unit = period[0].toUpperCase() + period.slice(1);
+  // Weighted average per period across cohorts that have reached it: the headline retention curve.
+  const avg = Array.from({ length: n }, (_, i) => {
+    let kept = 0, size = 0;
+    cohorts.forEach((c) => { const v = c.retained[i]; if (v !== null && v !== undefined) { kept += v; size += c.size; } });
+    return size ? kept / size : null;
+  });
+  const total = cohorts.reduce((a, c) => a + c.size, 0);
+  const cell = (rate: number | null, title: string, key: number) => rate === null
+    ? <td key={key} className="na">–</td>
+    : <td key={key} title={title} style={{ background: `color-mix(in srgb, var(--accent) ${Math.round(rate * 100)}%, var(--surface))`, color: rate > 0.5 ? "#fff" : "var(--text)" }}>{pct(rate, 0)}</td>;
   return (
     <div className="scroll-x">
       <table className="data ret">
@@ -156,21 +287,15 @@ export function RetentionGrid({ cohorts, period }: { cohorts: RetentionCohort[];
           <tr><th>Cohort</th><th>Users</th>{Array.from({ length: n }, (_, i) => <th key={i} style={{ textAlign: "center" }}>{unit} {i}</th>)}</tr>
         </thead>
         <tbody>
+          <tr className="total-row">
+            <td>All cohorts</td><td style={{ textAlign: "right" }}>{fmt(total)}</td>
+            {avg.map((r, i) => cell(r, "weighted average of cohorts that reached this period", i))}
+          </tr>
           {cohorts.map((c) => (
             <tr key={c.cohort}>
               <td>{bucketLabel(c.cohort, period, true)}</td>
               <td style={{ textAlign: "right" }}>{fmt(c.size)}</td>
-              {c.retained.map((v, i) => {
-                if (v === null) return <td key={i} className="na">–</td>;
-                const rate = c.size ? v / c.size : 0;
-                // Single-hue sequential: alpha of the accent over the surface; ink flips once the cell is dark enough.
-                return (
-                  <td key={i} title={`${fmt(v)} of ${fmt(c.size)} users`}
-                    style={{ background: `color-mix(in srgb, var(--accent) ${Math.round(rate * 100)}%, var(--surface))`, color: rate > 0.5 ? "#fff" : "var(--text)" }}>
-                    {(rate * 100).toFixed(0)}%
-                  </td>
-                );
-              })}
+              {c.retained.map((v, i) => cell(v === null ? null : c.size ? v / c.size : 0, v === null ? "" : `${fmt(v)} of ${fmt(c.size)} users`, i))}
             </tr>
           ))}
         </tbody>

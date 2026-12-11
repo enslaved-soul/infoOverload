@@ -46,8 +46,37 @@ func effectiveTime(ev event.Event, now time.Time) time.Time {
 	return ev.TimeStamp
 }
 
+// lookupChunk bounds how many ids go into one existence query. A batch can hold tens of thousands of events
+// (the worker batches Kafka records, and one record carries up to 500 events); ids are at most 128 bytes, so
+// 1000 ids keep each query near 130 KB, well under ClickHouse's 256 KB max_query_size.
+const lookupChunk = 1000
+
+// chunks splits events into consecutive slices of at most n.
+func chunks(events []event.Event, n int) [][]event.Event {
+	var out [][]event.Event
+	for len(events) > n {
+		out = append(out, events[:n])
+		events = events[n:]
+	}
+	if len(events) > 0 {
+		out = append(out, events)
+	}
+	return out
+}
+
 // existingKeys returns which of the batch's events are already stored.
 func existingKeys(ctx context.Context, conn driver.Conn, events []event.Event, now time.Time) (map[eventKey]struct{}, error) {
+	found := make(map[eventKey]struct{})
+	for _, part := range chunks(events, lookupChunk) {
+		if err := existingChunk(ctx, conn, part, now, found); err != nil {
+			return nil, err
+		}
+	}
+	return found, nil
+}
+
+// existingChunk looks up one chunk, bounded to that chunk's own time window.
+func existingChunk(ctx context.Context, conn driver.Conn, events []event.Event, now time.Time, found map[eventKey]struct{}) error {
 	minTs, maxTs := effectiveTime(events[0], now), effectiveTime(events[0], now)
 	ids := make([]string, 0, len(events))
 	for _, ev := range events {
@@ -65,19 +94,17 @@ func existingKeys(ctx context.Context, conn driver.Conn, events []event.Event, n
 		`SELECT project_id, event_id FROM events WHERE ts >= ? AND ts <= ? AND event_id IN ?`,
 		minTs.Add(-time.Second), maxTs.Add(time.Second), ids)
 	if err != nil {
-		return nil, err
+		return err
 	}
 	defer rows.Close()
-
-	found := make(map[eventKey]struct{})
 	for rows.Next() {
 		var k eventKey
 		if err := rows.Scan(&k.project, &k.id); err != nil {
-			return nil, err
+			return err
 		}
 		found[k] = struct{}{}
 	}
-	return found, rows.Err()
+	return rows.Err()
 }
 
 // InsertNew inserts only events not already stored and returns how many were inserted and dropped.
@@ -89,7 +116,7 @@ func InsertNew(ctx context.Context, conn driver.Conn, events []event.Event) (ins
 	unique := dedupInBatch(events)
 	dropped = len(events) - len(unique)
 
-	qctx, cancel := context.WithTimeout(ctx, 10*time.Second)
+	qctx, cancel := context.WithTimeout(ctx, 30*time.Second)
 	defer cancel()
 	found, err := existingKeys(qctx, conn, unique, time.Now().UTC())
 	if err != nil {

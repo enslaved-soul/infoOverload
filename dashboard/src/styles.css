@@ -140,3 +140,41 @@ table.events th:nth-child(5), table.props th:nth-child(2), table.props th:nth-ch
 /* public demo */
 .demo-banner { background: var(--accent-soft); border: 1px solid var(--border); border-radius: var(--radius); padding: 9px 14px; margin-bottom: 16px; font-size: 13px; color: var(--text); }
 .login .card { max-width: 380px; }
+
+/* KPI tiles */
+.tiles { display: grid; grid-template-columns: repeat(auto-fit, minmax(150px, 1fr)); gap: 12px; margin-bottom: 16px; }
+.tiles.inline { margin: 0; grid-template-columns: repeat(auto-fit, minmax(150px, max-content)); flex: 1 1 auto; }
+.tiles.skeleton { height: 92px; background: var(--surface); border: 1px solid var(--border); border-radius: var(--radius); }
+.tile { background: var(--surface); border: 1px solid var(--border); border-radius: var(--radius); padding: 12px 14px; min-width: 0; }
+.tiles.inline .tile { padding: 8px 12px; }
+.tile-label { font-size: 12px; color: var(--text-2); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.tile-value { font-size: 24px; font-weight: 650; letter-spacing: -.02em; font-variant-numeric: tabular-nums; margin: 2px 0; }
+.delta { font-size: 12px; font-weight: 550; font-variant-numeric: tabular-nums; white-space: nowrap; }
+.delta.up { color: var(--ok); } .delta.down { color: var(--danger); } .delta.flat { color: var(--text-2); font-weight: 400; }
+.big.sm { font-size: 22px; margin-right: 8px; }
+
+/* builder: metrics, chips, checkboxes */
+.metric { border: 1px solid var(--border); border-radius: 8px; padding: 8px; margin-bottom: 8px; background: var(--surface-2); }
+.metric-head { display: flex; gap: 6px; align-items: center; }
+.letter { display: inline-grid; place-items: center; width: 22px; height: 22px; border-radius: 6px; background: var(--accent-soft); color: var(--accent); font-weight: 650; font-size: 12px; flex: none; }
+.seg.wrap { display: grid; grid-template-columns: repeat(4, auto); }
+.seg.wrap button { padding: 6px 6px; font-size: 13px; white-space: nowrap; }
+.row.wrap { flex-wrap: wrap; }
+.check { display: flex; align-items: center; gap: 8px; font-size: 13px; cursor: pointer; }
+.chips { display: flex; flex-wrap: wrap; gap: 6px; margin-bottom: 6px; }
+.chip-x { display: inline-flex; align-items: center; gap: 4px; font-size: 12px; padding: 3px 4px 3px 9px; border-radius: 999px; background: var(--accent-soft); color: var(--accent); }
+.chip-x button { border: 0; background: transparent; color: inherit; cursor: pointer; padding: 0 4px; }
+.btn.small { min-height: 26px; padding: 3px 9px; font-size: 12px; }
+table.data tr.total-row td { font-weight: 600; border-top: 2px solid var(--border); }
+table.ret tr.total-row td:not(:first-child):not(:nth-child(2)) { font-weight: 600; }
+.legend i.dashed { background: transparent; border-top: 2px dashed var(--text-3); border-radius: 0; height: 0; width: 14px; vertical-align: 3px; }
+
+/* overview */
+table.top-events td.share { width: 35%; }
+table.top-events .share > div { height: 6px; background: var(--surface-2); border-radius: 3px; overflow: hidden; }
+table.top-events .share i { display: block; height: 100%; background: var(--accent); border-radius: 3px; }
+table.top-events td:nth-child(3), table.top-events th:nth-child(3) { text-align: right; }
+
+/* cohorts */
+.card.cohort { margin-bottom: 12px; }
+.preview { margin-top: 14px; padding: 12px; border-radius: 8px; background: var(--surface-2); border: 1px solid var(--border); min-height: 52px; }

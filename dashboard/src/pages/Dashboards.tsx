@@ -1,7 +1,7 @@
 import { useCallback, useEffect, useState } from "react";
 import { api } from "../api";
 import { ReportView } from "../components/ReportView";
-import type { Dashboard, Report } from "../types";
+import { normalizeReport, type Dashboard, type Report } from "../types";
 
 export function Dashboards({ project, openInInsights, readOnly = false }: { project: string; openInInsights: (r: Report) => void; readOnly?: boolean }) {
   const [list, setList] = useState<Dashboard[] | null>(null);
@@ -11,7 +11,8 @@ export function Dashboards({ project, openInInsights, readOnly = false }: { proj
 
   const load = useCallback(async (keep?: string) => {
     try {
-      const d = await api.dashboards(project);
+      // Reports saved by older versions are upgraded to the current shape on load.
+      const d = (await api.dashboards(project)).map((x) => ({ ...x, items: (x.items ?? []).map((i) => ({ ...i, report: normalizeReport(i.report) })) }));
       setList(d);
       setActive((cur) => (d.some((x) => x.id === (keep ?? cur)) ? (keep ?? cur) : d[0]?.id ?? ""));
     } catch (e) { setErr((e as Error).message); }
@@ -58,7 +59,7 @@ export function Dashboards({ project, openInInsights, readOnly = false }: { proj
       {dash && dash.items.length > 0 && (
         <div className="grid">
           {dash.items.map((item) => (
-            <div className="card" key={item.id} style={item.report.type === "retention" ? { gridColumn: "1 / -1" } : undefined}>
+            <div className="card" key={item.id} style={item.report.type === "retention" || item.report.type === "active" ? { gridColumn: "1 / -1" } : undefined}>
               <div className="card-head">
                 <h3>{item.title}</h3>
                 <div className="row">

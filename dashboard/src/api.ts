@@ -1,4 +1,4 @@
-import type { ApiKey, Dashboard, DashboardItem, EventInfo, EventSchema, Project, Report } from "./types";
+import { PROPERTY_MEASURES, type ApiKey, type Cohort, type CohortDef, type CohortPreview, type Dashboard, type DashboardItem, type EventInfo, type EventSchema, type Filter, type Project, type Report } from "./types";
 
 const TOKEN_KEY = "io:token";
 const PROJECT_KEY = "io:project";
@@ -65,6 +65,13 @@ export const api = {
     call<{ events: EventSchema[] }>("GET", `/v1/meta/schema?days=${days}`, undefined, project).then((r) => r.events),
 
   query: <T>(project: string, report: Report) => call<{ result: T }>("POST", "/v1/query", toQueryBody(report), project).then((r) => r.result),
+
+  cohorts: (project: string) => call<{ cohorts: Cohort[] }>("GET", `/v1/admin/projects/${project}/cohorts`).then((r) => r.cohorts),
+  createCohort: (project: string, name: string, definition: CohortDef) => call<Cohort>("POST", `/v1/admin/projects/${project}/cohorts`, { name, definition }),
+  updateCohort: (id: string, name: string, definition: CohortDef) => call<Cohort>("PUT", `/v1/admin/cohorts/${id}`, { name, definition }),
+  deleteCohort: (id: string) => call<void>("DELETE", `/v1/admin/cohorts/${id}`),
+  previewCohort: (project: string, def: { definition?: CohortDef; cohort_id?: string }) =>
+    call<CohortPreview>("POST", "/v1/cohorts/preview", def, project),
 };
 
 const PRESET_MS: Record<string, number> = { "24h": 864e5, "7d": 7 * 864e5, "14d": 14 * 864e5, "30d": 30 * 864e5, "90d": 90 * 864e5 };
@@ -79,21 +86,32 @@ export function resolveRange(preset: Report["range"], now = new Date()): { from:
 export function toQueryBody(r: Report) {
   const { from, to } = resolveRange(r.range);
   switch (r.type) {
-    case "trends":
-      return { type: "trends", from, to, ...r.trends, filters: r.trends.filters.filter(validFilter) };
+    case "trends": {
+      const t = r.trends;
+      return {
+        type: "trends", from, to, granularity: t.granularity, group_by: t.group_by, compare: t.compare,
+        formula: t.formula.trim(), filters: t.filters.filter(validFilter),
+        series: t.series.map((m) => ({
+          event: m.event, measure: m.measure, filters: m.filters.filter(validFilter), label: m.label || undefined,
+          property: PROPERTY_MEASURES.includes(m.measure) ? m.property : "",
+        })),
+      };
+    }
     case "funnel":
-      return { type: "funnel", from, to, steps: r.funnel.steps, window_seconds: r.funnel.window_days * 86400 };
+      return { type: "funnel", from, to, steps: r.funnel.steps, window_seconds: r.funnel.window_days * 86400, filters: r.funnel.filters.filter(validFilter), group_by: r.funnel.group_by };
     case "retention":
-      return { type: "retention", from, to, ...r.retention };
+      return { type: "retention", from, to, ...r.retention, filters: r.retention.filters.filter(validFilter) };
+    case "active":
+      return { type: "active", from, to, events: r.active.events, filters: r.active.filters.filter(validFilter), compare: r.active.compare };
   }
 }
 
-export const validFilter = (f: { field: string; op: string; value: string }) =>
+export const validFilter = (f: Filter) =>
   f.field !== "" && (f.op === "set" || f.op === "not_set" || f.value !== "");
 
 /** True once the report has the minimum inputs to run. */
 export function isRunnable(r: Report): boolean {
   if (r.type === "funnel") return r.funnel.steps.length >= 2 && r.funnel.steps.every((s) => s);
-  if (r.type === "retention") return !!r.retention.start_event && !!r.retention.return_event;
+  if (r.type === "trends") return r.trends.series.every((m) => !PROPERTY_MEASURES.includes(m.measure) || !!m.property);
   return true;
 }

@@ -1,0 +1,119 @@
+package query
+
+import (
+	"context"
+	"fmt"
+	"strings"
+	"time"
+
+	"github.com/ClickHouse/clickhouse-go/v2/lib/driver"
+)
+
+// Q carries what every query needs: the connection, the project being queried, a way to load the project's saved
+// cohorts (for "cohort" filters) and the clock.
+type Q struct {
+	Conn    driver.Conn
+	Project string
+	// Cohort returns a saved cohort of this project by id. Nil disables cohort filters.
+	Cohort func(ctx context.Context, id string) (*CohortDef, error)
+	Now    time.Time
+}
+
+func (q *Q) now() time.Time {
+	if q.Now.IsZero() {
+		return time.Now().UTC()
+	}
+	return q.Now.UTC()
+}
+
+// srcOpts selects the events a query reads.
+type srcOpts struct {
+	from, to time.Time // zero = unbounded
+	events   []string  // empty = any event
+	filters  []Filter  // column, property and cohort filters
+}
+
+// personExpr is who an event belongs to. Identity stitching: an event with a user id belongs to that user; an
+// anonymous event belongs to the user its anonymous id was later identified as (the identities table, kept up
+// to date by a materialized view on events); otherwise it stays with the anonymous id.
+const personExpr = "if(e.user_id != '', e.user_id, if(m.uid != '', m.uid, e.anon_id))"
+
+// source returns a subquery of the project's events with a resolved `person` column, and its bind args.
+// The time and event-name conditions stay next to the table so ClickHouse can use the primary key
+// (project_id, event_name, ts); filters (including cohort membership) apply on the outside.
+func (q *Q) source(ctx context.Context, o srcOpts) (string, []any, error) {
+	inner := []string{"e.project_id = ?"}
+	args := []any{q.Project, q.Project}
+	if !o.from.IsZero() {
+		inner = append(inner, "e.ts >= ?")
+		args = append(args, o.from)
+	}
+	if !o.to.IsZero() {
+		inner = append(inner, "e.ts < ?")
+		args = append(args, o.to)
+	}
+	if len(o.events) > 0 {
+		inner = append(inner, "e.event_name IN ("+strings.TrimSuffix(strings.Repeat("?, ", len(o.events)), ", ")+")")
+		for _, ev := range o.events {
+			args = append(args, ev)
+		}
+	}
+	where, whereArgs, err := q.filterSQL(ctx, o.filters)
+	if err != nil {
+		return "", nil, err
+	}
+	sql := fmt.Sprintf(`(
+		SELECT * FROM (
+			SELECT e.event_name AS event_name, e.event_type AS event_type, e.ts AS ts,
+			       e.user_id AS user_id, e.anon_id AS anon_id, e.session_id AS session_id,
+			       e.platform AS platform, e.app_version AS app_version, e.os_version AS os_version,
+			       e.device_model AS device_model, e.props AS props,
+			       %s AS person
+			FROM events AS e
+			LEFT JOIN (
+				SELECT anon_id AS aid, argMax(user_id, ts) AS uid FROM identities WHERE project_id = ? GROUP BY anon_id
+			) AS m ON e.anon_id = m.aid
+			WHERE %s
+		) WHERE 1%s
+	)`, personExpr, strings.Join(inner, " AND "), where)
+	return sql, append(args, whereArgs...), nil
+}
+
+// filterSQL is whereClause plus cohort membership filters ({field: "cohort", op: "in"|"not_in", value: id}).
+func (q *Q) filterSQL(ctx context.Context, filters []Filter) (string, []any, error) {
+	var plain []Filter
+	var sb strings.Builder
+	var args []any
+	for _, f := range filters {
+		if f.Field != "cohort" {
+			plain = append(plain, f)
+			continue
+		}
+		if f.Op != "in" && f.Op != "not_in" {
+			return "", nil, invalid("cohort filters use in or not_in")
+		}
+		if q.Cohort == nil {
+			return "", nil, invalid("cohort filters are not available here")
+		}
+		def, err := q.Cohort(ctx, f.Value)
+		if err != nil {
+			return "", nil, err
+		}
+		sub, subArgs, err := q.cohortSQL(ctx, *def)
+		if err != nil {
+			return "", nil, err
+		}
+		not := ""
+		if f.Op == "not_in" {
+			not = "NOT "
+		}
+		fmt.Fprintf(&sb, " AND person %sIN (%s)", not, sub)
+		args = append(args, subArgs...)
+	}
+	where, whereArgs, err := whereClause(plain)
+	if err != nil {
+		return "", nil, err
+	}
+	// Column/property filters first, then cohorts: the SQL text and args must stay in the same order.
+	return where + sb.String(), append(whereArgs, args...), nil
+}

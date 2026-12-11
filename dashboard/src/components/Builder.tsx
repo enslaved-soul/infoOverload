@@ -1,19 +1,48 @@
 import { useEffect, useState } from "react";
 import { api } from "../api";
-import type { EventInfo, Filter, Op, Report } from "../types";
+import { PROPERTY_MEASURES, newMetric, type Cohort, type EventInfo, type Filter, type Measure, type Metric, type Op, type Report, type ReportType } from "../types";
 
-const COLUMNS = ["platform", "app_version", "os_version", "device_model", "event_type", "user_id"];
+export const COLUMNS = ["platform", "app_version", "os_version", "device_model", "event_type", "user_id"];
 const OPS: [Op, string][] = [
   ["eq", "is"], ["neq", "is not"], ["contains", "contains"], ["not_contains", "doesn't contain"],
   ["gt", ">"], ["gte", "≥"], ["lt", "<"], ["lte", "≤"], ["set", "is set"], ["not_set", "not set"],
 ];
+const MEASURES: { group: string; items: [Measure, string][] }[] = [
+  { group: "Counts", items: [["total", "Total events"], ["unique_users", "Unique users"], ["per_user", "Events per user"], ["sessions", "Sessions"]] },
+  { group: "Property value", items: [["sum", "Sum of…"], ["avg", "Average of…"], ["median", "Median of…"], ["p90", "90th percentile of…"], ["p99", "99th percentile of…"], ["min", "Minimum of…"], ["max", "Maximum of…"]] },
+];
+const LETTERS = "ABCDE";
 
 export const PRESETS: [Report["range"], string][] = [["24h", "Last 24 hours"], ["7d", "Last 7 days"], ["14d", "Last 14 days"], ["30d", "Last 30 days"], ["90d", "Last 90 days"]];
+const TYPES: [ReportType, string][] = [["trends", "Trends"], ["funnel", "Funnels"], ["retention", "Retention"], ["active", "Active users"]];
 
-function EventSelect({ events, value, onChange, allLabel }: { events: EventInfo[]; value: string; onChange: (v: string) => void; allLabel?: string }) {
+/** Event names and saved cohorts for a project, loaded once per builder. */
+export function useProjectMeta(project: string) {
+  const [events, setEvents] = useState<EventInfo[]>([]);
+  const [cohorts, setCohorts] = useState<Cohort[]>([]);
+  useEffect(() => {
+    let live = true;
+    api.events(project).then((e) => live && setEvents(e)).catch(() => live && setEvents([]));
+    api.cohorts(project).then((c) => live && setCohorts(c)).catch(() => live && setCohorts([]));
+    return () => { live = false; };
+  }, [project]);
+  return { events, cohorts };
+}
+
+function useProps(project: string, event: string) {
+  const [props, setProps] = useState<string[]>([]);
+  useEffect(() => {
+    let live = true;
+    api.properties(project, event).then((p) => live && setProps(p)).catch(() => live && setProps([]));
+    return () => { live = false; };
+  }, [project, event]);
+  return props;
+}
+
+export function EventSelect({ events, value, onChange, allLabel, label }: { events: EventInfo[]; value: string; onChange: (v: string) => void; allLabel?: string; label?: string }) {
   const known = events.some((e) => e.name === value);
   return (
-    <select value={value} onChange={(e) => onChange(e.target.value)}>
+    <select value={value} onChange={(e) => onChange(e.target.value)} aria-label={label ?? "Event"}>
       {allLabel !== undefined ? <option value="">{allLabel}</option> : <option value="" disabled>Select event…</option>}
       {!known && value && <option value={value}>{value}</option>}
       {events.map((e) => <option key={e.name} value={e.name}>{e.name} ({e.count.toLocaleString()})</option>)}
@@ -21,30 +50,55 @@ function EventSelect({ events, value, onChange, allLabel }: { events: EventInfo[
   );
 }
 
-function FilterRow({ project, event, f, props, onChange, onRemove }: {
-  project: string; event: string; f: Filter; props: string[]; onChange: (f: Filter) => void; onRemove: () => void;
+function FieldOptions({ props, withEventName }: { props: string[]; withEventName?: boolean }) {
+  return (
+    <>
+      <optgroup label="Context">
+        {withEventName && <option value="event_name">event name</option>}
+        {COLUMNS.map((c) => <option key={c} value={c}>{c}</option>)}
+      </optgroup>
+      <optgroup label="Event properties">{props.map((p) => <option key={p} value={`props.${p}`}>{p}</option>)}</optgroup>
+    </>
+  );
+}
+
+export function FilterRow({ project, event, f, props, cohorts, onChange, onRemove }: {
+  project: string; event: string; f: Filter; props: string[]; cohorts?: Cohort[]; onChange: (f: Filter) => void; onRemove: () => void;
 }) {
   const [values, setValues] = useState<string[]>([]);
+  const isCohort = f.field === "cohort";
   useEffect(() => {
-    if (!f.field) return;
+    if (!f.field || isCohort) return;
     let live = true;
     api.values(project, event, f.field).then((v) => live && setValues(v)).catch(() => live && setValues([]));
     return () => { live = false; };
-  }, [project, event, f.field]);
+  }, [project, event, f.field, isCohort]);
   const listId = `vals-${f.field}`;
   const noValue = f.op === "set" || f.op === "not_set";
+  const fieldValue = isCohort ? `cohort:${f.value}` : f.field;
+  const pickField = (v: string) => {
+    if (v.startsWith("cohort:")) onChange({ field: "cohort", op: "in", value: v.slice(7) });
+    else onChange({ field: v, op: isCohort ? "eq" : f.op, value: isCohort ? "" : f.value });
+  };
   return (
     <div className="filter">
-      <select value={f.field} onChange={(e) => onChange({ ...f, field: e.target.value })} aria-label="Filter property">
+      <select value={fieldValue} onChange={(e) => pickField(e.target.value)} aria-label="Filter property">
         <option value="" disabled>Property…</option>
-        <optgroup label="Context">{COLUMNS.map((c) => <option key={c} value={c}>{c}</option>)}</optgroup>
-        <optgroup label="Event properties">{props.map((p) => <option key={p} value={`props.${p}`}>{p}</option>)}</optgroup>
+        <FieldOptions props={props} withEventName />
+        {cohorts && cohorts.length > 0 && <optgroup label="Users in cohort">{cohorts.map((c) => <option key={c.id} value={`cohort:${c.id}`}>{c.name}</option>)}</optgroup>}
       </select>
-      <select value={f.op} onChange={(e) => onChange({ ...f, op: e.target.value as Op })} aria-label="Operator">
-        {OPS.map(([o, l]) => <option key={o} value={o}>{l}</option>)}
-      </select>
+      {isCohort ? (
+        <select value={f.op} onChange={(e) => onChange({ ...f, op: e.target.value as Op })} aria-label="Operator">
+          <option value="in">in</option><option value="not_in">not in</option>
+        </select>
+      ) : (
+        <select value={f.op} onChange={(e) => onChange({ ...f, op: e.target.value as Op })} aria-label="Operator">
+          {OPS.map(([o, l]) => <option key={o} value={o}>{l}</option>)}
+        </select>
+      )}
       <div className="full">
-        {!noValue && <input list={listId} value={f.value} placeholder="value" onChange={(e) => onChange({ ...f, value: e.target.value })} aria-label="Filter value" />}
+        {!noValue && !isCohort && <input list={listId} value={f.value} placeholder="value" onChange={(e) => onChange({ ...f, value: e.target.value })} aria-label="Filter value" />}
+        {isCohort && <span className="muted small" style={{ flex: 1, alignSelf: "center" }}>Only people in this cohort{f.op === "not_in" ? " are excluded" : ""}</span>}
         <datalist id={listId}>{values.map((v) => <option key={v} value={v} />)}</datalist>
         <button className="btn ghost danger" onClick={onRemove} aria-label="Remove filter">✕</button>
       </div>
@@ -52,68 +106,114 @@ function FilterRow({ project, event, f, props, onChange, onRemove }: {
   );
 }
 
-export function Builder({ project, report, onChange }: { project: string; report: Report; onChange: (r: Report) => void }) {
-  const [events, setEvents] = useState<EventInfo[]>([]);
-  const [props, setProps] = useState<string[]>([]);
-  useEffect(() => {
-    let live = true;
-    api.events(project).then((e) => live && setEvents(e)).catch(() => live && setEvents([]));
-    return () => { live = false; };
-  }, [project]);
-  const focusEvent = report.type === "trends" ? report.trends.event : report.type === "retention" ? report.retention.start_event : "";
-  useEffect(() => {
-    let live = true;
-    api.properties(project, focusEvent).then((p) => live && setProps(p)).catch(() => live && setProps([]));
-    return () => { live = false; };
-  }, [project, focusEvent]);
+export function FilterList({ project, event, filters, onChange, cohorts, label = "Filters", addLabel = "+ Add filter" }: {
+  project: string; event: string; filters: Filter[]; onChange: (f: Filter[]) => void; cohorts?: Cohort[]; label?: string | null; addLabel?: string;
+}) {
+  const props = useProps(project, event);
+  return (
+    <div className="field">
+      {label && <label>{label}</label>}
+      {filters.map((f, i) => (
+        <FilterRow key={i} project={project} event={event} f={f} props={props} cohorts={cohorts}
+          onChange={(nf) => onChange(filters.map((x, j) => (j === i ? nf : x)))}
+          onRemove={() => onChange(filters.filter((_, j) => j !== i))} />
+      ))}
+      <button className="btn" onClick={() => onChange([...filters, { field: "", op: "eq", value: "" }])}>{addLabel}</button>
+    </div>
+  );
+}
 
+function BreakdownSelect({ project, event, value, onChange, withEventName }: { project: string; event: string; value: string; onChange: (v: string) => void; withEventName?: boolean }) {
+  const props = useProps(project, event);
+  return (
+    <div className="field">
+      <label>Break down by</label>
+      <select value={value} onChange={(e) => onChange(e.target.value)}>
+        <option value="">Nothing</option>
+        <FieldOptions props={props} withEventName={withEventName} />
+      </select>
+    </div>
+  );
+}
+
+function MetricCard({ project, events, m, letter, onChange, onRemove }: {
+  project: string; events: EventInfo[]; m: Metric; letter: string; onChange: (m: Metric) => void; onRemove?: () => void;
+}) {
+  const props = useProps(project, m.event);
+  const needsProp = PROPERTY_MEASURES.includes(m.measure);
+  const [showFilters, setShowFilters] = useState(m.filters.length > 0);
+  return (
+    <div className="metric">
+      <div className="metric-head">
+        <span className="letter" aria-hidden>{letter}</span>
+        <div style={{ flex: 1 }}><EventSelect events={events} value={m.event} onChange={(v) => onChange({ ...m, event: v })} allLabel="All events" label={`Metric ${letter} event`} /></div>
+        {onRemove && <button className="btn ghost danger" aria-label={`Remove metric ${letter}`} onClick={onRemove}>✕</button>}
+      </div>
+      <div className="row" style={{ marginTop: 6 }}>
+        <select style={{ flex: 1 }} value={m.measure} aria-label={`Metric ${letter} measure`}
+          onChange={(e) => onChange({ ...m, measure: e.target.value as Measure })}>
+          {MEASURES.map((g) => <optgroup key={g.group} label={g.group}>{g.items.map(([k, l]) => <option key={k} value={k}>{l}</option>)}</optgroup>)}
+        </select>
+        {needsProp && (
+          <select style={{ flex: 1 }} value={m.property} aria-label={`Metric ${letter} property`} onChange={(e) => onChange({ ...m, property: e.target.value })}>
+            <option value="" disabled>property…</option>
+            {props.map((p) => <option key={p} value={`props.${p}`}>{p}</option>)}
+          </select>
+        )}
+      </div>
+      {showFilters
+        ? <div style={{ marginTop: 8 }}><FilterList project={project} event={m.event} filters={m.filters} label={null} addLabel="+ Filter this metric" onChange={(f) => onChange({ ...m, filters: f })} /></div>
+        : <button className="btn ghost small" style={{ marginTop: 4, paddingLeft: 0 }} onClick={() => setShowFilters(true)}>+ Filter this metric</button>}
+    </div>
+  );
+}
+
+export function Builder({ project, report, onChange }: { project: string; report: Report; onChange: (r: Report) => void }) {
+  const { events, cohorts } = useProjectMeta(project);
   const set = (patch: Partial<Report>) => onChange({ ...report, ...patch });
-  const t = report.trends, fn = report.funnel, rt = report.retention;
+  const t = report.trends, fn = report.funnel, rt = report.retention, ac = report.active;
   const setT = (p: Partial<typeof t>) => set({ trends: { ...t, ...p } });
+  const setF = (p: Partial<typeof fn>) => set({ funnel: { ...fn, ...p } });
+  const setR = (p: Partial<typeof rt>) => set({ retention: { ...rt, ...p } });
+  const setA = (p: Partial<typeof ac>) => set({ active: { ...ac, ...p } });
+  const firstEvent = t.series[0]?.event ?? "";
 
   return (
     <div className="card">
       <div className="field">
         <label>Report</label>
-        <div className="seg" role="group" aria-label="Report type">
-          {(["trends", "funnel", "retention"] as const).map((k) => (
-            <button key={k} aria-pressed={report.type === k} onClick={() => set({ type: k })}>{k[0].toUpperCase() + k.slice(1)}</button>
-          ))}
+        <div className="seg wrap" role="group" aria-label="Report type">
+          {TYPES.map(([k, l]) => <button key={k} aria-pressed={report.type === k} onClick={() => set({ type: k })}>{l}</button>)}
         </div>
       </div>
 
       {report.type === "trends" && (
         <>
-          <div className="field"><label>Event</label><EventSelect events={events} value={t.event} onChange={(v) => setT({ event: v })} allLabel="All events" /></div>
           <div className="field">
-            <label>Measure</label>
-            <select value={t.measure} onChange={(e) => setT({ measure: e.target.value as typeof t.measure })}>
-              <option value="total">Total events</option><option value="unique_users">Unique users</option>
-            </select>
-          </div>
-          <div className="field">
-            <label>Filters</label>
-            {t.filters.map((f, i) => (
-              <FilterRow key={i} project={project} event={t.event} f={f} props={props}
-                onChange={(nf) => setT({ filters: t.filters.map((x, j) => (j === i ? nf : x)) })}
-                onRemove={() => setT({ filters: t.filters.filter((_, j) => j !== i) })} />
+            <label>Metrics</label>
+            {t.series.map((m, i) => (
+              <MetricCard key={i} project={project} events={events} m={m} letter={LETTERS[i]}
+                onChange={(nm) => setT({ series: t.series.map((x, j) => (j === i ? nm : x)) })}
+                onRemove={t.series.length > 1 ? () => setT({ series: t.series.filter((_, j) => j !== i), formula: "" }) : undefined} />
             ))}
-            <button className="btn" onClick={() => setT({ filters: [...t.filters, { field: "", op: "eq", value: "" }] })}>+ Add filter</button>
+            {t.series.length < LETTERS.length && <button className="btn" onClick={() => setT({ series: [...t.series, newMetric()] })}>+ Add metric</button>}
           </div>
-          <div className="field">
-            <label>Break down by</label>
-            <select value={t.group_by} onChange={(e) => setT({ group_by: e.target.value })}>
-              <option value="">Nothing</option>
-              <optgroup label="Context">{COLUMNS.map((c) => <option key={c} value={c}>{c}</option>)}</optgroup>
-              <optgroup label="Event properties">{props.map((p) => <option key={p} value={`props.${p}`}>{p}</option>)}</optgroup>
-            </select>
-          </div>
+          {t.series.length > 1 && (
+            <div className="field">
+              <label htmlFor="formula">Formula <span className="muted">(optional)</span></label>
+              <input id="formula" value={t.formula} placeholder={`e.g. B / A * 100`} onChange={(e) => setT({ formula: e.target.value })} />
+              <span className="muted small">Combine metrics by letter, e.g. conversion = B / A * 100, revenue per user = B / A.</span>
+            </div>
+          )}
+          <FilterList project={project} event={firstEvent} filters={t.filters} cohorts={cohorts} label="Filters (all metrics)" onChange={(f) => setT({ filters: f })} />
+          <BreakdownSelect project={project} event={firstEvent} value={t.group_by} withEventName onChange={(v) => setT({ group_by: v })} />
           <div className="field">
             <label>Interval</label>
             <select value={t.granularity} onChange={(e) => setT({ granularity: e.target.value as typeof t.granularity })}>
               <option value="hour">Hour</option><option value="day">Day</option><option value="week">Week</option><option value="month">Month</option>
             </select>
           </div>
+          <label className="check"><input type="checkbox" checked={t.compare} onChange={(e) => setT({ compare: e.target.checked })} /> Compare to previous period</label>
         </>
       )}
 
@@ -124,45 +224,76 @@ export function Builder({ project, report, onChange }: { project: string; report
             {fn.steps.map((s, i) => (
               <div className="row" key={i} style={{ marginBottom: 8 }}>
                 <span className="muted" style={{ width: 16 }}>{i + 1}</span>
-                <div style={{ flex: 1 }}>
-                  <EventSelect events={events} value={s} onChange={(v) => set({ funnel: { ...fn, steps: fn.steps.map((x, j) => (j === i ? v : x)) } })} />
-                </div>
-                {fn.steps.length > 2 && <button className="btn ghost danger" aria-label="Remove step" onClick={() => set({ funnel: { ...fn, steps: fn.steps.filter((_, j) => j !== i) } })}>✕</button>}
+                <div style={{ flex: 1 }}><EventSelect events={events} value={s} label={`Step ${i + 1}`} onChange={(v) => setF({ steps: fn.steps.map((x, j) => (j === i ? v : x)) })} /></div>
+                {fn.steps.length > 2 && <button className="btn ghost danger" aria-label="Remove step" onClick={() => setF({ steps: fn.steps.filter((_, j) => j !== i) })}>✕</button>}
               </div>
             ))}
-            {fn.steps.length < 8 && <button className="btn" onClick={() => set({ funnel: { ...fn, steps: [...fn.steps, ""] } })}>+ Add step</button>}
+            {fn.steps.length < 8 && <button className="btn" onClick={() => setF({ steps: [...fn.steps, ""] })}>+ Add step</button>}
           </div>
           <div className="field">
             <label>Conversion window</label>
-            <select value={fn.window_days} onChange={(e) => set({ funnel: { ...fn, window_days: Number(e.target.value) } })}>
+            <select value={fn.window_days} onChange={(e) => setF({ window_days: Number(e.target.value) })}>
               <option value={1}>1 day</option><option value={7}>7 days</option><option value={14}>14 days</option><option value={30}>30 days</option>
             </select>
           </div>
+          <FilterList project={project} event={fn.steps[0]} filters={fn.filters} cohorts={cohorts} onChange={(f) => setF({ filters: f })} />
+          <BreakdownSelect project={project} event={fn.steps[0]} value={fn.group_by} onChange={(v) => setF({ group_by: v })} />
         </>
       )}
 
       {report.type === "retention" && (
         <>
-          <div className="field"><label>Cohort starts with (first time in range)</label>
-            <EventSelect events={events} value={rt.start_event} onChange={(v) => set({ retention: { ...rt, start_event: v } })} /></div>
+          <div className="field"><label>Cohort starts with</label>
+            <EventSelect events={events} value={rt.start_event} allLabel="Any event (first seen)" onChange={(v) => setR({ start_event: v })} /></div>
           <div className="field"><label>Counts as returning</label>
-            <EventSelect events={events} value={rt.return_event} onChange={(v) => set({ retention: { ...rt, return_event: v } })} /></div>
+            <EventSelect events={events} value={rt.return_event} allLabel="Any event" onChange={(v) => setR({ return_event: v })} /></div>
           <div className="field">
-            <label>Period</label>
-            <select value={rt.period} onChange={(e) => set({ retention: { ...rt, period: e.target.value as typeof rt.period } })}>
-              <option value="day">Day</option><option value="week">Week</option><option value="month">Month</option>
+            <label>Who starts a cohort</label>
+            <select value={rt.mode} onChange={(e) => setR({ mode: e.target.value as typeof rt.mode })}>
+              <option value="first_time">First time ever (new users)</option>
+              <option value="recurring">First time in this range</option>
             </select>
           </div>
-          <div className="field">
-            <label>Periods to show</label>
-            <select value={rt.periods} onChange={(e) => set({ retention: { ...rt, periods: Number(e.target.value) } })}>
-              {[3, 5, 7, 10, 14, 21, 30].map((n) => <option key={n} value={n}>{n}</option>)}
-            </select>
+          <div className="row">
+            <div className="field" style={{ flex: 1 }}>
+              <label>Period</label>
+              <select value={rt.period} onChange={(e) => setR({ period: e.target.value as typeof rt.period })}>
+                <option value="day">Day</option><option value="week">Week</option><option value="month">Month</option>
+              </select>
+            </div>
+            <div className="field" style={{ flex: 1 }}>
+              <label>Periods</label>
+              <select value={rt.periods} onChange={(e) => setR({ periods: Number(e.target.value) })}>
+                {[3, 5, 7, 10, 14, 21, 30].map((n) => <option key={n} value={n}>{n}</option>)}
+              </select>
+            </div>
           </div>
+          <FilterList project={project} event={rt.start_event} filters={rt.filters} cohorts={cohorts} onChange={(f) => setR({ filters: f })} />
         </>
       )}
 
-      <div className="field" style={{ marginBottom: 0 }}>
+      {report.type === "active" && (
+        <>
+          <div className="field">
+            <label>Counts as active</label>
+            <div className="chips">
+              {ac.events.map((e) => (
+                <span className="chip-x" key={e}>{e}<button aria-label={`Remove ${e}`} onClick={() => setA({ events: ac.events.filter((x) => x !== e) })}>✕</button></span>
+              ))}
+              {ac.events.length === 0 && <span className="muted small">Any event</span>}
+            </div>
+            <select value="" onChange={(e) => e.target.value && setA({ events: [...ac.events, e.target.value] })} aria-label="Add an active event">
+              <option value="">+ Only count specific events…</option>
+              {events.filter((e) => !ac.events.includes(e.name)).map((e) => <option key={e.name} value={e.name}>{e.name}</option>)}
+            </select>
+            <span className="muted small">Pick the events that mean real use (e.g. not background pings). Empty = any event.</span>
+          </div>
+          <FilterList project={project} event={ac.events[0] ?? ""} filters={ac.filters} cohorts={cohorts} onChange={(f) => setA({ filters: f })} />
+          <label className="check"><input type="checkbox" checked={ac.compare} onChange={(e) => setA({ compare: e.target.checked })} /> Compare to previous period</label>
+        </>
+      )}
+
+      <div className="field" style={{ marginBottom: 0, marginTop: 14 }}>
         <label>Date range</label>
         <select value={report.range} onChange={(e) => set({ range: e.target.value as Report["range"] })}>
           {PRESETS.map(([k, l]) => <option key={k} value={k}>{l}</option>)}

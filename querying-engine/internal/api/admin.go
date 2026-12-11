@@ -10,6 +10,7 @@ import (
 	"time"
 
 	"github.com/enslaved-soul/infoOverload/querying-engine/internal/meta"
+	"github.com/enslaved-soul/infoOverload/querying-engine/internal/query"
 )
 
 func (h *Handler) adminCtx(r *http.Request) (context.Context, context.CancelFunc) {
@@ -186,6 +187,91 @@ func (h *Handler) handleDeleteDashboard(w http.ResponseWriter, r *http.Request) 
 	ctx, cancel := h.adminCtx(r)
 	defer cancel()
 	if err := h.meta.DeleteDashboard(ctx, r.PathValue("id")); err != nil {
+		h.adminFail(w, err)
+		return
+	}
+	w.WriteHeader(http.StatusNoContent)
+}
+
+// ---- cohorts ----
+
+type cohortBody struct {
+	Name       string           `json:"name"`
+	Definition *query.CohortDef `json:"definition"`
+}
+
+func (b *cohortBody) parse(w http.ResponseWriter, r *http.Request, create bool) (json.RawMessage, bool) {
+	if !decode(w, r, b) {
+		return nil, false
+	}
+	b.Name = strings.TrimSpace(b.Name)
+	if (create && b.Name == "") || len(b.Name) > 100 {
+		http.Error(w, "name is required (max 100 chars)", http.StatusBadRequest)
+		return nil, false
+	}
+	if b.Definition == nil {
+		if create {
+			http.Error(w, "definition is required", http.StatusBadRequest)
+			return nil, false
+		}
+		return nil, true
+	}
+	if err := b.Definition.Validate(); err != nil {
+		http.Error(w, err.Error(), http.StatusBadRequest)
+		return nil, false
+	}
+	raw, _ := json.Marshal(b.Definition)
+	return raw, true
+}
+
+func (h *Handler) handleListCohorts(w http.ResponseWriter, r *http.Request) {
+	ctx, cancel := h.adminCtx(r)
+	defer cancel()
+	cs, err := h.meta.Cohorts(ctx, r.PathValue("id"))
+	if err != nil {
+		h.adminFail(w, err)
+		return
+	}
+	writeJSON(w, map[string]any{"cohorts": cs})
+}
+
+func (h *Handler) handleCreateCohort(w http.ResponseWriter, r *http.Request) {
+	var b cohortBody
+	def, ok := b.parse(w, r, true)
+	if !ok {
+		return
+	}
+	ctx, cancel := h.adminCtx(r)
+	defer cancel()
+	c, err := h.meta.CreateCohort(ctx, r.PathValue("id"), b.Name, def)
+	if err != nil {
+		h.adminFail(w, err)
+		return
+	}
+	w.WriteHeader(http.StatusCreated)
+	writeJSON(w, c)
+}
+
+func (h *Handler) handleUpdateCohort(w http.ResponseWriter, r *http.Request) {
+	var b cohortBody
+	def, ok := b.parse(w, r, false)
+	if !ok {
+		return
+	}
+	ctx, cancel := h.adminCtx(r)
+	defer cancel()
+	c, err := h.meta.UpdateCohort(ctx, r.PathValue("id"), b.Name, def)
+	if err != nil {
+		h.adminFail(w, err)
+		return
+	}
+	writeJSON(w, c)
+}
+
+func (h *Handler) handleDeleteCohort(w http.ResponseWriter, r *http.Request) {
+	ctx, cancel := h.adminCtx(r)
+	defer cancel()
+	if err := h.meta.DeleteCohort(ctx, r.PathValue("id")); err != nil {
 		h.adminFail(w, err)
 		return
 	}

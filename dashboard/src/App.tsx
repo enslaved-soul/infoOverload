@@ -1,12 +1,14 @@
-import { useCallback, useEffect, useState } from "react";
+import { Component, useCallback, useEffect, useState, type ReactNode } from "react";
 import { api, getRole, getSavedProject, getToken, setSavedProject, setToken, setUnauthorizedHandler } from "./api";
+import { Cohorts } from "./pages/Cohorts";
 import { Dashboards } from "./pages/Dashboards";
 import { Events } from "./pages/Events";
 import { Insights } from "./pages/Insights";
+import { Overview } from "./pages/Overview";
 import { Settings } from "./pages/Settings";
-import { defaultReport, type Project, type Report } from "./types";
+import { defaultReport, normalizeReport, type Project, type Report } from "./types";
 
-type Page = "insights" | "events" | "dashboards" | "settings";
+type Page = "overview" | "insights" | "events" | "cohorts" | "dashboards" | "settings";
 
 function Login({ onLogin }: { onLogin: () => void }) {
   const [pw, setPw] = useState("");
@@ -53,13 +55,24 @@ function Login({ onLogin }: { onLogin: () => void }) {
   );
 }
 
+/** Keeps one broken page from blanking the whole app; resets when the page or project changes. */
+class PageBoundary extends Component<{ children: ReactNode; resetKey: string }, { error: Error | null; key: string }> {
+  state = { error: null as Error | null, key: this.props.resetKey };
+  static getDerivedStateFromError(error: Error) { return { error }; }
+  static getDerivedStateFromProps(p: { resetKey: string }, s: { key: string }) { return p.resetKey !== s.key ? { error: null, key: p.resetKey } : null; }
+  render() {
+    if (this.state.error) return <div className="card empty error">Something went wrong on this page: {this.state.error.message}</div>;
+    return this.props.children;
+  }
+}
+
 export default function App() {
   const [authed, setAuthed] = useState(!!getToken());
   const [role, setRole] = useState(getRole());
   const readOnly = role === "viewer";
   const [projects, setProjects] = useState<Project[]>([]);
   const [projectId, setProjectId] = useState<string>(getSavedProject() ?? "");
-  const [page, setPage] = useState<Page>("insights");
+  const [page, setPage] = useState<Page>("overview");
   const [report, setReport] = useState<Report>(defaultReport);
   const [msg, setMsg] = useState<string | null>(null);
 
@@ -79,7 +92,11 @@ export default function App() {
   const project = projects.find((p) => p.id === projectId);
 
   const pick = (id: string) => { setProjectId(id); setSavedProject(id); };
-  const navItems: [Page, string][] = [["insights", "Insights"], ["events", "Events"], ["dashboards", "Dashboards"], ...(readOnly ? [] : [["settings", "Settings"] as [Page, string]])];
+  const navItems: [Page, string][] = [
+    ["overview", "Overview"], ["insights", "Insights"], ["events", "Events"], ["cohorts", "Cohorts"], ["dashboards", "Dashboards"],
+    ...(readOnly ? [] : [["settings", "Settings"] as [Page, string]]),
+  ];
+  const explore = (r: Report) => { setReport(normalizeReport(r)); setPage("insights"); };
 
   return (
     <div className="shell">
@@ -100,15 +117,17 @@ export default function App() {
       <main className="main">
         {readOnly && <div className="demo-banner" role="note"><b>Live demo</b>: read-only, with generated sample data. Build any chart you like; nothing you do here is saved.</div>}
         {!project ? <div className="empty">Loading projects…</div> : (
-          <>
+          <PageBoundary resetKey={`${page}:${project.id}`}>
+            {page === "overview" && <Overview key={project.id} project={project.id} explore={explore} />}
+            {page === "cohorts" && <Cohorts key={project.id} project={project.id} readOnly={readOnly} explore={explore} toast={toast} />}
             {page === "insights" && <Insights key={project.id} project={project.id} report={report} setReport={setReport} toast={toast} readOnly={readOnly} />}
-            {page === "events" && <Events project={project.id} explore={(r) => { setReport(r); setPage("insights"); }} />}
-            {page === "dashboards" && <Dashboards project={project.id} readOnly={readOnly} openInInsights={(r) => { setReport(r); setPage("insights"); }} />}
+            {page === "events" && <Events project={project.id} explore={explore} />}
+            {page === "dashboards" && <Dashboards project={project.id} readOnly={readOnly} openInInsights={explore} />}
             {page === "settings" && !readOnly && (
               <Settings project={project} projects={projects} toast={toast}
                 onCreated={(p) => { setProjects((ps) => [...ps, p]); pick(p.id); toast(`Created project “${p.name}”`); }} />
             )}
-          </>
+          </PageBoundary>
         )}
       </main>
       {msg && <div className="toast" role="status">{msg}</div>}

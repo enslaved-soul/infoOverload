@@ -14,6 +14,9 @@ func Connect(addr, database, username, password string) (driver.Conn, error) {
 		Addr:        []string{addr},
 		Auth:        clickhouse.Auth{Database: database, Username: username, Password: password},
 		DialTimeout: 5 * time.Second,
+		// A trends report runs its metrics in parallel (up to 5 metrics x 2 queries, x2 with comparison).
+		MaxOpenConns: 32,
+		MaxIdleConns: 8,
 	})
 	if err != nil {
 		return nil, err

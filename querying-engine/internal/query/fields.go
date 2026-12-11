@@ -16,8 +16,6 @@ func invalid(format string, a ...any) error {
 	return fmt.Errorf("%w: %s", ErrInvalid, fmt.Sprintf(format, a...))
 }
 
-const identityExpr = "if(user_id != '', user_id, anon_id)"
-
 // Filter restricts events by a column or an event property ("props.<key>").
 type Filter struct {
 	Field string `json:"field"`
@@ -26,7 +24,7 @@ type Filter struct {
 }
 
 var columnFields = map[string]bool{
-	"event_type": true, "platform": true, "app_version": true,
+	"event_name": true, "event_type": true, "platform": true, "app_version": true,
 	"os_version": true, "device_model": true, "user_id": true, "session_id": true,
 }
 

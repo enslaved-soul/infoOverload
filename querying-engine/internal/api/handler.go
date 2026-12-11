@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"log"
 	"net/http"
 	"strconv"
@@ -57,6 +58,7 @@ func (h *Handler) Register(mux *http.ServeMux) {
 	mux.HandleFunc("GET /v1/meta/properties", h.handleMetaProperties)
 	mux.HandleFunc("GET /v1/meta/values", h.handleMetaValues)
 	mux.HandleFunc("GET /v1/meta/schema", h.handleMetaSchema)
+	mux.HandleFunc("POST /v1/cohorts/preview", h.handleCohortPreview)
 
 	// Login: the admin password, or (when enabled) a one-click read-only demo session.
 	mux.HandleFunc("GET /v1/auth/config", h.handleAuthConfig)
@@ -73,6 +75,10 @@ func (h *Handler) Register(mux *http.ServeMux) {
 	mux.HandleFunc("POST /v1/admin/projects/{id}/dashboards", h.adminOnly(h.handleCreateDashboard))
 	mux.HandleFunc("PUT /v1/admin/dashboards/{id}", h.adminOnly(h.handleUpdateDashboard))
 	mux.HandleFunc("DELETE /v1/admin/dashboards/{id}", h.adminOnly(h.handleDeleteDashboard))
+	mux.HandleFunc("GET /v1/admin/projects/{id}/cohorts", h.adminOrViewer(h.handleListCohorts))
+	mux.HandleFunc("POST /v1/admin/projects/{id}/cohorts", h.adminOnly(h.handleCreateCohort))
+	mux.HandleFunc("PUT /v1/admin/cohorts/{id}", h.adminOnly(h.handleUpdateCohort))
+	mux.HandleFunc("DELETE /v1/admin/cohorts/{id}", h.adminOnly(h.handleDeleteCohort))
 }
 
 func (h *Handler) handleHealth(w http.ResponseWriter, _ *http.Request) {
@@ -203,16 +209,56 @@ func (h *Handler) handleDemoLogin(w http.ResponseWriter, r *http.Request) {
 
 // ---- unified query ----
 
+// queryRequest is the body of POST /v1/query. Fields are shared between report types where the meaning is the
+// same (filters, group_by, compare); each type reads what it needs.
 type queryRequest struct {
-	Type string `json:"type"` // trends | funnel | retention
+	Type string `json:"type"` // trends | funnel | retention | active
 	From string `json:"from"`
 	To   string `json:"to"`
 
-	query.TrendsSpec
-	query.RetentionSpec
+	Filters     []query.Filter `json:"filters"`
+	GroupBy     string         `json:"group_by"`
+	Compare     bool           `json:"compare"`
+	Granularity string         `json:"granularity"`
 
+	// trends
+	Series  []query.Metric `json:"series"`
+	Formula string         `json:"formula"`
+	Event   string         `json:"event"`   // legacy single-metric trends
+	Measure string         `json:"measure"` // legacy single-metric trends
+
+	// funnel
 	Steps         []string `json:"steps"`
 	WindowSeconds uint64   `json:"window_seconds"`
+
+	// retention
+	StartEvent  string `json:"start_event"`
+	ReturnEvent string `json:"return_event"`
+	Period      string `json:"period"`
+	Periods     int    `json:"periods"`
+	Mode        string `json:"mode"`
+
+	// active
+	Events []string `json:"events"`
+}
+
+// newQ binds a query to a project; cohort filters may only use that project's cohorts.
+func (h *Handler) newQ(projectID string) *query.Q {
+	return &query.Q{
+		Conn:    h.conn,
+		Project: projectID,
+		Cohort: func(ctx context.Context, id string) (*query.CohortDef, error) {
+			c, err := h.meta.Cohort(ctx, projectID, id)
+			if err != nil {
+				return nil, errors.Join(query.ErrInvalid, fmt.Errorf("unknown cohort %q", id))
+			}
+			var def query.CohortDef
+			if err := json.Unmarshal(c.Definition, &def); err != nil {
+				return nil, errors.Join(query.ErrInvalid, fmt.Errorf("cohort %q has an invalid definition", id))
+			}
+			return &def, nil
+		},
+	}
 }
 
 func (h *Handler) handleQuery(w http.ResponseWriter, r *http.Request) {
@@ -233,26 +279,70 @@ func (h *Handler) handleQuery(w http.ResponseWriter, r *http.Request) {
 	}
 	ctx, cancel := context.WithTimeout(r.Context(), queryTimeout)
 	defer cancel()
+	q := h.newQ(projectID)
 
 	var result any
 	switch body.Type {
 	case "trends":
-		result, err = query.Trends(ctx, h.conn, projectID, body.TrendsSpec, from, to)
+		result, err = q.Trends(ctx, query.TrendsSpec{
+			Series: body.Series, Formula: body.Formula, Filters: body.Filters, GroupBy: body.GroupBy,
+			Granularity: body.Granularity, Compare: body.Compare, Event: body.Event, Measure: body.Measure,
+		}, from, to)
 	case "funnel":
-		if body.WindowSeconds == 0 {
-			body.WindowSeconds = 7 * 24 * 3600
-		}
-		result, err = query.Funnel(ctx, h.conn, projectID, body.Steps, body.WindowSeconds, from, to)
+		result, err = q.Funnel(ctx, query.FunnelSpec{Steps: body.Steps, WindowSeconds: body.WindowSeconds, Filters: body.Filters, GroupBy: body.GroupBy}, from, to)
 	case "retention":
-		result, err = query.Retention(ctx, h.conn, projectID, body.RetentionSpec, from, to)
+		result, err = q.Retention(ctx, query.RetentionSpec{
+			StartEvent: body.StartEvent, ReturnEvent: body.ReturnEvent, Period: body.Period, Periods: body.Periods,
+			Mode: body.Mode, Filters: body.Filters,
+		}, from, to)
+	case "active":
+		result, err = q.Active(ctx, query.ActiveSpec{Events: body.Events, Filters: body.Filters, Compare: body.Compare}, from, to)
 	default:
-		err = errors.Join(query.ErrInvalid, errors.New("type must be trends, funnel or retention"))
+		err = errors.Join(query.ErrInvalid, errors.New("type must be trends, funnel, retention or active"))
 	}
 	if err != nil {
 		h.fail(w, err)
 		return
 	}
 	writeJSON(w, map[string]any{"type": body.Type, "from": from, "to": to, "result": result})
+}
+
+// handleCohortPreview sizes a cohort: either an unsaved definition (the cohort builder) or a saved cohort by id.
+func (h *Handler) handleCohortPreview(w http.ResponseWriter, r *http.Request) {
+	projectID, ok := h.projectID(r)
+	if !ok {
+		http.Error(w, "invalid or missing credentials", http.StatusUnauthorized)
+		return
+	}
+	var body struct {
+		Definition *query.CohortDef `json:"definition"`
+		CohortID   string           `json:"cohort_id"`
+	}
+	if err := json.NewDecoder(http.MaxBytesReader(w, r.Body, 1<<16)).Decode(&body); err != nil {
+		http.Error(w, "invalid JSON body", http.StatusBadRequest)
+		return
+	}
+	ctx, cancel := context.WithTimeout(r.Context(), queryTimeout)
+	defer cancel()
+	q := h.newQ(projectID)
+	def := body.Definition
+	if def == nil {
+		if body.CohortID == "" {
+			http.Error(w, "definition or cohort_id is required", http.StatusBadRequest)
+			return
+		}
+		var err error
+		if def, err = q.Cohort(ctx, body.CohortID); err != nil {
+			h.fail(w, err)
+			return
+		}
+	}
+	res, err := q.PreviewCohort(ctx, *def)
+	if err != nil {
+		h.fail(w, err)
+		return
+	}
+	writeJSON(w, res)
 }
 
 func (h *Handler) fail(w http.ResponseWriter, err error) {
@@ -285,10 +375,16 @@ func (h *Handler) handleCounts(w http.ResponseWriter, r *http.Request) {
 
 	ctx, cancel := context.WithTimeout(r.Context(), queryTimeout)
 	defer cancel()
-	res, err := query.Trends(ctx, h.conn, projectID, query.TrendsSpec{Event: eventName, Granularity: granularity}, from, to)
+	res, err := h.newQ(projectID).Trends(ctx, query.TrendsSpec{Event: eventName, Granularity: granularity}, from, to)
 	if err != nil {
 		h.fail(w, err)
 		return
+	}
+	points := make([]query.TimeBucket, 0)
+	if len(res.Series) > 0 {
+		for _, p := range res.Series[0].Points {
+			points = append(points, query.TimeBucket{Bucket: p.Bucket, Count: uint64(p.Value)})
+		}
 	}
 	writeJSON(w, map[string]any{
 		"project_id":  projectID,
@@ -296,7 +392,7 @@ func (h *Handler) handleCounts(w http.ResponseWriter, r *http.Request) {
 		"granularity": granularity,
 		"from":        from,
 		"to":          to,
-		"points":      res.Series[0].Points,
+		"points":      points,
 	})
 }
 
@@ -313,13 +409,18 @@ func (h *Handler) handleDAU(w http.ResponseWriter, r *http.Request) {
 	}
 	ctx, cancel := context.WithTimeout(r.Context(), queryTimeout)
 	defer cancel()
-	points, err := query.DAU(ctx, h.conn, projectID, from, to)
+	res, err := h.newQ(projectID).Active(ctx, query.ActiveSpec{}, from, to)
 	if err != nil {
 		h.fail(w, err)
 		return
 	}
-	if points == nil {
-		points = []query.DAUPoint{}
+	type dauPoint struct {
+		Day time.Time `json:"day"`
+		DAU uint64    `json:"dau"`
+	}
+	points := make([]dauPoint, 0, len(res.Points))
+	for _, p := range res.Points {
+		points = append(points, dauPoint{Day: p.Day, DAU: p.DAU})
 	}
 	writeJSON(w, map[string]any{"project_id": projectID, "from": from, "to": to, "points": points})
 }
@@ -352,13 +453,13 @@ func (h *Handler) handleFunnel(w http.ResponseWriter, r *http.Request) {
 	}
 	ctx, cancel := context.WithTimeout(r.Context(), queryTimeout)
 	defer cancel()
-	steps, err := query.Funnel(ctx, h.conn, projectID, body.Steps, body.WindowSeconds, from, to)
+	res, err := h.newQ(projectID).Funnel(ctx, query.FunnelSpec{Steps: body.Steps, WindowSeconds: body.WindowSeconds}, from, to)
 	if err != nil {
 		h.fail(w, err)
 		return
 	}
 	writeJSON(w, map[string]any{
-		"project_id": projectID, "window_seconds": body.WindowSeconds, "from": from, "to": to, "steps": steps,
+		"project_id": projectID, "window_seconds": body.WindowSeconds, "from": from, "to": to, "steps": res.Steps,
 	})
 }
 
@@ -430,7 +531,7 @@ func (h *Handler) handleMetaSchema(w http.ResponseWriter, r *http.Request) {
 	from := time.Now().UTC().Add(-time.Duration(days) * 24 * time.Hour)
 	ctx, cancel := context.WithTimeout(r.Context(), queryTimeout)
 	defer cancel()
-	events, err := query.Schema(ctx, h.conn, projectID, from)
+	events, err := h.newQ(projectID).Schema(ctx, from)
 	if err != nil {
 		h.fail(w, err)
 		return

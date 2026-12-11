@@ -4,15 +4,15 @@ import (
 	"context"
 	"fmt"
 	"time"
-
-	"github.com/ClickHouse/clickhouse-go/v2/lib/driver"
 )
 
 type RetentionSpec struct {
-	StartEvent  string `json:"start_event"`  // defines the cohort (user's first occurrence in range)
-	ReturnEvent string `json:"return_event"` // counts as "came back"
-	Period      string `json:"period"`       // day | week | month
-	Periods     int    `json:"periods"`      // how many periods after the cohort period
+	StartEvent  string   `json:"start_event"`  // defines the cohort; "" = any event (first seen)
+	ReturnEvent string   `json:"return_event"` // counts as "came back"; "" = any event
+	Period      string   `json:"period"`       // day | week | month
+	Periods     int      `json:"periods"`      // how many periods after the cohort period
+	Mode        string   `json:"mode"`         // first_time (default) | recurring
+	Filters     []Filter `json:"filters"`      // apply to the start event (and cohort membership)
 }
 
 type RetentionCohort struct {
@@ -21,12 +21,13 @@ type RetentionCohort struct {
 	Retained []*uint64 `json:"retained"` // index = periods since cohort; null = period not elapsed yet
 }
 
-// Retention groups users by the period of their first StartEvent in range, then counts how
-// many fired ReturnEvent N periods later. Period 0 is the cohort period itself.
-func Retention(ctx context.Context, conn driver.Conn, projectID string, s RetentionSpec, from, to time.Time) ([]RetentionCohort, error) {
-	if s.StartEvent == "" || s.ReturnEvent == "" {
-		return nil, invalid("start_event and return_event are required")
-	}
+// Retention groups people by the period of their start event, then counts how many did the return event
+// N periods later (period 0 is the cohort period itself).
+//
+// first_time: a person joins the cohort of the first time they EVER did the start event, and only if that
+// happened inside the range (the standard "new user" retention). recurring: the first time inside the range,
+// whether or not they did it before.
+func (q *Q) Retention(ctx context.Context, s RetentionSpec, from, to time.Time) ([]RetentionCohort, error) {
 	if s.Period == "" {
 		s.Period = "day"
 	}
@@ -39,20 +40,33 @@ func Retention(ctx context.Context, conn driver.Conn, projectID string, s Retent
 	if s.Periods > 30 {
 		return nil, invalid("periods must be at most 30")
 	}
+	if s.Mode == "" {
+		s.Mode = "first_time"
+	}
+	if s.Mode != "first_time" && s.Mode != "recurring" {
+		return nil, invalid("mode must be first_time or recurring")
+	}
 	bucket, _ := bucketSQL(s.Period)
 	if _, err := buckets(from, to, s.Period); err != nil {
 		return nil, err
 	}
 
+	startOpts := srcOpts{from: from, to: to, events: eventList(s.StartEvent), filters: s.Filters}
+	if s.Mode == "first_time" {
+		startOpts.from = time.Time{} // look at all history to find the true first time
+	}
+	startSrc, startArgs, err := q.source(ctx, startOpts)
+	if err != nil {
+		return nil, err
+	}
 	cohortSub := fmt.Sprintf(`
-		SELECT %s AS uid, min(%s) AS cohort
-		FROM events
-		WHERE project_id = ? AND event_name = ? AND ts >= ? AND ts < ?
-		GROUP BY uid`, identityExpr, bucket)
+		SELECT person AS uid, min(ts) AS first_ts, %s AS cohort
+		FROM %s GROUP BY uid
+		HAVING first_ts >= ? AND first_ts < ?`, replaceTs(bucket, "min(ts)"), startSrc)
+	cohortArgs := append(append([]any{}, startArgs...), from, to)
 
 	sizes := map[int64]uint64{}
-	srows, err := conn.Query(ctx, `SELECT cohort, count() FROM (`+cohortSub+`) GROUP BY cohort ORDER BY cohort`,
-		projectID, s.StartEvent, from, to)
+	srows, err := q.Conn.Query(ctx, `SELECT cohort, count() FROM (`+cohortSub+`) GROUP BY cohort ORDER BY cohort`, cohortArgs...)
 	if err != nil {
 		return nil, err
 	}
@@ -74,17 +88,17 @@ func Retention(ctx context.Context, conn driver.Conn, projectID string, s Retent
 		return []RetentionCohort{}, nil
 	}
 
-	rrows, err := conn.Query(ctx, fmt.Sprintf(`
+	retSrc, retArgs, err := q.source(ctx, srcOpts{from: from, events: eventList(s.ReturnEvent)})
+	if err != nil {
+		return nil, err
+	}
+	rrows, err := q.Conn.Query(ctx, fmt.Sprintf(`
 		SELECT c.cohort, dateDiff('%s', c.cohort, r.b) AS off, uniqExact(c.uid) AS n
 		FROM (%s) AS c
-		INNER JOIN (
-			SELECT DISTINCT %s AS uid, %s AS b
-			FROM events
-			WHERE project_id = ? AND event_name = ? AND ts >= ?
-		) AS r ON c.uid = r.uid
+		INNER JOIN (SELECT DISTINCT person AS uid, %s AS b FROM %s) AS r ON c.uid = r.uid
 		WHERE off >= 0 AND off <= %d
-		GROUP BY c.cohort, off`, s.Period, cohortSub, identityExpr, bucket, s.Periods),
-		projectID, s.StartEvent, from, to, projectID, s.ReturnEvent, from)
+		GROUP BY c.cohort, off`, s.Period, cohortSub, bucket, retSrc, s.Periods),
+		append(cohortArgs, retArgs...)...)
 	if err != nil {
 		return nil, err
 	}
@@ -106,7 +120,7 @@ func Retention(ctx context.Context, conn driver.Conn, projectID string, s Retent
 		return nil, err
 	}
 
-	now := time.Now().UTC()
+	now := q.now()
 	for i := range cohorts {
 		c := &cohorts[i]
 		c.Retained = make([]*uint64, s.Periods+1)
@@ -121,4 +135,26 @@ func Retention(ctx context.Context, conn driver.Conn, projectID string, s Retent
 		}
 	}
 	return cohorts, nil
+}
+
+// replaceTs rewrites a bucket expression like toStartOfDay(ts) to apply to another expression.
+func replaceTs(bucket, expr string) string {
+	out := []rune{}
+	for i := 0; i < len(bucket); i++ {
+		if i+2 <= len(bucket) && bucket[i:i+2] == "ts" && (i == 0 || bucket[i-1] == '(') {
+			out = append(out, []rune(expr)...)
+			i++
+			continue
+		}
+		out = append(out, rune(bucket[i]))
+	}
+	return string(out)
+}
+
+// eventList turns an optional event name into a source filter ("" = any event).
+func eventList(name string) []string {
+	if name == "" {
+		return nil
+	}
+	return []string{name}
 }

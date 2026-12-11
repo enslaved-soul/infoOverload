@@ -1,6 +1,6 @@
 import { Fragment, useEffect, useMemo, useState } from "react";
 import { api } from "../api";
-import { defaultReport, type EventSchema, type Report } from "../types";
+import { defaultReport, newMetric, type EventSchema, type Report } from "../types";
 
 const RANGES = [7, 30, 90];
 const fmt = (n: number) => n.toLocaleString();
@@ -22,7 +22,7 @@ function PropertyTable({ ev, explore }: { ev: EventSchema; explore: (r: Report) 
   if (!ev.properties.length) return <p className="muted small" style={{ margin: 0 }}>This event has no properties.</p>;
   const breakdown = (key: string) => {
     const r = defaultReport();
-    r.trends.event = ev.name;
+    r.trends.series = [newMetric(ev.name)];
     r.trends.group_by = `props.${key}`;
     explore(r);
   };
@@ -74,7 +74,11 @@ export function Events({ project, explore }: { project: string; explore: (r: Rep
 
   const shown = useMemo(() => (events ?? []).filter((e) => e.name.toLowerCase().includes(q.trim().toLowerCase())), [events, q]);
   const toggle = (name: string) => setOpen((s) => { const n = new Set(s); if (!n.delete(name)) n.add(name); return n; });
-  const analyze = (name: string) => { const r = defaultReport(); r.trends.event = name; explore(r); };
+  const analyze = (name: string) => {
+    const r = defaultReport();
+    r.trends.series = [newMetric(name), { ...newMetric(name), measure: "unique_users" }];
+    explore(r);
+  };
 
   return (
     <>

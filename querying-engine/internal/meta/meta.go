@@ -40,6 +40,15 @@ type Dashboard struct {
 	CreatedAt time.Time       `json:"created_at"`
 }
 
+// Cohort is a saved behavioural cohort; Definition is a query.CohortDef as JSON.
+type Cohort struct {
+	ID         string          `json:"id"`
+	ProjectID  string          `json:"project_id"`
+	Name       string          `json:"name"`
+	Definition json.RawMessage `json:"definition"`
+	CreatedAt  time.Time       `json:"created_at"`
+}
+
 type Store struct {
 	conn driver.Conn
 
@@ -71,6 +80,15 @@ func (s *Store) EnsureSchema(ctx context.Context) error {
 			id String, project_id String, name String, items String, deleted UInt8,
 			created_at DateTime64(3, 'UTC'), version UInt64
 		) ENGINE = ReplacingMergeTree(version) ORDER BY id`,
+		`CREATE TABLE IF NOT EXISTS cohorts (
+			id String, project_id String, name String, definition String, deleted UInt8,
+			created_at DateTime64(3, 'UTC'), version UInt64
+		) ENGINE = ReplacingMergeTree(version) ORDER BY id`,
+		// Identity stitching map. The ingestor creates the same table and the materialized view that fills it;
+		// creating it here too means queries work whichever service starts first.
+		`CREATE TABLE IF NOT EXISTS identities (
+			project_id LowCardinality(String), anon_id String, user_id String, ts DateTime64(3, 'UTC')
+		) ENGINE = ReplacingMergeTree(ts) ORDER BY (project_id, anon_id)`,
 	}
 	for _, q := range ddl {
 		if err := s.conn.Exec(ctx, q); err != nil {
@@ -281,4 +299,70 @@ func (s *Store) DeleteDashboard(ctx context.Context, id string) error {
 		return err
 	}
 	return s.insert(ctx, "dashboards", d.ID, d.ProjectID, d.Name, string(d.Items), uint8(1), d.CreatedAt, version())
+}
+
+// ---- cohorts ----
+
+func (s *Store) Cohorts(ctx context.Context, projectID string) ([]Cohort, error) {
+	rows, err := s.conn.Query(ctx, `
+		SELECT id, project_id, name, definition, created_at FROM cohorts FINAL
+		WHERE project_id = ? AND deleted = 0 ORDER BY created_at`, projectID)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	out := []Cohort{}
+	for rows.Next() {
+		var c Cohort
+		var def string
+		if err := rows.Scan(&c.ID, &c.ProjectID, &c.Name, &def, &c.CreatedAt); err != nil {
+			return nil, err
+		}
+		c.Definition = json.RawMessage(def)
+		out = append(out, c)
+	}
+	return out, rows.Err()
+}
+
+// Cohort returns one cohort; it is ErrNotFound unless it belongs to projectID.
+func (s *Store) Cohort(ctx context.Context, projectID, id string) (Cohort, error) {
+	var c Cohort
+	var def string
+	err := s.conn.QueryRow(ctx, `
+		SELECT id, project_id, name, definition, created_at FROM cohorts FINAL
+		WHERE id = ? AND deleted = 0`, id).Scan(&c.ID, &c.ProjectID, &c.Name, &def, &c.CreatedAt)
+	if err != nil || (projectID != "" && c.ProjectID != projectID) {
+		return Cohort{}, ErrNotFound
+	}
+	c.Definition = json.RawMessage(def)
+	return c, nil
+}
+
+func (s *Store) CreateCohort(ctx context.Context, projectID, name string, def json.RawMessage) (Cohort, error) {
+	c := Cohort{ID: "c_" + randHex(4), ProjectID: projectID, Name: name, Definition: def, CreatedAt: time.Now().UTC()}
+	err := s.insert(ctx, "cohorts", c.ID, c.ProjectID, c.Name, string(c.Definition), uint8(0), c.CreatedAt, version())
+	return c, err
+}
+
+func (s *Store) UpdateCohort(ctx context.Context, id, name string, def json.RawMessage) (Cohort, error) {
+	c, err := s.Cohort(ctx, "", id)
+	if err != nil {
+		return c, err
+	}
+	if name != "" {
+		c.Name = name
+	}
+	if def != nil {
+		c.Definition = def
+	}
+	err = s.insert(ctx, "cohorts", c.ID, c.ProjectID, c.Name, string(c.Definition), uint8(0), c.CreatedAt, version())
+	return c, err
+}
+
+func (s *Store) DeleteCohort(ctx context.Context, id string) error {
+	c, err := s.Cohort(ctx, "", id)
+	if err != nil {
+		return err
+	}
+	return s.insert(ctx, "cohorts", c.ID, c.ProjectID, c.Name, string(c.Definition), uint8(1), c.CreatedAt, version())
 }

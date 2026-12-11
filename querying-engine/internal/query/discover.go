@@ -147,15 +147,20 @@ func jsonKind(t string) string {
 
 // Schema describes every event name seen since `from`: volume, users, activity window and the
 // properties (with types, coverage and sample values) found in the most recent events of each.
-func Schema(ctx context.Context, conn driver.Conn, projectID string, from time.Time) ([]EventSchema, error) {
+// Users are identity-stitched people, the same as in reports.
+func (q *Q) Schema(ctx context.Context, from time.Time) ([]EventSchema, error) {
+	conn, projectID := q.Conn, q.Project
+	src, args, err := q.source(ctx, srcOpts{from: from})
+	if err != nil {
+		return nil, err
+	}
 	rows, err := conn.Query(ctx, `
-		SELECT event_name, count() AS c, uniqExact(`+identityExpr+`) AS users, min(ts), max(ts),
+		SELECT event_name, count() AS c, uniqExact(person) AS users, min(ts), max(ts),
 		       groupUniqArray(10)(event_type), groupUniqArray(10)(platform)
-		FROM events
-		WHERE project_id = ? AND ts >= ?
+		FROM `+src+`
 		GROUP BY event_name
 		ORDER BY c DESC
-		LIMIT 500`, projectID, from)
+		LIMIT 500`, args...)
 	if err != nil {
 		return nil, err
 	}

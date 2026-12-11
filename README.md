@@ -44,22 +44,45 @@ docker compose up -d --scale ingest-api=2 --scale worker=2
 
 ## Query API
 
-`POST /v1/query` with either `X-Read-Key: rk_...` or the dashboard's admin token + `X-Project-Id`.
+`POST /v1/query` with either `X-Read-Key: rk_...` or the dashboard's admin token + `X-Project-Id`. `from`/`to` are RFC 3339 or `YYYY-MM-DD` (UTC). Four report types:
 
 ```jsonc
-// "How many app_opened events this week, by platform?"
-{ "type": "trends", "event": "app_opened", "measure": "total",
-  "group_by": "platform", "granularity": "day",
-  "filters": [{ "field": "props.plan", "op": "eq", "value": "pro" }],
-  "from": "2026-11-24", "to": "2026-12-01" }
+// Trends: up to 5 metrics (A..E), an optional formula over them, a breakdown and a previous-period comparison.
+// "Conversion: % of active people who bought, and revenue"
+{ "type": "trends", "from": "2026-11-11", "to": "2026-12-11", "granularity": "day", "compare": true,
+  "series": [
+    { "event": "",         "measure": "unique_users" },                          // A: anyone active
+    { "event": "purchase", "measure": "unique_users" },                          // B: buyers
+    { "event": "purchase", "measure": "sum", "property": "props.amount",         // C: revenue
+      "filters": [{ "field": "props.currency", "op": "eq", "value": "USD" }] }   //    (per-metric filter)
+  ],
+  "formula": "B / A * 100",
+  "filters": [{ "field": "cohort", "op": "in", "value": "c_58597cb7" }],         // applies to every metric
+  "group_by": "platform" }
 
-{ "type": "funnel", "steps": ["app_opened", "signup"], "window_seconds": 604800, "from": "...", "to": "..." }
-{ "type": "retention", "start_event": "app_opened", "return_event": "app_opened", "period": "week", "periods": 8, "from": "...", "to": "..." }
+// Active users: DAU, rolling WAU (7d) and MAU (30d), stickiness and new users per day; "events" defines active.
+{ "type": "active", "events": ["app_opened", "purchase"], "compare": true, "from": "...", "to": "..." }
+
+// Funnel: people (not events) who did the steps in order within the window; breakdown by a step-1 property.
+{ "type": "funnel", "steps": ["app_opened", "signup", "purchase"], "window_seconds": 604800, "group_by": "platform", "from": "...", "to": "..." }
+
+// Retention: first_time (default) = cohort by the first time EVER; recurring = first time in range. "" = any event.
+{ "type": "retention", "start_event": "", "return_event": "", "period": "week", "periods": 8, "mode": "first_time", "from": "...", "to": "..." }
 ```
 
-Filter `field`: a column (`platform`, `app_version`, `os_version`, `device_model`, `event_type`, `user_id`) or `props.<key>`. Ops: `eq neq contains not_contains gt gte lt lte set not_set` (numeric ops need a `props.` field). Property keys and values are always bound as query parameters.
+Measures: `total`, `unique_users`, `per_user` (events per person), `sessions`, and over a numeric property `sum avg min max median p90 p99`. Every series has a `total` for the whole range computed the way the measure needs (distinct people across the range, not a sum of daily uniques), plus `prev_total`/`prev_points` when comparing. The single-metric form (`"event"` + `"measure"` at the top level) still works.
+
+**People, not ids.** Events are attributed to a person with identity stitching: an anonymous id is linked to the user it was later identified as (a ClickHouse materialized view keeps an `identities` table up to date on every insert), so a visitor who browses anonymously and then signs in counts once, and funnels across sign-up work. Unique users, funnels, retention, active users and cohorts all use it.
+
+**Cohorts.** Saved per project (`/v1/admin/projects/{id}/cohorts`) and evaluated live. A cohort is people who match all/any of: did an event (optionally with filters) at least/at most/exactly N times in the last D days, did not do it, or were first seen in the last D days. Use one anywhere as a filter: `{ "field": "cohort", "op": "in" | "not_in", "value": "<cohort id>" }`. `POST /v1/cohorts/preview` with `{ "definition": {...} }` or `{ "cohort_id": "..." }` returns the current size and a sample.
+
+Filter `field`: a column (`event_name`, `platform`, `app_version`, `os_version`, `device_model`, `event_type`, `user_id`), `props.<key>`, or `cohort`. Ops: `eq neq contains not_contains gt gte lt lte set not_set` (numeric ops need a `props.` field). Property keys, values and formulas never reach SQL as text: keys and values are bound as parameters, and formulas are evaluated in Go on the results.
+
+The dashboard's **Overview** page is a starter board built on these: active-user KPIs with change against the previous period, DAU/WAU/MAU, new users, stickiness, top events, people by platform and new-user retention. It needs no setup (any event counts as activity).
 
 Helper endpoints: `GET /v1/meta/events`, `/v1/meta/properties?event=`, `/v1/meta/values?event=&field=`, and `GET /v1/meta/schema?days=30` (per-event counts, users, first/last seen, platforms, and property types/coverage/examples; properties are sampled from each event's latest 1000 occurrences).
+
+Tests: unit tests run with `go test ./...`; the query engine also has integration tests that load hand-built people into a real ClickHouse and check every KPI against numbers worked out by hand (`CLICKHOUSE_ADDR=localhost:9001 CLICKHOUSE_PASSWORD=dev go test -tags integration ./internal/query/` with the dev stack running).
 
 ## Configuration
 
@@ -77,7 +100,7 @@ Helper endpoints: `GET /v1/meta/events`, `/v1/meta/properties?event=`, `/v1/meta
 
 - **Offline.** Both SDKs keep working without a network. When a send gets no response (or the browser/device reports it's offline), events are stored on the device right away (`localStorage` / AsyncStorage), sending pauses, and the SDK checks `GET /healthz` on a backoff schedule (10 s up to 1 min) plus whenever the OS reports the network is back. Stored events are then sent oldest first with their original timestamps. The queue holds 1000 events by default (`maxQueueSize`), dropping the oldest beyond that. While online nothing is written to storage and `track()` is a memory-only append.
 
-- **At-least-once, deduplicated.** SDK retries and worker redelivery can send an event twice, so the worker skips any event whose `(project_id, event_id)` is already stored (and repeats within a batch). Lookups are bounded by the batch's time window and use a bloom-filter index on `event_id`. The SDK generates `event_id` once per event, so retries are safe; if you call the API directly, send a stable `event_id` per event. Reusing one `event_id` for different events in a project drops all but the first. Two workers can only race on the same event across a consumer-group rebalance.
+- **At-least-once, deduplicated.** SDK retries and worker redelivery can send an event twice, so the worker skips any event whose `(project_id, event_id)` is already stored (and repeats within a batch). Lookups are bounded by the batch's time window, use a bloom-filter index on `event_id`, and are split into chunks of 1000 ids so a large batch never exceeds ClickHouse's query size limit. The SDK generates `event_id` once per event, so retries are safe; if you call the API directly, send a stable `event_id` per event. Reusing one `event_id` for different events in a project drops all but the first. Two workers can only race on the same event across a consumer-group rebalance.
 - **Rate limiting** (nginx gateway, HTTP 429 with `Retry-After: 1`; the SDK backs off and retries). Two layers: per client IP and per write key (header or `?write_key=`). Tune with `RATE_LIMIT_IP_RPS/BURST` and `RATE_LIMIT_KEY_RPS/BURST` (defaults 50/100 and 2000/4000). Set `TRUSTED_PROXIES` (comma-separated CIDRs) when behind a load balancer so the real client IP is used. **For load tests from one machine, raise the IP limit**, e.g. `RATE_LIMIT_IP_RPS=100000 RATE_LIMIT_IP_BURST=100000 docker compose up -d nginx`.
 - The dashboard login is throttled to 10 attempts/min per IP.
 
@@ -166,7 +189,8 @@ npm publish -w @infooverload/react-native
 - One admin password (no per-user accounts). Read keys are stored in plaintext in ClickHouse.
 - Existing ClickHouse parts predate the `event_id` index (new inserts are indexed); dedup is still correct, just slower on old data. Run `ALTER TABLE events MATERIALIZE INDEX idx_event_id` to backfill.
 - Properties are JSON text in one column; very property-heavy queries will be slower than typed columns.
-- Retention treats a user's cohort as their first start-event *within the selected range*.
+- Identity stitching maps each anonymous id to the user it was most recently identified as; a shared device that two people sign in on is attributed to the later one. Merging two different user ids into one person is not supported.
+- Days and weeks are UTC.
 
 ## Develop
 

@@ -30,3 +30,20 @@ func TestEffectiveTimeFallsBackToNow(t *testing.T) {
 		t.Fatalf("got %v", got)
 	}
 }
+
+func TestChunksKeepOrderAndBound(t *testing.T) {
+	evs := make([]event.Event, 2501)
+	for i := range evs {
+		evs[i].EventID = string(rune('a' + i%26))
+	}
+	parts := chunks(evs, 1000)
+	if len(parts) != 3 || len(parts[0]) != 1000 || len(parts[1]) != 1000 || len(parts[2]) != 501 {
+		t.Fatalf("sizes: %d parts", len(parts))
+	}
+	if &parts[1][0] != &evs[1000] || &parts[2][500] != &evs[2500] {
+		t.Fatal("chunks must be consecutive views of the input")
+	}
+	if len(chunks(nil, 1000)) != 0 || len(chunks(evs[:5], 1000)) != 1 {
+		t.Fatal("edge cases")
+	}
+}

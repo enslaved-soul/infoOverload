@@ -26,7 +26,8 @@
 | `EPS` | 500 | Target **events** per second. Requests/s = `EPS / BATCH` |
 | `BATCH` | 20 | Events per request (SDK default 20, API max 500) |
 | `DURATION` | `2m` (soak: `30m`) | Steady-state length |
-| `USERS` | 5000 | Simulated user population |
+| `USERS` | 5000 | Simulated user population. For demo data use ~1 user per 5 events (e.g. 30000 for 150k events) |
+| `RECENCY` | 6 | With `BACKFILL_DAYS`: how strongly activity favours recently joined users (higher = lower retention) |
 | `BACKFILL_DAYS` | 0 | Spread timestamps over the past N days |
 | `STEPS` | `200,500,1000,2000,4000` | Events/s per step for `ingest-stress.js` |
 | `SPIKE_EPS` | 2000 | Peak for `ingest-spike.js` |
