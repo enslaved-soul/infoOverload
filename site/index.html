@@ -1,0 +1,310 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>infoOverload · self-hosted product analytics</title>
+<meta name="description" content="infoOverload is a self-hosted, Mixpanel-style product analytics engine: SDKs for web and React Native, a Kafka-backed ingestion pipeline, ClickHouse storage, and a dashboard for trends, funnels, retention, cohorts and active-user KPIs.">
+<meta property="og:title" content="infoOverload · self-hosted product analytics">
+<meta property="og:description" content="Track events from web and mobile apps, then explore trends, funnels, retention, cohorts and active users. Live demo included.">
+<meta property="og:url" content="https://infooverload.in/">
+<meta name="theme-color" content="#257de0">
+<link rel="icon" href="data:image/svg+xml,<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'><rect width='32' height='32' rx='8' fill='%23257de0'/><path d='M7 22l6-8 5 5 7-10' stroke='white' stroke-width='3' fill='none' stroke-linecap='round' stroke-linejoin='round'/></svg>">
+<style>
+:root {
+  --bg: #f6f7f9; --surface: #ffffff; --surface-2: #f0f2f5; --border: #e3e6ea;
+  --text: #191919; --text-2: #5f636b; --text-3: #8a8f98;
+  --accent: #257de0; --accent-ink: #ffffff; --accent-soft: #e8f1fc;
+  --code-bg: #0f1720; --code-text: #e6edf3; --code-dim: #8b98a5; --code-str: #9ecbff; --code-key: #f9c859;
+  color-scheme: light;
+}
+@media (prefers-color-scheme: dark) {
+  :root:not([data-theme="light"]) {
+    --bg: #121315; --surface: #191919; --surface-2: #232426; --border: #2e3033;
+    --text: #efefef; --text-2: #a3a6ac; --text-3: #7b7f86;
+    --accent: #338ced; --accent-ink: #0b0b0b; --accent-soft: #16263a;
+    --code-bg: #0b0f14;
+    color-scheme: dark;
+  }
+}
+* { box-sizing: border-box; }
+html { scroll-behavior: smooth; }
+body { margin: 0; background: var(--bg); color: var(--text); font: 16px/1.6 system-ui, -apple-system, "Segoe UI", Roboto, sans-serif; -webkit-font-smoothing: antialiased; }
+a { color: var(--accent); text-decoration: none; }
+a:hover { text-decoration: underline; }
+.wrap { max-width: 1080px; margin: 0 auto; padding: 0 20px; }
+header.top { position: sticky; top: 0; z-index: 5; background: color-mix(in srgb, var(--bg) 88%, transparent); backdrop-filter: blur(8px); border-bottom: 1px solid var(--border); }
+header.top .wrap { display: flex; align-items: center; gap: 20px; height: 60px; }
+.brand { display: flex; align-items: center; gap: 10px; font-weight: 700; font-size: 17px; color: var(--text); }
+.brand i { width: 24px; height: 24px; border-radius: 7px; background: var(--accent); display: grid; place-items: center; }
+.brand i svg { width: 16px; height: 16px; }
+header.top nav { display: flex; gap: 20px; margin-left: auto; font-size: 14px; }
+header.top nav a { color: var(--text-2); }
+header.top nav a:hover { color: var(--text); text-decoration: none; }
+.btn { display: inline-flex; align-items: center; gap: 8px; border-radius: 9px; padding: 11px 18px; font-weight: 600; font-size: 15px; border: 1px solid var(--border); background: var(--surface); color: var(--text); }
+.btn:hover { text-decoration: none; background: var(--surface-2); }
+.btn.primary { background: var(--accent); border-color: var(--accent); color: var(--accent-ink); }
+.btn.primary:hover { filter: brightness(1.07); background: var(--accent); }
+.btn.sm { padding: 7px 13px; font-size: 14px; }
+
+.hero { padding: 72px 0 40px; text-align: center; }
+.eyebrow { display: inline-block; font-size: 13px; font-weight: 600; color: var(--accent); background: var(--accent-soft); padding: 4px 12px; border-radius: 999px; margin-bottom: 18px; }
+h1 { font-size: clamp(34px, 5.4vw, 56px); line-height: 1.08; letter-spacing: -.03em; margin: 0 auto 18px; max-width: 820px; }
+.lead { font-size: clamp(17px, 2vw, 20px); color: var(--text-2); max-width: 680px; margin: 0 auto 30px; }
+.cta { display: flex; gap: 12px; justify-content: center; flex-wrap: wrap; }
+.note { font-size: 13px; color: var(--text-3); margin-top: 12px; }
+
+.stats { display: grid; grid-template-columns: repeat(4, 1fr); gap: 12px; margin: 48px 0 0; }
+.stat { background: var(--surface); border: 1px solid var(--border); border-radius: 12px; padding: 16px; text-align: left; }
+.stat b { display: block; font-size: 26px; letter-spacing: -.02em; font-variant-numeric: tabular-nums; }
+.stat span { font-size: 13px; color: var(--text-2); }
+
+section { padding: 64px 0; }
+section + section { border-top: 1px solid var(--border); }
+h2 { font-size: clamp(26px, 3.4vw, 34px); letter-spacing: -.02em; line-height: 1.2; margin: 0 0 10px; }
+.sub { color: var(--text-2); margin: 0 0 32px; max-width: 700px; }
+.grid { display: grid; grid-template-columns: repeat(3, 1fr); gap: 14px; }
+.card { background: var(--surface); border: 1px solid var(--border); border-radius: 12px; padding: 20px; }
+.card h3 { margin: 0 0 6px; font-size: 16px; }
+.card p { margin: 0; color: var(--text-2); font-size: 14.5px; }
+.card .ic { width: 32px; height: 32px; border-radius: 8px; background: var(--accent-soft); color: var(--accent); display: grid; place-items: center; margin-bottom: 12px; }
+.card .ic svg { width: 18px; height: 18px; }
+
+.arch { background: var(--surface); border: 1px solid var(--border); border-radius: 14px; padding: 20px; overflow-x: auto; }
+.arch svg { display: block; min-width: 860px; width: 100%; height: auto; }
+.arch text { font: 13px system-ui, -apple-system, sans-serif; fill: var(--text); }
+.arch .lbl { font-size: 11.5px; fill: var(--text-2); }
+.arch .box { fill: var(--surface-2); stroke: var(--border); }
+.arch .hot { fill: var(--accent-soft); stroke: var(--accent); }
+.arch .ln { stroke: var(--text-3); stroke-width: 1.5; fill: none; }
+.steps { display: grid; grid-template-columns: repeat(2, 1fr); gap: 10px 28px; margin-top: 22px; padding: 0; list-style: none; counter-reset: s; }
+.steps li { counter-increment: s; padding-left: 34px; position: relative; color: var(--text-2); font-size: 14.5px; }
+.steps li::before { content: counter(s); position: absolute; left: 0; top: 1px; width: 22px; height: 22px; border-radius: 6px; background: var(--accent-soft); color: var(--accent); font-weight: 700; font-size: 12px; display: grid; place-items: center; }
+.steps b { color: var(--text); }
+
+.split { display: grid; grid-template-columns: 1fr 1fr; gap: 28px; align-items: start; }
+pre { margin: 0; background: var(--code-bg); color: var(--code-text); border-radius: 12px; padding: 18px 20px; overflow-x: auto; font: 13.5px/1.65 ui-monospace, "SF Mono", Menlo, Consolas, monospace; }
+pre .c { color: var(--code-dim); } pre .s { color: var(--code-str); } pre .k { color: var(--code-key); }
+.check { list-style: none; padding: 0; margin: 0; }
+.check li { padding: 7px 0 7px 28px; position: relative; color: var(--text-2); font-size: 15px; border-bottom: 1px solid var(--border); }
+.check li:last-child { border-bottom: 0; }
+.check li::before { content: ""; position: absolute; left: 2px; top: 13px; width: 12px; height: 7px; border-left: 2px solid var(--accent); border-bottom: 2px solid var(--accent); transform: rotate(-45deg); }
+.check b { color: var(--text); }
+
+table { width: 100%; border-collapse: collapse; font-size: 14.5px; background: var(--surface); border: 1px solid var(--border); border-radius: 12px; overflow: hidden; }
+th, td { text-align: left; padding: 11px 16px; border-bottom: 1px solid var(--border); }
+th { font-size: 12.5px; color: var(--text-2); font-weight: 600; background: var(--surface-2); }
+td:last-child { color: var(--text-2); }
+tr:last-child td { border-bottom: 0; }
+.tbl { overflow-x: auto; }
+
+.chips { display: flex; flex-wrap: wrap; gap: 8px; }
+.chip { border: 1px solid var(--border); background: var(--surface); border-radius: 999px; padding: 5px 13px; font-size: 14px; color: var(--text-2); }
+
+.final { text-align: center; padding: 72px 0; }
+footer { border-top: 1px solid var(--border); padding: 26px 0 40px; color: var(--text-3); font-size: 14px; }
+footer .wrap { display: flex; gap: 18px; flex-wrap: wrap; align-items: center; }
+footer .grow { flex: 1; }
+
+@media (max-width: 860px) {
+  .grid { grid-template-columns: 1fr 1fr; }
+  .split { grid-template-columns: 1fr; }
+  .stats { grid-template-columns: 1fr 1fr; }
+  .steps { grid-template-columns: 1fr; }
+  header.top nav a:not(.btn) { display: none; }
+}
+@media (max-width: 560px) {
+  .grid { grid-template-columns: 1fr; }
+  .hero { padding-top: 48px; }
+  section { padding: 48px 0; }
+}
+</style>
+</head>
+<body>
+
+<header class="top">
+  <div class="wrap">
+    <a class="brand" href="/"><i><svg viewBox="0 0 32 32" aria-hidden="true"><path d="M5 23l7-9 6 6 9-12" stroke="#fff" stroke-width="4" fill="none" stroke-linecap="round" stroke-linejoin="round"/></svg></i>infoOverload</a>
+    <nav aria-label="Sections">
+      <a href="#features">Features</a>
+      <a href="#architecture">Architecture</a>
+      <a href="#sdk">SDKs</a>
+      <a href="#performance">Performance</a>
+      <a class="btn sm primary" href="https://app.infooverload.in/">Live demo</a>
+    </nav>
+  </div>
+</header>
+
+<main>
+  <div class="hero wrap">
+    <span class="eyebrow">Self-hosted · open architecture · runs on one VM</span>
+    <h1>Product analytics you host yourself</h1>
+    <p class="lead">Drop an SDK into your web or React Native app, send events to your own server, and answer real product questions: who is active, where people drop off, who comes back, and which users matter.</p>
+    <div class="cta">
+      <a class="btn primary" href="https://app.infooverload.in/">Explore the live demo →</a>
+      <a class="btn" href="#architecture">How it works</a>
+    </div>
+    <p class="note">No sign-up: the demo opens a read-only session with 60 days of generated product data.</p>
+
+    <div class="stats" aria-label="Measured results">
+      <div class="stat"><b>1,500/s</b><span>events sustained, p95 51 ms, on a 2-vCPU VM</span></div>
+      <div class="stat"><b>14,000/s</b><span>events in bulk ingestion</span></div>
+      <div class="stat"><b>0</b><span>lost or duplicated events in load tests</span></div>
+      <div class="stat"><b>&lt; 600 ms</b><span>p95 for every report type over 350k events</span></div>
+    </div>
+  </div>
+
+  <section id="features">
+    <div class="wrap">
+      <h2>Everything a product team asks about</h2>
+      <p class="sub">The reports work the way Mixpanel and Amplitude define them, so the numbers mean what people expect.</p>
+      <div class="grid">
+        <div class="card">
+          <div class="ic"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" aria-hidden="true"><path d="M3 17l6-6 4 4 8-8"/><path d="M14 7h7v7"/></svg></div>
+          <h3>Trends</h3>
+          <p>Up to five metrics per chart: counts, unique people, events per user, sessions, or sum, average and percentiles of any property. Combine them with formulas like conversion = B / A × 100, and compare with the previous period.</p>
+        </div>
+        <div class="card">
+          <div class="ic"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" aria-hidden="true"><path d="M4 5h16M7 12h10M10 19h4"/></svg></div>
+          <h3>Funnels</h3>
+          <p>People who did the steps in order within a conversion window, with the drop-off at each step and a breakdown by any property such as platform or plan.</p>
+        </div>
+        <div class="card">
+          <div class="ic"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><rect x="3" y="3" width="7" height="7" rx="1"/><rect x="14" y="3" width="7" height="7" rx="1" opacity=".6"/><rect x="3" y="14" width="7" height="7" rx="1" opacity=".6"/><rect x="14" y="14" width="7" height="7" rx="1" opacity=".3"/></svg></div>
+          <h3>Retention</h3>
+          <p>Cohorts by the first time a person ever did something, then the share who came back each day, week or month after, with the weighted average across cohorts.</p>
+        </div>
+        <div class="card">
+          <div class="ic"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" aria-hidden="true"><circle cx="9" cy="8" r="3.5"/><path d="M2.5 20c.8-3.5 3.4-5.5 6.5-5.5s5.7 2 6.5 5.5"/><path d="M16 4.5a3.5 3.5 0 010 7M18 14.8c1.9.8 3.1 2.5 3.5 5.2"/></svg></div>
+          <h3>Active users</h3>
+          <p>DAU, rolling 7-day WAU and 30-day MAU, stickiness (DAU ÷ MAU) and new users, with your own definition of what counts as active.</p>
+        </div>
+        <div class="card">
+          <div class="ic"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><circle cx="8" cy="12" r="5"/><circle cx="16" cy="12" r="5" opacity=".6"/></svg></div>
+          <h3>Cohorts</h3>
+          <p>Groups of people defined by behaviour: “bought twice in 60 days”, “active this month but not this week”. Sized live, and usable as a filter in any report.</p>
+        </div>
+        <div class="card">
+          <div class="ic"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" aria-hidden="true"><rect x="3" y="4" width="18" height="16" rx="2"/><path d="M3 9h18M8 14h3M8 17h6"/></svg></div>
+          <h3>Overview and dashboards</h3>
+          <p>A starter board with the core KPIs works on day one with no setup. Save any report to your own dashboards; an events explorer shows every event and its properties.</p>
+        </div>
+      </div>
+    </div>
+  </section>
+
+  <section id="architecture">
+    <div class="wrap">
+      <h2>Built like the real thing</h2>
+      <p class="sub">A durable queue between ingestion and storage, a columnar database for analytics, and stateless services you can scale by adding containers.</p>
+      <div class="arch">
+        <svg viewBox="0 0 980 250" role="img" aria-label="Architecture: SDKs send events through an nginx gateway to ingest API replicas, which write to Redpanda; workers batch events into ClickHouse; the query API serves the dashboard.">
+          <defs><marker id="ah" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto"><path d="M0 0L10 5L0 10z" fill="var(--text-3)"/></marker></defs>
+          <!-- row 1: write path -->
+          <rect class="box" x="10" y="30" width="130" height="64" rx="10"/><text x="75" y="58" text-anchor="middle">Web / RN SDK</text><text class="lbl" x="75" y="77" text-anchor="middle">batched, offline queue</text>
+          <rect class="box" x="180" y="30" width="130" height="64" rx="10"/><text x="245" y="58" text-anchor="middle">nginx gateway</text><text class="lbl" x="245" y="77" text-anchor="middle">TLS, rate limits</text>
+          <rect class="box" x="350" y="30" width="130" height="64" rx="10"/><text x="415" y="58" text-anchor="middle">Ingest API ×N</text><text class="lbl" x="415" y="77" text-anchor="middle">Go, auth by write key</text>
+          <rect class="hot" x="520" y="30" width="130" height="64" rx="10"/><text x="585" y="58" text-anchor="middle">Redpanda</text><text class="lbl" x="585" y="77" text-anchor="middle">durable Kafka queue</text>
+          <rect class="box" x="690" y="30" width="130" height="64" rx="10"/><text x="755" y="58" text-anchor="middle">Workers ×N</text><text class="lbl" x="755" y="77" text-anchor="middle">batch, dedup, insert</text>
+          <rect class="hot" x="840" y="110" width="130" height="64" rx="10"/><text x="905" y="138" text-anchor="middle">ClickHouse</text><text class="lbl" x="905" y="157" text-anchor="middle">columnar storage</text>
+          <path class="ln" d="M140 62H178" marker-end="url(#ah)"/><path class="ln" d="M310 62H348" marker-end="url(#ah)"/><path class="ln" d="M480 62H518" marker-end="url(#ah)"/><path class="ln" d="M650 62H688" marker-end="url(#ah)"/>
+          <path class="ln" d="M820 62H905V108" marker-end="url(#ah)"/>
+          <!-- row 2: read path -->
+          <rect class="box" x="520" y="170" width="130" height="64" rx="10"/><text x="585" y="198" text-anchor="middle">Dashboard</text><text class="lbl" x="585" y="217" text-anchor="middle">React, charts</text>
+          <rect class="box" x="690" y="170" width="130" height="64" rx="10"/><text x="755" y="198" text-anchor="middle">Query API</text><text class="lbl" x="755" y="217" text-anchor="middle">Go, SQL builder</text>
+          <path class="ln" d="M838 142H790V168" marker-end="url(#ah)"/>
+          <path class="ln" d="M690 202H652" marker-end="url(#ah)"/>
+          <text class="lbl" x="10" y="140">write path: one request per batch of events</text>
+          <text class="lbl" x="10" y="160">read path: reports compiled to ClickHouse SQL</text>
+        </svg>
+      </div>
+      <ol class="steps">
+        <li><b>The SDK queues events in memory</b> and sends them in batches. <code>track()</code> costs about a microsecond. Offline, events are stored on the device and sent when the network returns.</li>
+        <li><b>nginx terminates TLS and rate limits</b> per client IP and per write key, then load-balances across ingest replicas.</li>
+        <li><b>The ingest API authenticates the write key</b> and publishes to Redpanda keyed by project, so a slow database never makes the app wait.</li>
+        <li><b>Workers batch events into ClickHouse</b>, skip duplicates by event id, and only commit Kafka offsets after the insert, so nothing is lost on a crash.</li>
+        <li><b>Identity stitching:</b> a ClickHouse materialized view links each anonymous device to the user it later signs in as, so one person counts once.</li>
+        <li><b>The query API compiles reports to SQL</b>. User input is always a bound parameter; formulas are evaluated in Go, never as SQL.</li>
+      </ol>
+    </div>
+  </section>
+
+  <section id="sdk">
+    <div class="wrap split">
+      <div>
+        <h2>Two lines to start tracking</h2>
+        <p class="sub" style="margin-bottom:20px">Published on npm for the browser and React Native (iOS and Android). Events carry properties, sessions and device context automatically.</p>
+        <ul class="check">
+          <li><b>Offline-safe:</b> stores events on the device and retries with backoff when it is back online.</li>
+          <li><b>Never blocks the app:</b> no I/O on <code>track()</code>; persistence is batched and off the hot path.</li>
+          <li><b>Safe retries:</b> every event has a stable id, so duplicates are dropped server-side.</li>
+          <li><b>Mobile lifecycle:</b> app opened and backgrounded events, screen tracking.</li>
+        </ul>
+        <p style="margin-top:18px"><a href="https://www.npmjs.com/package/@infooverload/web">@infooverload/web</a> · <a href="https://www.npmjs.com/package/@infooverload/react-native">@infooverload/react-native</a></p>
+      </div>
+<pre aria-label="Example code"><span class="c">// npm i @infooverload/web</span>
+<span class="k">import</span> { init, track, identify } <span class="k">from</span> <span class="s">"@infooverload/web"</span>;
+
+init({
+  writeKey: <span class="s">"wk_…"</span>,
+  endpoint: <span class="s">"https://analytics.infooverload.in"</span>,
+});
+
+track(<span class="s">"checkout_started"</span>, { items: 3, value: 49.9 });
+identify(<span class="s">"user-42"</span>, { plan: <span class="s">"pro"</span> });
+
+<span class="c">// Before login the visitor is anonymous; after identify()</span>
+<span class="c">// their earlier events are attributed to user-42 too.</span></pre>
+    </div>
+  </section>
+
+  <section id="performance">
+    <div class="wrap">
+      <h2>Measured, not assumed</h2>
+      <p class="sub">Load tests with k6 against the deployed system on a single AWS t3.medium (2 vCPU, 4 GB), sending the SDK’s real payload over the public internet.</p>
+      <div class="tbl">
+        <table>
+          <thead><tr><th>Test</th><th>Result</th></tr></thead>
+          <tbody>
+            <tr><td>1,500 events/s for 2 minutes</td><td>214,040 events, 100% accepted, p95 51 ms, server load average below 1</td></tr>
+            <tr><td>Bulk ingestion</td><td>100,000 events at about 14,000 events/s</td></tr>
+            <tr><td>Integrity check</td><td>357,480 events accepted → 357,480 rows, all unique, consumer lag 0</td></tr>
+            <tr><td>Dashboard queries, 5 users, 357k events</td><td>p95: trends 87–161 ms, funnel 226 ms, retention 559 ms</td></tr>
+            <tr><td>Ingestion while people use the dashboard</td><td>ingest p95 48 ms, queries p95 296 ms, no errors</td></tr>
+            <tr><td>Rate limiter</td><td>3,645 of 4,491 burst requests answered 429 with Retry-After, zero server errors</td></tr>
+          </tbody>
+        </table>
+      </div>
+      <p class="sub" style="margin:18px 0 0">Correctness is tested too: integration tests load hand-built users into a real ClickHouse and check every KPI against numbers worked out by hand.</p>
+    </div>
+  </section>
+
+  <section id="stack">
+    <div class="wrap">
+      <h2>Stack</h2>
+      <p class="sub">Everything runs from one Docker Compose file; a setup script provisions a fresh VM with TLS in one command.</p>
+      <div class="chips">
+        <span class="chip">Go</span><span class="chip">ClickHouse</span><span class="chip">Redpanda (Kafka API)</span><span class="chip">nginx</span>
+        <span class="chip">React + TypeScript</span><span class="chip">Recharts</span><span class="chip">React Native</span><span class="chip">Docker Compose</span>
+        <span class="chip">Let’s Encrypt</span><span class="chip">AWS EC2</span><span class="chip">k6</span><span class="chip">Vitest</span>
+      </div>
+    </div>
+  </section>
+
+  <div class="final wrap">
+    <h2>See it with real-looking data</h2>
+    <p class="sub" style="margin:0 auto 24px">Open the read-only demo: an overview board, saved cohorts, a growth dashboard, and every report type to build your own charts.</p>
+    <a class="btn primary" href="https://app.infooverload.in/">Explore the live demo →</a>
+  </div>
+</main>
+
+<footer>
+  <div class="wrap">
+    <span>infoOverload</span>
+    <span class="grow"></span>
+    <a href="https://app.infooverload.in/">Live demo</a>
+    <a href="https://www.npmjs.com/package/@infooverload/web">npm</a>
+  </div>
+</footer>
+</body>
+</html>

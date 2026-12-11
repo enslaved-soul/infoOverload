@@ -128,10 +128,15 @@ services:
       RATE_LIMIT_KEY_BURST: ${RATE_LIMIT_KEY_BURST:-4000}
       TRUSTED_PROXIES: ${TRUSTED_PROXIES:-}
       DASHBOARD_HOST: ${DASHBOARD_HOST:-}
+      SITE_HOST: ${SITE_HOST:-}
     volumes:
       - ./deploy/nginx/gateway.conf.tpl:/opt/gateway/gateway.conf.tpl:ro
       - ./deploy/nginx/ingest.conf.tpl:/opt/gateway/ingest.conf.tpl:ro
       - ./deploy/nginx/dashboard-host.conf.tpl:/opt/gateway/dashboard-host.conf.tpl:ro
+      - ./deploy/nginx/site-host.conf.tpl:/opt/gateway/site-host.conf.tpl:ro
+      - ./deploy/nginx/http.conf.tpl:/opt/gateway/http.conf.tpl:ro
+      - ./site:/usr/share/nginx/site:ro
+      - ./deploy/acme:/var/www/acme:ro
       - ./deploy/nginx/40-gateway.sh:/docker-entrypoint.d/40-gateway.sh:ro
       - ./deploy/certs:/etc/nginx/certs:ro
     depends_on:

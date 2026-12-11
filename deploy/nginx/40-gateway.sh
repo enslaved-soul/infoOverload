@@ -42,6 +42,14 @@ server {
 }
 TLS
   echo "gateway: TLS enabled on :8443"
+  # Port 80: certificate challenges + redirect to HTTPS (published only in the production compose file).
+  cp /opt/gateway/http.conf.tpl /etc/nginx/conf.d/http.conf
+  # Optional: the product page on the bare domain (and www -> bare).
+  if [ -n "${SITE_HOST:-}" ]; then
+    export SITE_HOST
+    envsubst '${SITE_HOST}' < /opt/gateway/site-host.conf.tpl >> /etc/nginx/conf.d/default.conf
+    echo "gateway: product page served for ${SITE_HOST} and www.${SITE_HOST}"
+  fi
   # Optional: also serve the dashboard here, on its own hostname.
   if [ -n "${DASHBOARD_HOST:-}" ]; then
     export DASHBOARD_HOST

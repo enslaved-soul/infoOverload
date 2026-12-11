@@ -152,9 +152,11 @@ services:
     image: nginx:1.27-alpine
     ports:
       - "${GATEWAY_BIND:-0.0.0.0}:${GATEWAY_PORT:-443}:8443"
+      - "${GATEWAY_BIND:-0.0.0.0}:${HTTP_PORT:-80}:8080"   # redirect to HTTPS + certificate renewal
     environment:
       REQUIRE_TLS: "1"
       DASHBOARD_HOST: ${DASHBOARD_HOST:?set DASHBOARD_HOST in .env.prod (hostname for the dashboard, e.g. app.example.com)}
+      SITE_HOST: ${SITE_HOST:-}
       RATE_LIMIT_IP_RPS: ${RATE_LIMIT_IP_RPS:-50}
       RATE_LIMIT_IP_BURST: ${RATE_LIMIT_IP_BURST:-100}
       RATE_LIMIT_KEY_RPS: ${RATE_LIMIT_KEY_RPS:-2000}
@@ -164,6 +166,10 @@ services:
       - ./deploy/nginx/gateway.conf.tpl:/opt/gateway/gateway.conf.tpl:ro
       - ./deploy/nginx/ingest.conf.tpl:/opt/gateway/ingest.conf.tpl:ro
       - ./deploy/nginx/dashboard-host.conf.tpl:/opt/gateway/dashboard-host.conf.tpl:ro
+      - ./deploy/nginx/site-host.conf.tpl:/opt/gateway/site-host.conf.tpl:ro
+      - ./deploy/nginx/http.conf.tpl:/opt/gateway/http.conf.tpl:ro
+      - ./site:/usr/share/nginx/site:ro
+      - ./deploy/acme:/var/www/acme:ro
       - ./deploy/nginx/40-gateway.sh:/docker-entrypoint.d/40-gateway.sh:ro
       - ${CERTS_DIR:-./deploy/certs}:/etc/nginx/certs:ro
     depends_on:
