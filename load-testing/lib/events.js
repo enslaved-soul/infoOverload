@@ -101,28 +101,54 @@ function isIdentified(idx, ts, now) {
   return ts >= joinAt(idx, now, BACKFILL_DAYS) + frac(idx, 1) * 3 * 86400000; // sign in 0-3 days after joining
 }
 
-export function makeEvent() {
-  const def = pickEvent();
-  const plat = pickPlatform();
-  const now = Date.now();
-  const ts = BACKFILL_DAYS > 0 ? Math.floor(shapedTimestamp(now, BACKFILL_DAYS)) : now;
-  const userIdx = pickUser(ts, now);
+// Some actions come as a short journey, the way real users do them, so funnels have real conversion:
+// a purchase follows a checkout a few minutes earlier (checkouts without a purchase are abandoned carts),
+// and a signup follows a visit to the signup page.
+const JOURNEYS = {
+  purchase: [{ name: "checkout_started", type: "track", before: [2, 15] }],
+  signup: [{ name: "page_view", type: "page", before: [1, 6], props: { path: "/signup", source: "organic" } }],
+};
+
+function eventFor(def, userIdx, ts, plat, props) {
   counter++;
   return {
     event_id: `${TAG}-${exec.vu.idInTest}-${runStamp}-${counter}`,
     event_type: def.type,
     event_name: def.name,
     time_stamp: new Date(ts).toISOString(),
-    user_id: isIdentified(userIdx, ts, now) ? `user_${userIdx}` : "",
+    user_id: isIdentified(userIdx, ts, Date.now()) ? `user_${userIdx}` : "",
     anon_id: `anon_${userIdx}`,
     session_id: `s_${userIdx}_${Math.floor(ts / 1800000)}`,
-    context: { platform: plat.platform, app_version: pick(VERSIONS), os_version: plat.os, device_model: plat.device },
-    props: Object.assign({ load_test: TAG }, def.props()),
+    context: plat,
+    props: Object.assign({ load_test: TAG }, props),
   };
 }
 
+/** One action: usually a single event, sometimes a short journey ending in it (oldest first). */
+export function makeEvents() {
+  const def = pickEvent();
+  const p = pickPlatform();
+  const plat = { platform: p.platform, app_version: pick(VERSIONS), os_version: p.os, device_model: p.device };
+  const now = Date.now();
+  const ts = BACKFILL_DAYS > 0 ? Math.floor(shapedTimestamp(now, BACKFILL_DAYS)) : now;
+  const userIdx = pickUser(ts, now);
+  const out = [];
+  for (const step of JOURNEYS[def.name] ?? []) {
+    const before = (step.before[0] + Math.random() * (step.before[1] - step.before[0])) * 60000;
+    out.push(eventFor(step, userIdx, ts - Math.floor(before), plat, step.props ?? {}));
+  }
+  out.push(eventFor(def, userIdx, ts, plat, def.props()));
+  return out;
+}
+
+export function makeEvent() {
+  return makeEvents()[0];
+}
+
+/** Exactly `size` events (a journey may be cut at the end of a batch). */
 export function makeBatch(size) {
-  const out = new Array(size);
-  for (let i = 0; i < size; i++) out[i] = makeEvent();
+  const out = [];
+  while (out.length < size) out.push(...makeEvents());
+  out.length = size;
   return out;
 }
