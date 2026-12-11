@@ -1,5 +1,31 @@
-<!-- Mounted into the prod ClickHouse container. By default ClickHouse may use ~90% of host RAM, which starves
-     Redpanda and the Go services on a small VM. Raise this on bigger machines (e.g. 0.7 with 16 GB+). -->
+<!-- Mounted into the prod ClickHouse container (config.d). Tuned for a small single VM (4 GB):
+     - ClickHouse may otherwise take ~90% of RAM, starving Redpanda and the Go services; cap it at half.
+       Raise the ratio on bigger machines (e.g. 0.7 with 16 GB+).
+     - The internal tracker can drift above real memory use; correcting it from RSS stops queries being
+       killed for "memory limit exceeded" while the process is actually well under the cap.
+     - The diagnostic system logs (profiler traces, text logs, metric logs) cost constant CPU and memory
+       and are not needed to run analytics. query_log is kept (7 days) for troubleshooting slow queries. -->
 <clickhouse>
     <max_server_memory_usage_to_ram_ratio>0.5</max_server_memory_usage_to_ram_ratio>
+    <memory_worker_correct_memory_tracker>1</memory_worker_correct_memory_tracker>
+
+    <trace_log remove="1"/>
+    <text_log remove="1"/>
+    <metric_log remove="1"/>
+    <asynchronous_metric_log remove="1"/>
+    <processors_profile_log remove="1"/>
+    <query_metric_log remove="1"/>
+    <latency_log remove="1"/>
+    <part_log remove="1"/>
+    <query_thread_log remove="1"/>
+    <query_views_log remove="1"/>
+    <session_log remove="1"/>
+    <opentelemetry_span_log remove="1"/>
+
+    <query_log replace="1">
+        <database>system</database>
+        <table>query_log</table>
+        <engine>ENGINE = MergeTree PARTITION BY event_date ORDER BY event_time TTL event_date + INTERVAL 7 DAY</engine>
+        <flush_interval_milliseconds>7500</flush_interval_milliseconds>
+    </query_log>
 </clickhouse>

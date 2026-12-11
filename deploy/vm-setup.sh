@@ -68,6 +68,21 @@ else
   echo "swap already present"
 fi
 
+# ---------------------------------------------------------------- Config and secrets
+# Before the certificate: certbot runs an existing renewal hook when it expands a certificate, and that hook needs
+# a complete .env.prod (DASHBOARD_HOST included).
+step "Environment"
+if [ ! -f "$REPO/.env.prod" ]; then
+  "$REPO/deploy/gen-env.sh"
+else
+  echo ".env.prod already exists, keeping it"
+fi
+# (Re)apply the hostnames, also on an existing file.
+set_env() { if grep -q "^$1=" "$REPO/.env.prod"; then sed -i "s|^$1=.*|$1=$2|" "$REPO/.env.prod"; else echo "$1=$2" >> "$REPO/.env.prod"; fi; }
+set_env DASHBOARD_HOST "$DASH"
+set_env QUERY_CORS_ORIGINS "https://$DASH"
+if [ "$RUN_USER" != "root" ]; then chown "$RUN_USER":"$RUN_USER" "$REPO/.env.prod"; fi
+
 # ---------------------------------------------------------------- Certificate (Let's Encrypt, HTTP-01 on port 80)
 step "TLS certificate"
 if ! command -v certbot >/dev/null 2>&1; then
@@ -104,19 +119,6 @@ $COMPOSE exec -T nginx nginx -s reload
 $COMPOSE exec -T dashboard nginx -s reload
 HOOK
 chmod +x /etc/letsencrypt/renewal-hooks/deploy/infooverload.sh
-
-# ---------------------------------------------------------------- Config and secrets
-step "Environment"
-if [ ! -f "$REPO/.env.prod" ]; then
-  "$REPO/deploy/gen-env.sh"
-else
-  echo ".env.prod already exists, keeping it"
-fi
-# (Re)apply the hostnames, also on an existing file.
-set_env() { if grep -q "^$1=" "$REPO/.env.prod"; then sed -i "s|^$1=.*|$1=$2|" "$REPO/.env.prod"; else echo "$1=$2" >> "$REPO/.env.prod"; fi; }
-set_env DASHBOARD_HOST "$DASH"
-set_env QUERY_CORS_ORIGINS "https://$DASH"
-if [ "$RUN_USER" != "root" ]; then chown "$RUN_USER":"$RUN_USER" "$REPO/.env.prod"; fi
 
 # ---------------------------------------------------------------- Start
 step "Building and starting the stack (first build takes a few minutes)"

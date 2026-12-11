@@ -12,6 +12,7 @@ import (
 	"time"
 
 	"github.com/ClickHouse/clickhouse-go/v2/lib/driver"
+	"github.com/ClickHouse/clickhouse-go/v2/lib/proto"
 
 	"github.com/enslaved-soul/infoOverload/querying-engine/internal/auth"
 	"github.com/enslaved-soul/infoOverload/querying-engine/internal/meta"
@@ -282,6 +283,18 @@ func (h *Handler) handleQuery(w http.ResponseWriter, r *http.Request) {
 	q := h.newQ(projectID)
 
 	var result any
+	err = retryOnMemoryPressure(ctx, func() (err error) {
+		result, err = h.runQuery(ctx, q, body, from, to)
+		return err
+	})
+	if err != nil {
+		h.fail(w, err)
+		return
+	}
+	writeJSON(w, map[string]any{"type": body.Type, "from": from, "to": to, "result": result})
+}
+
+func (h *Handler) runQuery(ctx context.Context, q *query.Q, body queryRequest, from, to time.Time) (result any, err error) {
 	switch body.Type {
 	case "trends":
 		result, err = q.Trends(ctx, query.TrendsSpec{
@@ -300,11 +313,24 @@ func (h *Handler) handleQuery(w http.ResponseWriter, r *http.Request) {
 	default:
 		err = errors.Join(query.ErrInvalid, errors.New("type must be trends, funnel, retention or active"))
 	}
-	if err != nil {
-		h.fail(w, err)
-		return
+	return result, err
+}
+
+// retryOnMemoryPressure retries a read once when ClickHouse refused it for memory (code 241). On a small server
+// that is usually a brief spike (merges, another heavy query) rather than the query itself being too big.
+func retryOnMemoryPressure(ctx context.Context, run func() error) error {
+	err := run()
+	var ex *proto.Exception
+	if err == nil || !errors.As(err, &ex) || ex.Code != 241 {
+		return err
 	}
-	writeJSON(w, map[string]any{"type": body.Type, "from": from, "to": to, "result": result})
+	log.Printf("query hit ClickHouse memory limit, retrying once: %v", err)
+	select {
+	case <-time.After(400 * time.Millisecond):
+	case <-ctx.Done():
+		return err
+	}
+	return run()
 }
 
 // handleCohortPreview sizes a cohort: either an unsaved definition (the cohort builder) or a saved cohort by id.
@@ -337,7 +363,11 @@ func (h *Handler) handleCohortPreview(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 	}
-	res, err := q.PreviewCohort(ctx, *def)
+	var res *query.CohortPreview
+	err := retryOnMemoryPressure(ctx, func() (err error) {
+		res, err = q.PreviewCohort(ctx, *def)
+		return err
+	})
 	if err != nil {
 		h.fail(w, err)
 		return
