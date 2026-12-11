@@ -13,6 +13,7 @@ server {
 
     root /usr/share/nginx/site;
     index index.html;
+    error_page 404 /404.html;
     location / {
         try_files $uri $uri/ =404;
         # `expires`, not add_header: an add_header here would silently drop every add_header above.

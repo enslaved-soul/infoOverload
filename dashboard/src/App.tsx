@@ -31,7 +31,7 @@ function Login({ onLogin }: { onLogin: () => void }) {
   return (
     <div className="login">
       <div className="card">
-        <div className="brand" style={{ marginBottom: 8, padding: 0 }}><i />infoOverload</div>
+        <div className="brand" style={{ marginBottom: 8, padding: 0 }}><Mark />infoOverload</div>
         <p className="small muted" style={{ margin: "0 0 16px" }}>Self-hosted product analytics: event trends, funnels and retention.</p>
         {demo && (
           <>
@@ -50,10 +50,22 @@ function Login({ onLogin }: { onLogin: () => void }) {
           </form>
         )}
         {err && <p className="error small" style={{ marginTop: 12 }}>{err}</p>}
+        {demo && <p className="login-foot"><a href="https://infooverload.in/">What is infoOverload?</a></p>}
       </div>
     </div>
   );
 }
+
+const Mark = () => (
+  <svg viewBox="0 0 32 32" aria-hidden="true" className="mark">
+    <rect width="32" height="32" rx="8" fill="#257de0" />
+    <path d="M7 22l6-8 5 5 7-10" stroke="#fff" strokeWidth="3" fill="none" strokeLinecap="round" strokeLinejoin="round" />
+  </svg>
+);
+
+const PAGE_TITLES: Record<string, string> = {
+  overview: "Overview", insights: "Insights", events: "Events", cohorts: "Cohorts", dashboards: "Dashboards", settings: "Settings",
+};
 
 /** Keeps one broken page from blanking the whole app; resets when the page or project changes. */
 class PageBoundary extends Component<{ children: ReactNode; resetKey: string }, { error: Error | null; key: string }> {
@@ -77,6 +89,7 @@ export default function App() {
   const [msg, setMsg] = useState<string | null>(null);
 
   const toast = useCallback((m: string) => { setMsg(m); setTimeout(() => setMsg(null), 2200); }, []);
+  useEffect(() => { document.title = authed ? `${PAGE_TITLES[page]} · infoOverload` : "infoOverload"; }, [authed, page]);
   const logout = useCallback(() => { setToken(null); setAuthed(false); setProjects([]); }, []);
   useEffect(() => setUnauthorizedHandler(logout), [logout]);
 
@@ -101,7 +114,7 @@ export default function App() {
   return (
     <div className="shell">
       <aside className="side">
-        <div className="brand"><i />infoOverload</div>
+        <div className="brand"><Mark />infoOverload</div>
         <div className="field" style={{ margin: 0 }}>
           <label htmlFor="proj">Project</label>
           <select id="proj" value={projectId} onChange={(e) => pick(e.target.value)}>
@@ -112,7 +125,7 @@ export default function App() {
           {navItems.map(([k, l]) => <button key={k} aria-current={page === k ? "page" : undefined} onClick={() => setPage(k)}>{l}</button>)}
         </nav>
         <div className="spacer" />
-        <button className="btn ghost" onClick={logout}>{readOnly ? "Exit demo" : "Sign out"}</button>
+        <button className="btn ghost side-foot" onClick={logout}>{readOnly ? "Exit demo" : "Sign out"}</button>
       </aside>
       <main className="main">
         {readOnly && <div className="demo-banner" role="note"><b>Live demo</b>: read-only, with generated sample data. Build any chart you like; nothing you do here is saved.</div>}
