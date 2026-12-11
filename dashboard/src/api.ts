@@ -2,12 +2,20 @@ import type { ApiKey, Dashboard, DashboardItem, EventInfo, EventSchema, Project,
 
 const TOKEN_KEY = "io:token";
 const PROJECT_KEY = "io:project";
+const ROLE_KEY = "io:role";
 
 function safe<T>(fn: () => T, fallback: T): T {
   try { return fn(); } catch { return fallback; }
 }
+export type Role = "admin" | "viewer";
 export const getToken = () => safe(() => localStorage.getItem(TOKEN_KEY), null);
-export const setToken = (t: string | null) => safe(() => (t ? localStorage.setItem(TOKEN_KEY, t) : localStorage.removeItem(TOKEN_KEY)), undefined);
+/** The role is only used to decide what to show; the server enforces it on every request. */
+export const getRole = (): Role => safe(() => (localStorage.getItem(ROLE_KEY) === "viewer" ? "viewer" : "admin"), "admin");
+export const setToken = (t: string | null, role: Role = "admin") =>
+  safe(() => {
+    if (t) { localStorage.setItem(TOKEN_KEY, t); localStorage.setItem(ROLE_KEY, role); }
+    else { localStorage.removeItem(TOKEN_KEY); localStorage.removeItem(ROLE_KEY); }
+  }, undefined);
 export const getSavedProject = () => safe(() => localStorage.getItem(PROJECT_KEY), null);
 export const setSavedProject = (id: string) => safe(() => localStorage.setItem(PROJECT_KEY, id), undefined);
 
@@ -25,13 +33,15 @@ async function call<T>(method: string, path: string, body?: unknown, project?: s
   if (project) headers["X-Project-Id"] = project;
   if (body !== undefined) headers["Content-Type"] = "application/json";
   const res = await fetch(`/api${path}`, { method, headers, body: body === undefined ? undefined : JSON.stringify(body) });
-  if (res.status === 401 && path !== "/v1/admin/login") onUnauthorized();
+  if (res.status === 401 && path !== "/v1/admin/login" && path !== "/v1/auth/demo") onUnauthorized();
   if (!res.ok) throw new ApiError(res.status, (await res.text()).trim() || res.statusText);
   return res.status === 204 ? (undefined as T) : res.json();
 }
 
 export const api = {
-  login: (password: string) => call<{ token: string }>("POST", "/v1/admin/login", { password }),
+  login: (password: string) => call<{ token: string; role: Role }>("POST", "/v1/admin/login", { password }),
+  authConfig: () => call<{ demo: boolean }>("GET", "/v1/auth/config"),
+  demoLogin: () => call<{ token: string; role: Role }>("POST", "/v1/auth/demo"),
 
   projects: () => call<{ projects: Project[] }>("GET", "/v1/admin/projects").then((r) => r.projects),
   createProject: (name: string) => call<Project>("POST", "/v1/admin/projects", { name }),

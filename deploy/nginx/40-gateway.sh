@@ -29,7 +29,7 @@ if [ -f /etc/nginx/certs/fullchain.pem ] && [ -f /etc/nginx/certs/privkey.pem ];
   cat >> /etc/nginx/conf.d/default.conf <<'TLS'
 
 server {
-    listen 8443 ssl;
+    listen 8443 ssl default_server;
     http2 on;
     ssl_certificate     /etc/nginx/certs/fullchain.pem;
     ssl_certificate_key /etc/nginx/certs/privkey.pem;
@@ -42,6 +42,12 @@ server {
 }
 TLS
   echo "gateway: TLS enabled on :8443"
+  # Optional: also serve the dashboard here, on its own hostname.
+  if [ -n "${DASHBOARD_HOST:-}" ]; then
+    export DASHBOARD_HOST
+    envsubst '${DASHBOARD_HOST}' < /opt/gateway/dashboard-host.conf.tpl >> /etc/nginx/conf.d/default.conf
+    echo "gateway: dashboard served for host ${DASHBOARD_HOST}"
+  fi
 elif [ "${REQUIRE_TLS:-}" = "1" ]; then
   echo "gateway: REQUIRE_TLS=1 but /etc/nginx/certs has no fullchain.pem and privkey.pem; refusing to start" >&2
   exit 1

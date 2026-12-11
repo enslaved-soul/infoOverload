@@ -41,6 +41,15 @@ func (h *Handler) handleListProjects(w http.ResponseWriter, r *http.Request) {
 		h.adminFail(w, err)
 		return
 	}
+	if !h.isAdmin(r) { // a demo viewer sees only the demo project
+		only := ps[:0:0]
+		for _, p := range ps {
+			if p.ID == h.demoProject {
+				only = append(only, p)
+			}
+		}
+		ps = only
+	}
 	writeJSON(w, map[string]any{"projects": ps})
 }
 

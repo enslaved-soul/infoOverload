@@ -54,7 +54,7 @@ function SaveModal({ project, report, onClose, onSaved }: { project: string; rep
   );
 }
 
-export function Insights({ project, report, setReport, toast }: { project: string; report: Report; setReport: (r: Report) => void; toast: (m: string) => void }) {
+export function Insights({ project, report, setReport, toast, readOnly = false }: { project: string; report: Report; setReport: (r: Report) => void; toast: (m: string) => void; readOnly?: boolean }) {
   const [run, setRun] = useState(0);
   const [saving, setSaving] = useState(false);
   return (
@@ -63,7 +63,7 @@ export function Insights({ project, report, setReport, toast }: { project: strin
         <h1>Insights</h1>
         <div className="row">
           <button className="btn" onClick={() => setRun((n) => n + 1)}>Refresh</button>
-          <button className="btn primary" onClick={() => setSaving(true)}>Save to dashboard</button>
+          {!readOnly && <button className="btn primary" onClick={() => setSaving(true)}>Save to dashboard</button>}
         </div>
       </div>
       <div className="builder">

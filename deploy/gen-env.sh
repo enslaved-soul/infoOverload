@@ -17,7 +17,8 @@ pw="$(rand 12)"
 secret="$(rand 32)"
 
 # Fill only the empty secret lines, keep everything else (and the comments) as in the example.
-sed -e "s|^CLICKHOUSE_PASSWORD=\$|CLICKHOUSE_PASSWORD=$ch|" \
+sed -e "s|^DASHBOARD_HOST=\$|DASHBOARD_HOST=${DASHBOARD_HOST:-}|" \
+    -e "s|^CLICKHOUSE_PASSWORD=\$|CLICKHOUSE_PASSWORD=$ch|" \
     -e "s|^ADMIN_PASSWORD=\$|ADMIN_PASSWORD=$pw|" \
     -e "s|^ADMIN_SECRET=\$|ADMIN_SECRET=$secret|" \
     "$src" > "$dst"

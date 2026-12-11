@@ -18,6 +18,8 @@ type Config struct {
 	// AdminPassword protects the dashboard login. AdminSecret optionally overrides the token signing secret.
 	AdminPassword string
 	AdminSecret   string
+	// DemoProject, when set, enables the public read-only demo ("View live demo" on the login page) for that project id.
+	DemoProject string
 }
 
 func Load() (Config, error) {
@@ -30,6 +32,7 @@ func Load() (Config, error) {
 		CORSOrigins:        splitList(getenv("QUERY_CORS_ORIGINS", "*")),
 		AdminPassword:      os.Getenv("ADMIN_PASSWORD"),
 		AdminSecret:        os.Getenv("ADMIN_SECRET"),
+		DemoProject:        strings.TrimSpace(os.Getenv("DEMO_PROJECT_ID")),
 	}
 	var err error
 	if cfg.ReadKeys, err = parseKeys(os.Getenv("QUERY_READ_KEYS")); err != nil {

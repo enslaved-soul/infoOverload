@@ -51,6 +51,22 @@ function pickPlatform() {
   return PLATFORMS[0];
 }
 
+// Timestamps for backfilled data. Uniform random times give flat, lifeless charts, so shape them like a real
+// product: a daytime peak (UTC 06-18), quieter weekends, and steady growth towards today. Rejection sampling:
+// draw a candidate time, keep it with probability equal to its traffic weight.
+function shapedTimestamp(now, days) {
+  for (let tries = 0; tries < 50; tries++) {
+    const ageMs = Math.random() * days * 86400000;
+    const t = new Date(now - ageMs);
+    const hour = t.getUTCHours() + t.getUTCMinutes() / 60;
+    const diurnal = 0.25 + 0.75 * Math.max(0, Math.sin(((hour - 6) / 12) * Math.PI)); // 0.25 at night, 1.0 at noon
+    const weekday = t.getUTCDay() === 0 || t.getUTCDay() === 6 ? 0.55 : 1;
+    const growth = 0.45 + 0.55 * (1 - ageMs / (days * 86400000)); // 45% of today's traffic at the start of the range
+    if (Math.random() < diurnal * weekday * growth) return now - ageMs;
+  }
+  return now;
+}
+
 let counter = 0; // module state is per VU in k6, so ids only need the VU id to stay unique
 const runStamp = Date.now().toString(36);
 
@@ -59,7 +75,7 @@ export function makeEvent() {
   const userIdx = int(1, USERS);
   const plat = pickPlatform();
   const now = Date.now();
-  const ts = BACKFILL_DAYS > 0 ? now - Math.floor(Math.random() * BACKFILL_DAYS * 86400000) : now;
+  const ts = BACKFILL_DAYS > 0 ? Math.floor(shapedTimestamp(now, BACKFILL_DAYS)) : now;
   counter++;
   return {
     event_id: `${TAG}-${exec.vu.idInTest}-${runStamp}-${counter}`,

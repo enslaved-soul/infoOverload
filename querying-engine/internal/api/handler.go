@@ -20,6 +20,7 @@ import (
 const (
 	queryTimeout = 15 * time.Second
 	tokenTTL     = 12 * time.Hour
+	demoTTL      = 4 * time.Hour
 )
 
 var errRange = errors.New("from must be before to")
@@ -30,10 +31,18 @@ type Handler struct {
 	// readKeys are static keys from QUERY_READ_KEYS; keys created in the dashboard live in ClickHouse.
 	readKeys map[string]string
 	admin    *auth.Admin
+	// demoProject is the one project a read-only viewer token may see; empty disables the demo.
+	demoProject string
 }
 
 func NewHandler(conn driver.Conn, store *meta.Store, readKeys map[string]string, admin *auth.Admin) *Handler {
 	return &Handler{conn: conn, meta: store, readKeys: readKeys, admin: admin}
+}
+
+// WithDemoProject enables the public read-only demo for one project.
+func (h *Handler) WithDemoProject(id string) *Handler {
+	h.demoProject = id
+	return h
 }
 
 func (h *Handler) Register(mux *http.ServeMux) {
@@ -49,14 +58,18 @@ func (h *Handler) Register(mux *http.ServeMux) {
 	mux.HandleFunc("GET /v1/meta/values", h.handleMetaValues)
 	mux.HandleFunc("GET /v1/meta/schema", h.handleMetaSchema)
 
-	// Admin (dashboard): projects, keys, saved dashboards.
+	// Login: the admin password, or (when enabled) a one-click read-only demo session.
+	mux.HandleFunc("GET /v1/auth/config", h.handleAuthConfig)
+	mux.HandleFunc("POST /v1/auth/demo", h.handleDemoLogin)
+
+	// Admin (dashboard): projects, keys, saved dashboards. A demo viewer may only read the demo project and its dashboards.
 	mux.HandleFunc("POST /v1/admin/login", h.handleLogin)
-	mux.HandleFunc("GET /v1/admin/projects", h.adminOnly(h.handleListProjects))
+	mux.HandleFunc("GET /v1/admin/projects", h.adminOrViewer(h.handleListProjects))
 	mux.HandleFunc("POST /v1/admin/projects", h.adminOnly(h.handleCreateProject))
 	mux.HandleFunc("GET /v1/admin/projects/{id}/keys", h.adminOnly(h.handleListKeys))
 	mux.HandleFunc("POST /v1/admin/projects/{id}/keys", h.adminOnly(h.handleCreateKey))
 	mux.HandleFunc("DELETE /v1/admin/keys/{key}", h.adminOnly(h.handleRevokeKey))
-	mux.HandleFunc("GET /v1/admin/projects/{id}/dashboards", h.adminOnly(h.handleListDashboards))
+	mux.HandleFunc("GET /v1/admin/projects/{id}/dashboards", h.adminOrViewer(h.handleListDashboards))
 	mux.HandleFunc("POST /v1/admin/projects/{id}/dashboards", h.adminOnly(h.handleCreateDashboard))
 	mux.HandleFunc("PUT /v1/admin/dashboards/{id}", h.adminOnly(h.handleUpdateDashboard))
 	mux.HandleFunc("DELETE /v1/admin/dashboards/{id}", h.adminOnly(h.handleDeleteDashboard))
@@ -69,9 +82,44 @@ func (h *Handler) handleHealth(w http.ResponseWriter, _ *http.Request) {
 
 // ---- auth ----
 
+func bearer(r *http.Request) (string, bool) {
+	return strings.CutPrefix(r.Header.Get("Authorization"), "Bearer ")
+}
+
 func (h *Handler) isAdmin(r *http.Request) bool {
-	tok, ok := strings.CutPrefix(r.Header.Get("Authorization"), "Bearer ")
+	tok, ok := bearer(r)
 	return ok && h.admin.Verify(tok)
+}
+
+// viewerProject returns the demo project when the request carries a valid read-only viewer token.
+func (h *Handler) viewerProject(r *http.Request) (string, bool) {
+	if h.demoProject == "" {
+		return "", false
+	}
+	tok, ok := bearer(r)
+	if !ok {
+		return "", false
+	}
+	p, ok := h.admin.Viewer(tok)
+	return p, ok && p == h.demoProject
+}
+
+// adminOrViewer lets the admin through, and a demo viewer only for read handlers that check the project themselves.
+func (h *Handler) adminOrViewer(next http.HandlerFunc) http.HandlerFunc {
+	return func(w http.ResponseWriter, r *http.Request) {
+		if !h.isAdmin(r) {
+			p, ok := h.viewerProject(r)
+			if !ok {
+				http.Error(w, "login required", http.StatusUnauthorized)
+				return
+			}
+			if id := r.PathValue("id"); id != "" && id != p {
+				http.Error(w, "not available in the demo", http.StatusForbidden)
+				return
+			}
+		}
+		next(w, r)
+	}
 }
 
 func (h *Handler) adminOnly(next http.HandlerFunc) http.HandlerFunc {
@@ -89,6 +137,10 @@ func (h *Handler) projectID(r *http.Request) (string, bool) {
 	if h.isAdmin(r) {
 		id := r.Header.Get("X-Project-Id")
 		return id, id != ""
+	}
+	// A demo viewer is pinned to the demo project, whatever X-Project-Id says.
+	if p, ok := h.viewerProject(r); ok {
+		return p, true
 	}
 	key := r.Header.Get("X-Read-Key")
 	if key == "" {
@@ -118,7 +170,35 @@ func (h *Handler) handleLogin(w http.ResponseWriter, r *http.Request) {
 		http.Error(w, "wrong password", http.StatusUnauthorized)
 		return
 	}
-	writeJSON(w, map[string]any{"token": h.admin.Issue(tokenTTL), "expires_in": int(tokenTTL.Seconds())})
+	writeJSON(w, map[string]any{"token": h.admin.Issue(tokenTTL), "expires_in": int(tokenTTL.Seconds()), "role": "admin"})
+}
+
+// handleAuthConfig tells the login page whether to offer the demo button.
+func (h *Handler) handleAuthConfig(w http.ResponseWriter, _ *http.Request) {
+	writeJSON(w, map[string]any{"demo": h.demoProject != ""})
+}
+
+// handleDemoLogin issues a short-lived read-only token for the demo project. No password: the demo is public by design.
+func (h *Handler) handleDemoLogin(w http.ResponseWriter, r *http.Request) {
+	if h.demoProject == "" {
+		http.Error(w, "demo is not enabled", http.StatusNotFound)
+		return
+	}
+	ctx, cancel := context.WithTimeout(r.Context(), 5*time.Second)
+	defer cancel()
+	ps, err := h.meta.Projects(ctx)
+	if err != nil {
+		log.Printf("demo login: %v", err)
+		http.Error(w, "internal error", http.StatusInternalServerError)
+		return
+	}
+	for _, p := range ps {
+		if p.ID == h.demoProject {
+			writeJSON(w, map[string]any{"token": h.admin.IssueViewer(h.demoProject, demoTTL), "expires_in": int(demoTTL.Seconds()), "role": "viewer"})
+			return
+		}
+	}
+	http.Error(w, "demo project not found", http.StatusNotFound)
 }
 
 // ---- unified query ----

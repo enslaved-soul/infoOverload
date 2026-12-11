@@ -2,21 +2,29 @@
 # One-shot setup of the production stack on a fresh Ubuntu 22.04/24.04 VM (EC2, Hetzner, ...).
 #
 #   git clone https://github.com/enslaved-soul/infoOverload.git && cd infoOverload
-#   sudo ./deploy/vm-setup.sh analytics.example.com you@example.com
+#   sudo DASHBOARD_DOMAIN=app.example.com ./deploy/vm-setup.sh analytics.example.com you@example.com
 #
-# Before running: the domain's DNS A record must already point at this VM's public IP, and ports 80, 443 and
-# 3443 must be open in the cloud firewall / security group (80 is only used to issue and renew the certificate).
+# analytics.example.com is the ingest endpoint the SDKs send to; DASHBOARD_DOMAIN is where people open the dashboard.
+# Both are served on :443 and share one certificate.
+# Before running: both DNS A records must already point at this VM's public IP, and ports 80 and 443 must be open in
+# the cloud firewall / security group (80 is only used to issue and renew the certificate).
 # Safe to re-run: every step is skipped when it is already done.
 set -euo pipefail
 
 DOMAIN="${1:-}"
 EMAIL="${2:-}"
 if [ -z "$DOMAIN" ]; then
-  echo "usage: sudo $0 <domain> [letsencrypt-email]" >&2
+  echo "usage: sudo DASHBOARD_DOMAIN=<dashboard-host> $0 <ingest-domain> [letsencrypt-email]" >&2
   exit 1
 fi
 if [ "$(id -u)" -ne 0 ]; then
   echo "run with sudo" >&2
+  exit 1
+fi
+
+DASH="${DASHBOARD_DOMAIN:-}"
+if [ -z "$DASH" ]; then
+  echo "set DASHBOARD_DOMAIN=<hostname for the dashboard>, e.g. sudo DASHBOARD_DOMAIN=app.example.com $0 $DOMAIN" >&2
   exit 1
 fi
 
@@ -28,14 +36,16 @@ cd "$REPO"
 step() { printf '\n==> %s\n' "$*"; }
 
 # ---------------------------------------------------------------- DNS must point here, or certbot will fail
-step "Checking DNS for $DOMAIN"
+step "Checking DNS for $DOMAIN and $DASH"
 public_ip="$(curl -fsS --max-time 10 https://checkip.amazonaws.com | tr -d '[:space:]')"
-dns_ip="$(getent ahostsv4 "$DOMAIN" | awk 'NR==1{print $1}')"
-echo "this machine: ${public_ip:-unknown}   $DOMAIN resolves to: ${dns_ip:-nothing}"
-if [ -z "$dns_ip" ] || [ "$dns_ip" != "$public_ip" ]; then
-  echo "DNS for $DOMAIN does not point at this machine yet. Add an A record -> $public_ip, wait a few minutes, re-run." >&2
-  exit 1
-fi
+for name in "$DOMAIN" "$DASH"; do
+  dns_ip="$(getent ahostsv4 "$name" | awk 'NR==1{print $1}')"
+  echo "this machine: ${public_ip:-unknown}   $name resolves to: ${dns_ip:-nothing}"
+  if [ -z "$dns_ip" ] || [ "$dns_ip" != "$public_ip" ]; then
+    echo "DNS for $name does not point at this machine yet. Add an A record -> $public_ip, wait a few minutes, re-run." >&2
+    exit 1
+  fi
+done
 
 # ---------------------------------------------------------------- Docker
 step "Docker"
@@ -64,9 +74,14 @@ if ! command -v certbot >/dev/null 2>&1; then
   apt-get update -qq
   DEBIAN_FRONTEND=noninteractive apt-get install -y -qq certbot
 fi
-if [ ! -d "/etc/letsencrypt/live/$DOMAIN" ]; then
+# One certificate for both hostnames. Re-issued (expanded) if an existing one does not cover the dashboard name yet.
+need_cert=1
+if [ -d "/etc/letsencrypt/live/$DOMAIN" ] && openssl x509 -in "/etc/letsencrypt/live/$DOMAIN/fullchain.pem" -noout -ext subjectAltName 2>/dev/null | grep -q "DNS:$DASH"; then
+  need_cert=0
+fi
+if [ "$need_cert" = 1 ]; then
   if [ -n "$EMAIL" ]; then contact=(--email "$EMAIL"); else contact=(--register-unsafely-without-email); fi
-  certbot certonly --standalone --non-interactive --agree-tos "${contact[@]}" -d "$DOMAIN"
+  certbot certonly --standalone --non-interactive --agree-tos "${contact[@]}" --cert-name "$DOMAIN" --expand -d "$DOMAIN" -d "$DASH"
 fi
 
 mkdir -p "$REPO/deploy/certs"
@@ -94,10 +109,13 @@ chmod +x /etc/letsencrypt/renewal-hooks/deploy/infooverload.sh
 step "Environment"
 if [ ! -f "$REPO/.env.prod" ]; then
   "$REPO/deploy/gen-env.sh"
-  sed -i "s|^QUERY_CORS_ORIGINS=.*|QUERY_CORS_ORIGINS=https://$DOMAIN:3443|" "$REPO/.env.prod"
 else
   echo ".env.prod already exists, keeping it"
 fi
+# (Re)apply the hostnames, also on an existing file.
+set_env() { if grep -q "^$1=" "$REPO/.env.prod"; then sed -i "s|^$1=.*|$1=$2|" "$REPO/.env.prod"; else echo "$1=$2" >> "$REPO/.env.prod"; fi; }
+set_env DASHBOARD_HOST "$DASH"
+set_env QUERY_CORS_ORIGINS "https://$DASH"
 if [ "$RUN_USER" != "root" ]; then chown "$RUN_USER":"$RUN_USER" "$REPO/.env.prod"; fi
 
 # ---------------------------------------------------------------- Start
@@ -118,7 +136,7 @@ cat <<EOF
 
 ==================================================================
 Done.
-  Dashboard:     https://$DOMAIN:3443
+  Dashboard:     https://$DASH
   Admin password: $pw      (also in $REPO/.env.prod)
   SDK endpoint:  https://$DOMAIN
   Write key:     ${wk:-<see Settings -> API keys in the dashboard>}

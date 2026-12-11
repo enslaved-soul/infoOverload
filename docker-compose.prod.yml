@@ -146,13 +146,15 @@ services:
     logging: *logging
     restart: unless-stopped
 
-  # Ingest gateway: SDKs send to https://<host>:${GATEWAY_PORT}. Fails to start without TLS certs.
+  # Public entry point on :443. Routes by hostname: the ingest API on the default host (the SDKs send events here)
+  # and the dashboard on DASHBOARD_HOST. Fails to start without TLS certs.
   nginx:
     image: nginx:1.27-alpine
     ports:
       - "${GATEWAY_BIND:-0.0.0.0}:${GATEWAY_PORT:-443}:8443"
     environment:
       REQUIRE_TLS: "1"
+      DASHBOARD_HOST: ${DASHBOARD_HOST:?set DASHBOARD_HOST in .env.prod (hostname for the dashboard, e.g. app.example.com)}
       RATE_LIMIT_IP_RPS: ${RATE_LIMIT_IP_RPS:-50}
       RATE_LIMIT_IP_BURST: ${RATE_LIMIT_IP_BURST:-100}
       RATE_LIMIT_KEY_RPS: ${RATE_LIMIT_KEY_RPS:-2000}
@@ -161,6 +163,7 @@ services:
     volumes:
       - ./deploy/nginx/gateway.conf.tpl:/opt/gateway/gateway.conf.tpl:ro
       - ./deploy/nginx/ingest.conf.tpl:/opt/gateway/ingest.conf.tpl:ro
+      - ./deploy/nginx/dashboard-host.conf.tpl:/opt/gateway/dashboard-host.conf.tpl:ro
       - ./deploy/nginx/40-gateway.sh:/docker-entrypoint.d/40-gateway.sh:ro
       - ${CERTS_DIR:-./deploy/certs}:/etc/nginx/certs:ro
     depends_on:
@@ -177,6 +180,8 @@ services:
       QUERY_READ_KEYS: ${QUERY_READ_KEYS:-}
       # The dashboard calls /api same-origin, so no cross-origin access is needed. Add origins only for browser apps that call the query API directly.
       QUERY_CORS_ORIGINS: ${QUERY_CORS_ORIGINS:-https://localhost}
+      # Set to a project id to enable the public read-only demo ("Explore the live demo" on the login page).
+      DEMO_PROJECT_ID: ${DEMO_PROJECT_ID:-}
       ADMIN_PASSWORD: ${ADMIN_PASSWORD:?set ADMIN_PASSWORD in .env.prod}
       ADMIN_SECRET: ${ADMIN_SECRET:?set ADMIN_SECRET in .env.prod}
     expose:
@@ -187,15 +192,11 @@ services:
     logging: *logging
     restart: unless-stopped
 
-  # Dashboard UI + /api proxy, HTTPS only. Fails to start without TLS certs.
+  # Dashboard UI + /api proxy. Not published: the gateway above serves it on DASHBOARD_HOST over TLS.
   dashboard:
     build: ./dashboard
-    ports:
-      - "${DASHBOARD_BIND:-0.0.0.0}:${DASHBOARD_PORT:-3443}:443"
-    environment:
-      REQUIRE_TLS: "1"
-    volumes:
-      - ${CERTS_DIR:-./deploy/certs}:/etc/nginx/certs:ro
+    expose:
+      - "80"
     depends_on:
       - query
     logging: *logging

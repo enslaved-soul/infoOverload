@@ -136,3 +136,7 @@ table.props td { white-space: normal; padding: 6px 10px; }
 .cov span { font-size: 12px; color: var(--text-2); width: 34px; text-align: right; font-variant-numeric: tabular-nums; }
 .samples code { background: var(--surface); border: 1px solid var(--border); border-radius: 4px; padding: 1px 6px; margin-right: 4px; font-size: 12px; display: inline-block; max-width: 200px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; vertical-align: bottom; }
 table.events th:nth-child(5), table.props th:nth-child(2), table.props th:nth-child(3), table.props th:nth-child(4) { text-align: left; }
+
+/* public demo */
+.demo-banner { background: var(--accent-soft); border: 1px solid var(--border); border-radius: var(--radius); padding: 9px 14px; margin-bottom: 16px; font-size: 13px; color: var(--text); }
+.login .card { max-width: 380px; }

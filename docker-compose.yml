@@ -127,9 +127,11 @@ services:
       RATE_LIMIT_KEY_RPS: ${RATE_LIMIT_KEY_RPS:-2000}
       RATE_LIMIT_KEY_BURST: ${RATE_LIMIT_KEY_BURST:-4000}
       TRUSTED_PROXIES: ${TRUSTED_PROXIES:-}
+      DASHBOARD_HOST: ${DASHBOARD_HOST:-}
     volumes:
       - ./deploy/nginx/gateway.conf.tpl:/opt/gateway/gateway.conf.tpl:ro
       - ./deploy/nginx/ingest.conf.tpl:/opt/gateway/ingest.conf.tpl:ro
+      - ./deploy/nginx/dashboard-host.conf.tpl:/opt/gateway/dashboard-host.conf.tpl:ro
       - ./deploy/nginx/40-gateway.sh:/docker-entrypoint.d/40-gateway.sh:ro
       - ./deploy/certs:/etc/nginx/certs:ro
     depends_on:
@@ -147,6 +149,7 @@ services:
       QUERY_READ_KEYS: ${QUERY_READ_KEYS:-}
       QUERY_CORS_ORIGINS: ${QUERY_CORS_ORIGINS:-*}
       ADMIN_PASSWORD: ${ADMIN_PASSWORD:-admin}
+      DEMO_PROJECT_ID: ${DEMO_PROJECT_ID:-}
     ports:
       - "8083:8083"
     depends_on:

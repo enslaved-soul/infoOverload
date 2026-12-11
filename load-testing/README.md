@@ -20,7 +20,7 @@
 |---|---|---|
 | `BASE_URL` | `http://localhost:8082` | Ingest gateway, e.g. `https://analytics.example.com` |
 | `WRITE_KEY` | required for ingest | A write key (`wk_...`) |
-| `QUERY_URL` | `http://localhost:8083` | Query API. Through the dashboard proxy: `http://localhost:3000/api` or `https://<host>:3443/api` (in production the query service is not published) |
+| `QUERY_URL` | `http://localhost:8083` | Query API. Through the dashboard proxy: `http://localhost:3000/api` or `https://<dashboard-host>/api` (in production the query service is not published) |
 | `READ_KEY` | | A read key (`rk_...`), preferred for query tests |
 | `ADMIN_PASSWORD`, `PROJECT_ID` | | Alternative to `READ_KEY`: logs in once in `setup()`; first project is used if `PROJECT_ID` is empty |
 | `EPS` | 500 | Target **events** per second. Requests/s = `EPS / BATCH` |
@@ -38,13 +38,13 @@
 
 ```sh
 cd load-testing
-export WK=wk_...  RK=rk_...  H=https://analytics.example.com
+export WK=wk_...  RK=rk_...  H=https://analytics.example.com  DASH=https://app.example.com
 
 k6 run -e WRITE_KEY=$WK -e BASE_URL=$H ingest-smoke.js
 k6 run -e WRITE_KEY=$WK -e BASE_URL=$H -e EPS=1500 -e DURATION=2m ingest-load.js
 k6 run -e WRITE_KEY=$WK -e BASE_URL=$H -e TOTAL=100000 -e BACKFILL_DAYS=30 seed.js
-k6 run -e READ_KEY=$RK -e QUERY_URL=$H:3443/api -e VUS=5 query-load.js
-k6 run -e WRITE_KEY=$WK -e BASE_URL=$H -e READ_KEY=$RK -e QUERY_URL=$H:3443/api -e EPS=500 mixed.js
+k6 run -e READ_KEY=$RK -e QUERY_URL=$DASH/api -e VUS=5 query-load.js
+k6 run -e WRITE_KEY=$WK -e BASE_URL=$H -e READ_KEY=$RK -e QUERY_URL=$DASH/api -e EPS=500 mixed.js
 ```
 
 A failed threshold makes `k6` exit non-zero, so the scripts also work in CI. The thresholds are in `lib/thresholds.js` and at the top of each script.

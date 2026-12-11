@@ -55,7 +55,10 @@ func main() {
 	}
 
 	mux := http.NewServeMux()
-	api.NewHandler(conn, store, cfg.ReadKeys, auth.New(password, cfg.AdminSecret)).Register(mux)
+	api.NewHandler(conn, store, cfg.ReadKeys, auth.New(password, cfg.AdminSecret)).WithDemoProject(cfg.DemoProject).Register(mux)
+	if cfg.DemoProject != "" {
+		log.Printf("public read-only demo enabled for project %s", cfg.DemoProject)
+	}
 	srv := &http.Server{
 		Addr:              cfg.Addr,
 		Handler:           api.CORS(cfg.CORSOrigins, mux),
