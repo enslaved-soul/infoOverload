@@ -13,12 +13,12 @@ location @rate_limited {
 }
 
 location / {
-    set $backend "http://ingest-api:8082";
     proxy_http_version 1.1;
+    proxy_set_header Connection "";   # keep the upstream connection open for reuse
     proxy_set_header Host $host;
     proxy_set_header X-Real-IP $remote_addr;
     proxy_set_header X-Forwarded-For $proxy_add_x_forwarded_for;
     proxy_set_header X-Forwarded-Proto $scheme;
     proxy_set_header X-Write-Key $http_x_write_key;
-    proxy_pass $backend;
+    proxy_pass http://ingest_api;
 }

@@ -1,7 +1,22 @@
 # Rendered by 40-gateway.sh (envsubst) into /etc/nginx/conf.d/default.conf. Do not edit the rendered copy.
 resolver 127.0.0.11 ipv6=off valid=5s;   # Docker DNS; re-resolved so `--scale ingest-api=N` load-balances
-access_log /dev/stdout;
 server_tokens off;
+
+# Log everything except successful ingests: at thousands of requests/s, a line per accepted batch costs real CPU.
+# Rate limiting (429), auth failures and errors are still logged.
+map $status $log_request {
+    ~^2     0;
+    default 1;
+}
+access_log /dev/stdout combined if=$log_request;
+
+# Keep-alive pool to the ingest API. `resolve` re-resolves the Docker DNS name, so scaling ingest-api still works,
+# and connections are reused instead of opening a new TCP connection for every request.
+upstream ingest_api {
+    zone ingest_api 64k;
+    server ingest-api:8082 resolve;
+    keepalive 256;
+}
 
 include /etc/nginx/snippets/realip.conf;
 

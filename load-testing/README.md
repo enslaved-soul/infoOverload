@@ -10,6 +10,7 @@
 | `ingest-spike.js` | Baseline, sudden 10x surge for 30 s, recovery | Push-notification / launch bursts |
 | `ingest-soak.js` | Moderate load for a long time (default 30 m) | Leaks, memory growth, lag creeping up |
 | `ingest-ratelimit.js` | Burst of single events from one IP | Checks 429 + `Retry-After`, and no 5xx |
+| `ingest-step.js` + `run-ceiling.sh` | Holds one request rate (with `BATCH` events each) per step and climbs a ladder until ingestion stops keeping up, while a steady stream of dashboard queries checks that reads still work | Finding the real ingestion ceiling |
 | `query-load.js` | Dashboard queries: trends (4 variants), funnel, retention | Read performance; run it against the built-in Demo project, which has 90 days of history |
 | `mixed.js` | Ingest at `EPS` while `VUS` people use the dashboard | Realistic: do queries slow ingestion? |
 
@@ -60,21 +61,36 @@ A failed threshold makes `k6` exit non-zero, so the scripts also work in CI. The
    ALTER TABLE events DELETE WHERE JSONExtractString(props, 'load_test') = 'k6';
    ```
 
-## Results: AWS t3.medium (2 vCPU, 4 GB), 2026-12-11
+## Results: AWS t3.medium (2 vCPU, 4 GB)
 
-Run from a laptop in India to `ap-south-1` (about 45 ms round trip), single ClickHouse and Redpanda node, 2 ingest-api and 2 worker containers, per-IP rate limit raised.
+All components on one t3.medium; k6 run from a laptop over the internet. In every run the server's two cores were saturated before the load generator was (load average 5-7), so the ceilings below are the server's.
+
+### Ingestion ceiling (2026-12-12, `run-ceiling.sh`, 45 s per step, per-IP and per-key limits lifted)
+
+Gateway tuned: 16,384 connections per nginx worker, a keep-alive pool to the ingest API, and no access-log line for successful ingests.
+
+| Step | Delivered | Accepted | p50 / p95 / p99 | Queries during the step |
+|---|---|---|---|---|
+| Batches of 20, 500 req/s | 498 req/s (10k events/s) | 100% | 30 / 35 / 42 ms | 100% ok, p95 248 ms |
+| Batches of 20, 1,000 req/s | 995 req/s (20k events/s) | 100% | 32 / 56 / 99 ms | 100% ok, p95 459 ms |
+| Batches of 20, 1,500 req/s | 1,172 req/s (23k events/s) | 98.4% | 68 / 918 / 1,952 ms | 95.5% ok, p95 1.4 s |
+| Single events, 1,000 req/s | 997 req/s | 100% | 29 / 35 / 58 ms | 100% ok |
+| Single events, 2,000 req/s | 1,989 req/s | 100% | 32 / 72 / 143 ms | 100% ok, p95 316 ms |
+| Single events, 3,000 req/s | 1,937 req/s | 95.8% | 50 / 659 / 1,030 ms | 84% ok |
+
+Before tuning (default nginx: 1,024 connections per worker, a new upstream connection per request, every request logged), the same server reached the same throughput but with much worse latency at the top (single events at 2,000 req/s: p95 490 ms; batches at 1,000 req/s: p95 139 ms) and collapsed harder past it (reads 18-28% ok).
+
+Integrity: across all eight ladders, including the overload steps, 5,728,734 events were accepted and 5,728,734 stored, all unique. Requests that failed were never acknowledged, so the SDK retries them.
+
+### Earlier functional runs (2026-12-11)
 
 | Test | Result |
 |---|---|
 | Smoke | 20/20 accepted, p95 56 ms |
-| Load, 300 events/s for 2 min | 43,040 events, 100% accepted, p95 53 ms, p99 186 ms. Server load average < 1 |
-| Load, 1,500 events/s for 2 min | 214,040 events, 100% accepted, p95 51 ms, p99 154 ms. Server load average < 1, worker ~6% CPU |
-| Bulk load, 100,000 events in batches of 200 | Accepted at about 14,000 events/s |
-| Integrity | Every accepted event reached ClickHouse: 357,480 rows, 357,480 unique `event_id`s, consumer lag 0 |
+| Load, 1,500 events/s for 2 min | 214,040 events, 100% accepted, p95 51 ms |
+| Bulk load, 100,000 events in batches of 200 | About 14,000 events/s |
 | Queries, 5 users, 357k rows | All 6 query types 200 OK. p95: trends 87-161 ms, funnel 226 ms, retention 559 ms |
-| Mixed, 500 events/s + 3 dashboard users | Ingest p95 48 ms, queries p95 296 ms, no errors, lag 0 |
+| Mixed, 500 events/s + 3 dashboard users | Ingest p95 48 ms, queries p95 296 ms, no errors |
 | Rate limit (limits on) | 4,491 requests: 846 accepted, 3,645 `429` with `Retry-After`, 0 other |
 
-Not yet run: stress (breaking point), spike and soak. Memory sat around 1.5-1.8 GB of 3.7 GB throughout.
-
-**Finding: one project uses one worker.** Events are keyed by `project_id`, so all of a project's traffic goes to one Kafka partition and one worker consumes it (the others idle). It is not a limit at these volumes (the busy worker used about 6% CPU at 1,300 events/s), but adding workers will not speed up a single very busy project.
+**One project uses one worker.** Events are keyed by `project_id`, so all of a project's traffic goes to one Kafka partition and one worker consumes it. In the ceiling runs that worker fell behind at 20k+ events/s (lag up to ~28k records) and caught up within seconds afterwards; more workers do not help a single very busy project.
