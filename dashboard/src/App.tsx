@@ -50,7 +50,7 @@ function Login({ onLogin }: { onLogin: () => void }) {
           </form>
         )}
         {err && <p className="error small" style={{ marginTop: 12 }}>{err}</p>}
-        {demo && <p className="login-foot"><a href="https://infooverload.in/">What is infoOverload?</a></p>}
+        {demo && <p className="login-foot"><a href="https://infooverload.in/">What is infoOverload?</a> · <a href="https://github.com/enslaved-soul/infoOverload">Source on GitHub</a></p>}
       </div>
     </div>
   );
