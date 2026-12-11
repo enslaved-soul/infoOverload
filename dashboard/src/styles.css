@@ -182,3 +182,6 @@ table.top-events td:nth-child(3), table.top-events th:nth-child(3) { text-align:
 /* cohorts */
 .card.cohort { margin-bottom: 12px; }
 .preview { margin-top: 14px; padding: 12px; border-radius: 8px; background: var(--surface-2); border: 1px solid var(--border); min-height: 52px; }
+
+/* settings */
+.card.danger-zone { border-color: color-mix(in srgb, var(--danger) 35%, var(--border)); }

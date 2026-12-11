@@ -1,8 +1,48 @@
 import { useCallback, useEffect, useState } from "react";
-import { api } from "../api";
+import { api, type DemoStatus } from "../api";
 import type { ApiKey, Project } from "../types";
 
-export function Settings({ project, projects, onCreated, toast }: { project: Project; projects: Project[]; onCreated: (p: Project) => void; toast: (m: string) => void }) {
+function DemoCard({ projects, onChanged, toast }: { projects: Project[]; onChanged: (select?: string) => void; toast: (m: string) => void }) {
+  const [st, setSt] = useState<DemoStatus | null>(null);
+  const [demoId, setDemoId] = useState("p_demo");
+  const exists = projects.some((p) => p.id === demoId);
+  const running = st?.state === "running";
+
+  useEffect(() => { api.demoStatus().then((r) => { setDemoId(r.project_id); setSt(r.status); }).catch(() => {}); }, []);
+  useEffect(() => {
+    if (!running) return;
+    const t = setInterval(() => {
+      api.demoStatus().then((r) => {
+        setSt(r.status);
+        if (r.status.state === "done") { toast(`Demo project ready: ${r.status.events.toLocaleString()} events`); onChanged(r.project_id); }
+      }).catch(() => {});
+    }, 1500);
+    return () => clearInterval(t);
+  }, [running, onChanged, toast]);
+
+  const start = async () => {
+    if (exists && !confirm("Rebuild the Demo project? Its current data, cohorts and dashboards are replaced.")) return;
+    try { const r = await api.createDemo(); setSt(r.status); } catch (e) { setSt({ state: "failed", events: 0, error: (e as Error).message }); }
+  };
+  return (
+    <div className="card" style={{ marginTop: 16 }}>
+      <h3 style={{ marginBottom: 6 }}>Demo project</h3>
+      <p className="muted small" style={{ marginTop: 0 }}>
+        Builds a project called “Demo” with 90 days of simulated product activity (about 600,000 events from 17,000 people),
+        plus saved cohorts and a Growth dashboard, so you can try every report before sending your own data.
+      </p>
+      <div className="row">
+        <button className="btn" onClick={start} disabled={running}>{running ? "Building…" : exists ? "Rebuild demo project" : "Create demo project"}</button>
+        {running && <span className="muted small">{st?.events ? `${st.events.toLocaleString()} events written` : "Starting…"}</span>}
+        {st?.state === "failed" && <span className="error small">{st.error}</span>}
+      </div>
+    </div>
+  );
+}
+
+export function Settings({ project, projects, onCreated, onChanged, toast }: {
+  project: Project; projects: Project[]; onCreated: (p: Project) => void; onChanged: (select?: string) => void; toast: (m: string) => void;
+}) {
   const [keys, setKeys] = useState<ApiKey[]>([]);
   const [err, setErr] = useState<string | null>(null);
 
@@ -22,6 +62,13 @@ export function Settings({ project, projects, onCreated, toast }: { project: Pro
     const name = prompt("Project name")?.trim();
     if (!name) return;
     try { onCreated(await api.createProject(name)); } catch (e) { setErr((e as Error).message); }
+  };
+
+  const removeProject = async () => {
+    const typed = prompt(`This deletes “${project.name}” with all its events, cohorts, dashboards and keys. It cannot be undone.\n\nType the project name to confirm:`);
+    if (typed === null) return;
+    if (typed.trim() !== project.name) { setErr("The name did not match; nothing was deleted."); return; }
+    try { await api.deleteProject(project.id); toast(`Deleted “${project.name}”`); onChanged(); } catch (e) { setErr((e as Error).message); }
   };
 
   const writeKey = keys.find((k) => k.kind === "write")?.key ?? "<write key>";
@@ -72,6 +119,12 @@ track("app_opened", { plan: "pro" });`;
         <h3 style={{ marginBottom: 8 }}>Send your first event</h3>
         <pre className="mono small" style={{ margin: 0, overflowX: "auto", background: "var(--surface-2)", padding: 12, borderRadius: 8 }}>{snippet}</pre>
         <button className="btn" style={{ marginTop: 10 }} onClick={() => copy(snippet)}>Copy snippet</button>
+      </div>
+      <DemoCard projects={projects} onChanged={onChanged} toast={toast} />
+      <div className="card danger-zone" style={{ marginTop: 16 }}>
+        <h3 style={{ marginBottom: 6 }}>Delete project</h3>
+        <p className="muted small" style={{ marginTop: 0 }}>Removes “{project.name}” with all of its events, cohorts, dashboards and API keys.</p>
+        <button className="btn danger" onClick={removeProject}>Delete this project…</button>
       </div>
     </>
   );

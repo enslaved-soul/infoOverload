@@ -15,6 +15,7 @@ import (
 	"github.com/ClickHouse/clickhouse-go/v2/lib/proto"
 
 	"github.com/enslaved-soul/infoOverload/querying-engine/internal/auth"
+	"github.com/enslaved-soul/infoOverload/querying-engine/internal/demo"
 	"github.com/enslaved-soul/infoOverload/querying-engine/internal/meta"
 	"github.com/enslaved-soul/infoOverload/querying-engine/internal/query"
 )
@@ -35,10 +36,17 @@ type Handler struct {
 	admin    *auth.Admin
 	// demoProject is the one project a read-only viewer token may see; empty disables the demo.
 	demoProject string
+	seeder      *demo.Seeder
 }
 
 func NewHandler(conn driver.Conn, store *meta.Store, readKeys map[string]string, admin *auth.Admin) *Handler {
 	return &Handler{conn: conn, meta: store, readKeys: readKeys, admin: admin}
+}
+
+// WithSeeder enables the admin endpoints that build the built-in Demo project.
+func (h *Handler) WithSeeder(s *demo.Seeder) *Handler {
+	h.seeder = s
+	return h
 }
 
 // WithDemoProject enables the public read-only demo for one project.
@@ -76,6 +84,9 @@ func (h *Handler) Register(mux *http.ServeMux) {
 	mux.HandleFunc("POST /v1/admin/projects/{id}/dashboards", h.adminOnly(h.handleCreateDashboard))
 	mux.HandleFunc("PUT /v1/admin/dashboards/{id}", h.adminOnly(h.handleUpdateDashboard))
 	mux.HandleFunc("DELETE /v1/admin/dashboards/{id}", h.adminOnly(h.handleDeleteDashboard))
+	mux.HandleFunc("DELETE /v1/admin/projects/{id}", h.adminOnly(h.handleDeleteProject))
+	mux.HandleFunc("GET /v1/admin/demo", h.adminOnly(h.handleDemoStatus))
+	mux.HandleFunc("POST /v1/admin/demo", h.adminOnly(h.handleDemoCreate))
 	mux.HandleFunc("GET /v1/admin/projects/{id}/cohorts", h.adminOrViewer(h.handleListCohorts))
 	mux.HandleFunc("POST /v1/admin/projects/{id}/cohorts", h.adminOnly(h.handleCreateCohort))
 	mux.HandleFunc("PUT /v1/admin/cohorts/{id}", h.adminOnly(h.handleUpdateCohort))

@@ -1,5 +1,5 @@
 // Dashboard-style read load: trends (total, unique users, breakdown, filtered), funnel and retention queries,
-// run concurrently. Seed data first (seed.js) so the queries scan something real.
+// run concurrently. Point it at the built-in Demo project (a read key for p_demo) so the queries scan real history.
 //   k6 run -e READ_KEY=rk_... -e QUERY_URL=http://localhost:8083 query-load.js
 //   k6 run -e ADMIN_PASSWORD=... -e QUERY_URL=https://analytics.example.com:3443/api query-load.js
 import { num } from "./lib/config.js";

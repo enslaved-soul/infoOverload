@@ -165,7 +165,18 @@ Operating notes:
 
 ### Public read-only demo
 
-Set `DEMO_PROJECT_ID` to a project id and the login page gets an **Explore the live demo** button. Visitors need no password and get a 4-hour, view-only session pinned to that one project: they can build trends, funnels and retention reports and browse events, but cannot see other projects or API keys, create or delete anything, or save dashboards. This is enforced on the server (viewer tokens are signed, project-bound and rejected by every admin endpoint), not just hidden in the UI. The dashboard's API is rate limited to 10 requests/s per client IP. Fill the demo project with realistic history using the k6 `seed.js` script ([load-testing](load-testing/README.md)).
+Set `DEMO_PROJECT_ID` to a project id and the login page gets an **Explore the live demo** button. Visitors need no password and get a 4-hour, view-only session pinned to that one project: they can build trends, funnels and retention reports and browse events, but cannot see other projects or API keys, create or delete anything, or save dashboards. This is enforced on the server (viewer tokens are signed, project-bound and rejected by every admin endpoint), not just hidden in the UI. The dashboard's API is rate limited to 10 requests/s per client IP.
+
+### Demo project
+
+Every install can build a **Demo** project (id `p_demo`) from a built-in simulation: people discover the product, most drift away within a couple of weeks and some become regulars, about 40% sign up (once, with their earlier anonymous activity stitched to them), only signed-in people check out, and paid plans buy more often. 90 days come to roughly 600,000 events from 17,000 people, with about 13% stickiness and 39% week-1 retention. It also saves six cohorts and a Growth dashboard.
+
+```sh
+docker compose exec query /query demo            # or: Settings → Demo project → Create demo project
+docker compose exec query /query demo -days 30   # shorter history
+```
+
+Running it again replaces the demo. The simulation is deterministic (every user and day has its own seeded random stream), so the same time window always produces the same events; when `DEMO_PROJECT_ID=p_demo`, the query service uses that to extend the demo to the present every 5 minutes, so a public demo never goes stale and never gets duplicates.
 
 ## Publishing the SDKs to npm
 

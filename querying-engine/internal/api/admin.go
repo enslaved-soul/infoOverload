@@ -9,6 +9,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/enslaved-soul/infoOverload/querying-engine/internal/demo"
 	"github.com/enslaved-soul/infoOverload/querying-engine/internal/meta"
 	"github.com/enslaved-soul/infoOverload/querying-engine/internal/query"
 )
@@ -276,4 +277,49 @@ func (h *Handler) handleDeleteCohort(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	w.WriteHeader(http.StatusNoContent)
+}
+
+// ---- projects and the built-in demo ----
+
+func (h *Handler) handleDeleteProject(w http.ResponseWriter, r *http.Request) {
+	// Deleting events is a ClickHouse mutation and can take a while on big projects.
+	ctx, cancel := context.WithTimeout(r.Context(), 2*time.Minute)
+	defer cancel()
+	if err := h.meta.DeleteProject(ctx, r.PathValue("id")); err != nil {
+		h.adminFail(w, err)
+		return
+	}
+	w.WriteHeader(http.StatusNoContent)
+}
+
+func (h *Handler) handleDemoStatus(w http.ResponseWriter, _ *http.Request) {
+	if h.seeder == nil {
+		http.Error(w, "demo seeding is not available", http.StatusNotFound)
+		return
+	}
+	writeJSON(w, map[string]any{"project_id": demo.ProjectID, "status": h.seeder.Status()})
+}
+
+// handleDemoCreate (re)builds the Demo project in the background; poll GET /v1/admin/demo for progress.
+func (h *Handler) handleDemoCreate(w http.ResponseWriter, r *http.Request) {
+	if h.seeder == nil {
+		http.Error(w, "demo seeding is not available", http.StatusNotFound)
+		return
+	}
+	var body struct {
+		Days int `json:"days"`
+	}
+	if r.ContentLength > 0 && !decode(w, r, &body) {
+		return
+	}
+	if body.Days < 0 || body.Days > 365 {
+		http.Error(w, "days must be between 1 and 365", http.StatusBadRequest)
+		return
+	}
+	if !h.seeder.Start(body.Days) {
+		http.Error(w, "the demo is already being built", http.StatusConflict)
+		return
+	}
+	w.WriteHeader(http.StatusAccepted)
+	writeJSON(w, map[string]any{"project_id": demo.ProjectID, "status": h.seeder.Status()})
 }

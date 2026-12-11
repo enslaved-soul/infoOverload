@@ -13,12 +13,12 @@
 html, body { height: 100%; }
 body { margin: 0; background: var(--bg); color: var(--text); font: 17px/1.6 system-ui, -apple-system, "Segoe UI", Roboto, sans-serif; display: flex; flex-direction: column; }
 header { border-bottom: 1px solid var(--border); }
-header a { display: flex; align-items: center; gap: 9px; height: 58px; max-width: 1040px; margin: 0 auto; padding: 0 20px; font-weight: 650; color: var(--text); text-decoration: none; }
-header svg { width: 22px; height: 22px; }
+header a { display: flex; align-items: center; gap: 10px; height: 60px; max-width: 1160px; margin: 0 auto; padding: 0 clamp(20px, 4vw, 40px); font-weight: 650; font-size: 17px; color: var(--text); text-decoration: none; }
+header svg { width: 24px; height: 24px; }
 main { flex: 1; display: flex; align-items: center; }
-.box { max-width: 720px; width: 100%; margin: 0 auto; padding: 48px 20px 96px; }
-.code { font: 14px ui-monospace, "SF Mono", Menlo, monospace; color: var(--text-3); margin: 0 0 10px; }
-h1 { font-size: 30px; letter-spacing: -.01em; margin: 0 0 10px; }
+.box { max-width: 1160px; width: 100%; margin: 0 auto; padding: 48px clamp(20px, 4vw, 40px) 96px; }
+.code { font: 12.5px ui-monospace, "SF Mono", Menlo, monospace; letter-spacing: .08em; color: var(--accent); margin: 0 0 14px; }
+h1 { font-size: clamp(30px, 4vw, 44px); letter-spacing: -.03em; line-height: 1.1; margin: 0 0 12px; }
 p { color: var(--text-2); margin: 0 0 22px; }
 a { color: var(--accent); text-underline-offset: 2px; }
 .links { display: flex; gap: 22px; flex-wrap: wrap; font-size: 16px; }
@@ -28,7 +28,7 @@ a { color: var(--accent); text-underline-offset: 2px; }
 <header><a href="https://infooverload.in/"><svg viewBox="0 0 32 32" aria-hidden="true"><rect width="32" height="32" rx="8" fill="#257de0"/><path d="M7 22l6-8 5 5 7-10" stroke="#fff" stroke-width="3" fill="none" stroke-linecap="round" stroke-linejoin="round"/></svg>infoOverload</a></header>
 <main>
   <div class="box">
-    <p class="code">404</p>
+    <p class="code">ERROR 404</p>
     <h1>This page doesn’t exist</h1>
     <p>The address may be mistyped, or the page was moved.</p>
     <div class="links">

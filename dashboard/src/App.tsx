@@ -67,6 +67,40 @@ const PAGE_TITLES: Record<string, string> = {
   overview: "Overview", insights: "Insights", events: "Events", cohorts: "Cohorts", dashboards: "Dashboards", settings: "Settings",
 };
 
+/** Shown when an admin has no projects at all (fresh install after deleting the default, or everything deleted). */
+function NoProjects({ onCreated }: { onCreated: (select?: string) => void }) {
+  const [msg, setMsg] = useState<string | null>(null);
+  const create = async () => {
+    const name = prompt("Project name")?.trim();
+    if (!name) return;
+    try { const p = await api.createProject(name); onCreated(p.id); } catch (e) { setMsg((e as Error).message); }
+  };
+  const demo = async () => {
+    try {
+      const r = await api.createDemo();
+      setMsg("Building the demo project…");
+      const poll = setInterval(async () => {
+        const st = await api.demoStatus().catch(() => null);
+        if (!st) return;
+        if (st.status.state === "running") { setMsg(`Building the demo project… ${st.status.events.toLocaleString()} events`); return; }
+        clearInterval(poll);
+        if (st.status.state === "done") onCreated(r.project_id); else setMsg(st.status.error ?? "Building the demo failed");
+      }, 1500);
+    } catch (e) { setMsg((e as Error).message); }
+  };
+  return (
+    <div className="card empty">
+      <h2 style={{ marginBottom: 8 }}>No projects yet</h2>
+      <p className="muted" style={{ marginTop: 0 }}>Create a project to get a write key for your app, or build the demo project to explore with sample data.</p>
+      <div className="row" style={{ justifyContent: "center" }}>
+        <button className="btn primary" onClick={create}>Create a project</button>
+        <button className="btn" onClick={demo}>Create the demo project</button>
+      </div>
+      {msg && <p className="muted small" style={{ marginTop: 12 }}>{msg}</p>}
+    </div>
+  );
+}
+
 /** Keeps one broken page from blanking the whole app; resets when the page or project changes. */
 class PageBoundary extends Component<{ children: ReactNode; resetKey: string }, { error: Error | null; key: string }> {
   state = { error: null as Error | null, key: this.props.resetKey };
@@ -93,13 +127,20 @@ export default function App() {
   const logout = useCallback(() => { setToken(null); setAuthed(false); setProjects([]); }, []);
   useEffect(() => setUnauthorizedHandler(logout), [logout]);
 
-  useEffect(() => {
-    if (!authed) return;
+  const [loaded, setLoaded] = useState(false);
+  const loadProjects = useCallback((select?: string) => {
     api.projects().then((ps) => {
       setProjects(ps);
-      setProjectId((cur) => (ps.some((p) => p.id === cur) ? cur : ps[0]?.id ?? ""));
+      setLoaded(true);
+      setProjectId((cur) => {
+        const want = select ?? cur;
+        const id = ps.some((p) => p.id === want) ? want : ps[0]?.id ?? "";
+        setSavedProject(id);
+        return id;
+      });
     }).catch(() => {});
-  }, [authed]);
+  }, []);
+  useEffect(() => { if (authed) loadProjects(); }, [authed, loadProjects]);
 
   if (!authed) return <Login onLogin={() => { setRole(getRole()); setAuthed(true); }} />;
   const project = projects.find((p) => p.id === projectId);
@@ -129,7 +170,7 @@ export default function App() {
       </aside>
       <main className="main">
         {readOnly && <div className="demo-banner" role="note"><b>Live demo</b>: read-only, with generated sample data. Build any chart you like; nothing you do here is saved.</div>}
-        {!project ? <div className="empty">Loading projects…</div> : (
+        {loaded && projects.length === 0 && !readOnly ? <NoProjects onCreated={loadProjects} /> : !project ? <div className="empty">Loading projects…</div> : (
           <PageBoundary resetKey={`${page}:${project.id}`}>
             {page === "overview" && <Overview key={project.id} project={project.id} explore={explore} />}
             {page === "cohorts" && <Cohorts key={project.id} project={project.id} readOnly={readOnly} explore={explore} toast={toast} />}
@@ -137,7 +178,7 @@ export default function App() {
             {page === "events" && <Events project={project.id} explore={explore} />}
             {page === "dashboards" && <Dashboards project={project.id} readOnly={readOnly} openInInsights={explore} />}
             {page === "settings" && !readOnly && (
-              <Settings project={project} projects={projects} toast={toast}
+              <Settings project={project} projects={projects} toast={toast} onChanged={loadProjects}
                 onCreated={(p) => { setProjects((ps) => [...ps, p]); pick(p.id); toast(`Created project “${p.name}”`); }} />
             )}
           </PageBoundary>

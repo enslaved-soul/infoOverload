@@ -26,7 +26,6 @@ export const EPS = num("EPS", 500); // target events per second
 export const BATCH = num("BATCH", 20); // events per request (the SDKs send up to 20 by default; the API accepts 500)
 export const DURATION = str("DURATION", "2m"); // steady-state length
 export const USERS = num("USERS", 5000); // size of the simulated user population
-export const BACKFILL_DAYS = num("BACKFILL_DAYS", 0); // spread event timestamps over the past N days (0 = now)
 export const TAG = str("TAG", "k6"); // written to props.load_test so the data can be found and deleted later
 
 export { num, str };

@@ -12,233 +12,320 @@
 <link rel="icon" href="data:image/svg+xml,<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'><rect width='32' height='32' rx='8' fill='%23257de0'/><path d='M7 22l6-8 5 5 7-10' stroke='white' stroke-width='3' fill='none' stroke-linecap='round' stroke-linejoin='round'/></svg>">
 <style>
 :root {
-  --bg: #ffffff; --soft: #f5f6f8; --border: #e4e6ea;
-  --text: #1a1b1e; --text-2: #55595f; --text-3: #8a8e95;
-  --accent: #2370cd; --accent-ink: #ffffff;
-  --code-bg: #f5f6f8; --code-text: #1a1b1e;
+  --bg: #ffffff; --soft: #f5f6f8; --line: #e4e6ea;
+  --text: #16171a; --text-2: #50545b; --text-3: #868a91;
+  --accent: #2370cd; --accent-2: #00a88c; --accent-ink: #ffffff; --glow: rgba(37, 125, 224, .18);
+  --gutter: clamp(20px, 4vw, 40px);
   color-scheme: light;
 }
 @media (prefers-color-scheme: dark) {
   :root {
-    --bg: #131416; --soft: #1b1c1f; --border: #2c2e32;
-    --text: #ececec; --text-2: #a5a8ae; --text-3: #767a81;
-    --accent: #5aa2f0; --accent-ink: #0d0e10;
-    --code-bg: #1b1c1f; --code-text: #e4e4e4;
+    --bg: #111214; --soft: #1a1b1e; --line: #2a2c30;
+    --text: #ececec; --text-2: #a7aab0; --text-3: #73777e;
+    --accent: #5aa2f0; --accent-2: #2fc4a6; --accent-ink: #0c0d0f; --glow: rgba(90, 162, 240, .16);
     color-scheme: dark;
   }
 }
 * { box-sizing: border-box; }
-body { margin: 0; background: var(--bg); color: var(--text); font: 17px/1.65 system-ui, -apple-system, "Segoe UI", Roboto, sans-serif; -webkit-font-smoothing: antialiased; }
-a { color: var(--accent); text-underline-offset: 2px; }
-.col { max-width: 720px; margin: 0 auto; padding: 0 20px; }
-.wide { max-width: 1040px; margin: 0 auto; padding: 0 20px; }
+html { scroll-behavior: smooth; }
+body { margin: 0; background: var(--bg); color: var(--text); font: 17px/1.65 system-ui, -apple-system, "Segoe UI", Roboto, sans-serif; -webkit-font-smoothing: antialiased; text-rendering: optimizeLegibility; }
+a { color: var(--accent); text-underline-offset: 3px; }
+code, pre, .label { font-family: ui-monospace, "SF Mono", Menlo, Consolas, monospace; }
 
-header { border-bottom: 1px solid var(--border); }
-header .col { display: flex; align-items: center; gap: 22px; height: 58px; max-width: 1040px; }
-.mark { display: flex; align-items: center; gap: 9px; font-weight: 650; color: var(--text); text-decoration: none; }
-.mark svg { width: 22px; height: 22px; flex: none; }
-header nav { margin-left: auto; display: flex; gap: 22px; font-size: 15px; }
+/* One width for everything: header, hero, figures, sections and footer share the same edges. */
+.container { width: 100%; max-width: 1160px; margin: 0 auto; padding: 0 var(--gutter); }
+
+header { position: sticky; top: 0; z-index: 10; background: color-mix(in srgb, var(--bg) 90%, transparent); backdrop-filter: saturate(1.4) blur(10px); border-bottom: 1px solid var(--line); }
+header .container { display: flex; align-items: center; gap: 28px; height: 60px; }
+.mark { display: flex; align-items: center; gap: 10px; font-weight: 650; font-size: 17px; color: var(--text); text-decoration: none; letter-spacing: -.01em; }
+.mark svg { width: 24px; height: 24px; flex: none; }
+header nav { margin-left: auto; display: flex; align-items: center; gap: 26px; font-size: 15px; }
 header nav a { color: var(--text-2); text-decoration: none; }
 header nav a:hover { color: var(--text); }
+header nav a.cta { color: var(--accent-ink); background: var(--accent); padding: 7px 14px; border-radius: 8px; font-weight: 600; }
+header nav a.cta:hover { filter: brightness(1.08); color: var(--accent-ink); }
 
-.intro { padding: 64px 0 36px; }
-h1 { font-size: 40px; line-height: 1.15; letter-spacing: -.02em; margin: 0 0 16px; font-weight: 700; }
-.intro p { font-size: 19px; color: var(--text-2); margin: 0 0 22px; }
-.actions { display: flex; align-items: center; gap: 18px; flex-wrap: wrap; font-size: 15px; color: var(--text-3); }
-.button { display: inline-block; background: var(--accent); color: var(--accent-ink); text-decoration: none; font-weight: 600; font-size: 16px; padding: 10px 18px; border-radius: 8px; }
-.button:hover { filter: brightness(1.08); }
+/* hero */
+.hero { padding: clamp(48px, 8vw, 96px) 0 clamp(36px, 5vw, 56px); display: grid; grid-template-columns: minmax(0, 1.15fr) minmax(0, 1fr); gap: 24px 64px; align-items: end; }
+.label { display: block; font-size: 12.5px; letter-spacing: .08em; text-transform: uppercase; color: var(--accent); margin-bottom: 14px; }
+h1 { font-size: clamp(36px, 5.2vw, 60px); line-height: 1.04; letter-spacing: -.035em; margin: 0; font-weight: 750; }
+h1 span { color: var(--text-3); }
+.hero p { font-size: clamp(17px, 1.6vw, 19px); color: var(--text-2); margin: 0 0 24px; }
+.actions { display: flex; align-items: center; gap: 18px; flex-wrap: wrap; }
+.button { display: inline-block; background: var(--accent); color: var(--accent-ink); text-decoration: none; font-weight: 600; font-size: 16px; padding: 11px 20px; border-radius: 9px; box-shadow: 0 1px 0 rgba(255,255,255,.15) inset, 0 6px 20px -8px var(--accent); transition: transform .15s ease, filter .15s ease; }
+.button:hover { filter: brightness(1.08); transform: translateY(-1px); }
+.actions small { color: var(--text-3); font-size: 14px; }
 
-figure { margin: 8px auto 0; }
-figure img { display: block; width: 100%; height: auto; border: 1px solid var(--border); border-radius: 10px; }
-figcaption { font-size: 14px; color: var(--text-3); margin-top: 10px; }
+/* screenshot in a window frame, on a soft glow */
+.shot { position: relative; margin: 0; }
+.shot::before { content: ""; position: absolute; inset: 8% 4% -6%; background: radial-gradient(60% 60% at 30% 40%, var(--glow), transparent 70%), radial-gradient(50% 50% at 75% 70%, color-mix(in srgb, var(--accent-2) 14%, transparent), transparent 70%); filter: blur(30px); z-index: -1; }
+.window { border: 1px solid var(--line); border-radius: 12px; overflow: hidden; background: var(--bg); box-shadow: 0 1px 2px rgba(0,0,0,.04), 0 24px 60px -24px rgba(16, 24, 40, .28); }
+.window .bar { display: flex; align-items: center; gap: 7px; height: 34px; padding: 0 12px; border-bottom: 1px solid var(--line); background: var(--soft); }
+.window .bar i { width: 10px; height: 10px; border-radius: 50%; background: var(--line); }
+.window .bar span { margin: 0 auto; font: 12px ui-monospace, "SF Mono", Menlo, monospace; color: var(--text-3); padding-right: 40px; }
+.window img { display: block; width: 100%; height: auto; }
+figcaption { font-size: 14px; color: var(--text-3); margin-top: 12px; }
 
-section.col { padding-top: 56px; padding-bottom: 8px; }
-.after-figure { margin-top: 12px; }
-h2 { font-size: 24px; letter-spacing: -.01em; margin: 0 0 14px; font-weight: 650; }
-h3 { font-size: 17px; margin: 26px 0 6px; }
-p { margin: 0 0 16px; }
-.muted { color: var(--text-2); }
+/* sections: heading rail + content on wide screens */
+section { padding: clamp(56px, 7vw, 96px) 0 0; }
+.split { display: grid; grid-template-columns: minmax(200px, 300px) minmax(0, 1fr); gap: 20px 64px; }
+/* Grid items default to min-width:auto and would grow to fit the scrollable diagram/code; let them shrink. */
+.split > *, .hero > * { min-width: 0; }
+.split > header { position: static; background: none; backdrop-filter: none; border: 0; z-index: auto; }
+.split > header .sticky { position: sticky; top: 92px; }
+h2 { font-size: clamp(24px, 2.4vw, 30px); line-height: 1.2; letter-spacing: -.02em; margin: 0 0 10px; font-weight: 700; }
+.split > header p { color: var(--text-2); font-size: 15.5px; margin: 0; }
+.prose p { color: var(--text-2); margin: 0 0 16px; max-width: 68ch; }
+.prose strong { color: var(--text); font-weight: 600; }
+h3 { font-size: 17px; margin: 30px 0 6px; }
 
-dl.reports { margin: 0; }
-dl.reports dt { font-weight: 650; margin-top: 16px; }
-dl.reports dd { margin: 2px 0 0; color: var(--text-2); }
+.reports { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 0 40px; margin: 0; }
+.reports div { padding: 18px 0; border-top: 1px solid var(--line); }
+.reports dt { font-weight: 650; margin-bottom: 4px; display: flex; align-items: center; gap: 10px; }
+.reports dt::before { content: ""; width: 8px; height: 8px; border-radius: 2px; background: var(--accent); }
+.reports div:nth-child(2n) dt::before { background: var(--accent-2); }
+.reports dd { margin: 0; color: var(--text-2); font-size: 15.5px; }
 
-ol.flow { padding-left: 22px; margin: 26px 0 0; }
-ol.flow li { margin-bottom: 10px; color: var(--text-2); }
-ol.flow strong { color: var(--text); font-weight: 600; }
+.wide-figure { margin-top: clamp(32px, 4vw, 48px); }
 
-.diagram { border: 1px solid var(--border); border-radius: 10px; padding: 16px; overflow-x: auto; margin: 4px 0 4px; }
-.diagram svg { display: block; min-width: 760px; width: 100%; height: auto; }
+/* architecture diagram with flowing arrows */
+.diagram { border: 1px solid var(--line); border-radius: 12px; padding: clamp(12px, 2vw, 22px); overflow-x: auto; background: linear-gradient(180deg, var(--soft), var(--bg)); }
+.diagram svg { display: block; min-width: 720px; width: 100%; height: auto; }
 .diagram text { font: 13px system-ui, -apple-system, sans-serif; fill: var(--text); }
 .diagram .sub { font-size: 11.5px; fill: var(--text-3); }
-.diagram rect { fill: var(--soft); stroke: var(--border); }
+.diagram rect { fill: var(--bg); stroke: var(--line); }
+.diagram rect.store { stroke: var(--accent); }
 .diagram path.l { stroke: var(--text-3); stroke-width: 1.4; fill: none; }
+.diagram path.flow { stroke: var(--accent); stroke-width: 2; fill: none; stroke-dasharray: 4 14; stroke-linecap: round; animation: flow 1.6s linear infinite; opacity: .9; }
+.diagram path.flow.read { stroke: var(--accent-2); }
+@keyframes flow { to { stroke-dashoffset: -36; } }
+@media (prefers-reduced-motion: reduce) { .diagram path.flow { animation: none; opacity: 0; } html { scroll-behavior: auto; } .button { transition: none; } }
 
-table { width: 100%; border-collapse: collapse; font-size: 15px; margin: 14px 0 8px; }
-th, td { text-align: left; padding: 9px 12px 9px 0; border-bottom: 1px solid var(--border); vertical-align: top; }
-th { font-size: 13px; color: var(--text-3); font-weight: 600; }
-td:first-child { width: 42%; padding-right: 20px; }
+ol.flow-list { list-style: none; counter-reset: s; padding: 0; margin: 26px 0 0; display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 18px 40px; }
+ol.flow-list li { counter-increment: s; color: var(--text-2); font-size: 15.5px; padding-left: 36px; position: relative; }
+ol.flow-list li::before { content: counter(s, decimal-leading-zero); position: absolute; left: 0; top: 1px; font: 12px ui-monospace, "SF Mono", Menlo, monospace; color: var(--accent); }
+ol.flow-list strong { color: var(--text); font-weight: 600; }
+
+/* numbers */
+.numbers { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 0; border: 1px solid var(--line); border-radius: 12px; overflow: hidden; margin-bottom: 22px; }
+.numbers div { padding: 18px 20px; border-right: 1px solid var(--line); }
+.numbers div:last-child { border-right: 0; }
+.numbers b { display: block; font-size: clamp(24px, 2.6vw, 30px); letter-spacing: -.02em; font-variant-numeric: tabular-nums; }
+.numbers span { color: var(--text-2); font-size: 14px; }
+table { width: 100%; border-collapse: collapse; font-size: 15px; }
+th, td { text-align: left; padding: 10px 16px 10px 0; border-bottom: 1px solid var(--line); vertical-align: top; }
+th { font-size: 12.5px; color: var(--text-3); font-weight: 600; letter-spacing: .02em; }
+td:first-child { width: 44%; }
 td:last-child { color: var(--text-2); }
+td code { font-size: 13.5px; color: var(--text); }
 .scroll { overflow-x: auto; }
 
-pre, code { font-family: ui-monospace, "SF Mono", Menlo, Consolas, monospace; }
-code { font-size: .88em; background: var(--soft); padding: 1px 5px; border-radius: 4px; }
-pre { background: var(--code-bg); color: var(--code-text); border: 1px solid var(--border); border-radius: 10px; padding: 16px 18px; overflow-x: auto; font-size: 14px; line-height: 1.6; margin: 0 0 18px; }
+pre { margin: 0 0 18px; background: var(--soft); border: 1px solid var(--line); border-radius: 12px; padding: 18px 20px; overflow-x: auto; font-size: 14px; line-height: 1.65; color: var(--text); }
+pre .c { color: var(--text-3); } pre .s { color: var(--accent-2); } pre .k { color: var(--accent); }
+code { font-size: .88em; background: var(--soft); padding: 1px 6px; border-radius: 5px; }
 pre code { background: none; padding: 0; font-size: inherit; }
 
-footer { margin-top: 64px; border-top: 1px solid var(--border); padding: 22px 0 40px; font-size: 14px; color: var(--text-3); }
-footer .col { display: flex; gap: 20px; flex-wrap: wrap; max-width: 1040px; }
+.closing { margin-top: clamp(64px, 8vw, 110px); padding: clamp(36px, 5vw, 56px) 0; border-top: 1px solid var(--line); border-bottom: 1px solid var(--line); display: flex; align-items: center; justify-content: space-between; gap: 24px; flex-wrap: wrap; }
+.closing h2 { margin: 0; }
+.closing p { margin: 6px 0 0; color: var(--text-2); }
+
+footer { padding: 26px 0 44px; font-size: 14px; color: var(--text-3); }
+footer .container { display: flex; gap: 22px; flex-wrap: wrap; }
 footer a { color: var(--text-2); text-decoration: none; }
 footer a:hover { color: var(--text); }
 footer .grow { flex: 1; }
 
-@media (max-width: 640px) {
+/* laptop */
+@media (max-width: 1100px) {
+  .split { grid-template-columns: minmax(180px, 240px) minmax(0, 1fr); gap: 16px 44px; }
+}
+/* tablet: headings above content */
+@media (max-width: 900px) {
+  .hero { grid-template-columns: 1fr; align-items: start; }
+  .split { grid-template-columns: 1fr; }
+  .split > header .sticky { position: static; }
+  .split > header p { max-width: 60ch; }
+}
+/* large phone */
+@media (max-width: 680px) {
   body { font-size: 16px; }
-  h1 { font-size: 31px; }
-  .intro { padding-top: 40px; }
-  .intro p { font-size: 17px; }
-  header nav a.hide-sm { display: none; }
+  header nav a.wide-only { display: none; }
+  .reports, ol.flow-list { grid-template-columns: 1fr; }
+  .numbers { grid-template-columns: 1fr; }
+  .numbers div { border-right: 0; border-bottom: 1px solid var(--line); }
+  .numbers div:last-child { border-bottom: 0; }
   td:first-child { width: auto; }
+  .window .bar span { display: none; }
+}
+/* small phone */
+@media (max-width: 400px) {
+  header nav { gap: 16px; }
+  .actions { flex-direction: column; align-items: flex-start; }
 }
 </style>
 </head>
 <body>
 
 <header>
-  <div class="col">
+  <div class="container">
     <a class="mark" href="/"><svg viewBox="0 0 32 32" aria-hidden="true"><rect width="32" height="32" rx="8" fill="#257de0"/><path d="M7 22l6-8 5 5 7-10" stroke="#fff" stroke-width="3" fill="none" stroke-linecap="round" stroke-linejoin="round"/></svg>infoOverload</a>
     <nav>
-      <a class="hide-sm" href="#how-it-works">How it works</a>
-      <a class="hide-sm" href="#performance">Performance</a>
-      <a href="https://app.infooverload.in/">Live demo</a>
+      <a class="wide-only" href="#reports">Reports</a>
+      <a class="wide-only" href="#how-it-works">How it works</a>
+      <a class="wide-only" href="#performance">Performance</a>
+      <a class="cta" href="https://app.infooverload.in/">Live demo</a>
     </nav>
   </div>
 </header>
 
 <main>
-  <div class="intro col">
-    <h1>Product analytics you run on your own server</h1>
-    <p>infoOverload collects events from web and mobile apps and answers the questions a product team asks every week: how many people are active, where they drop out of a funnel, who comes back, and which groups behave differently. It is a single Docker Compose stack that fits on a small VM.</p>
-    <div class="actions">
+  <div class="container">
+    <div class="hero">
+      <div>
+        <span class="label">Self-hosted product analytics</span>
+        <h1>Know what people do in your product. <span>On your own server.</span></h1>
+      </div>
+      <div>
+        <p>infoOverload collects events from web and mobile apps and answers the questions a product team asks every week: how many people are active, where they drop out of a funnel, who comes back, and which groups behave differently.</p>
+        <div class="actions">
+          <a class="button" href="https://app.infooverload.in/">Open the live demo</a>
+          <small>Read-only, no account needed</small>
+        </div>
+      </div>
+    </div>
+
+    <figure class="shot">
+      <div class="window">
+        <div class="bar"><i></i><i></i><i></i><span>app.infooverload.in</span></div>
+        <picture>
+          <source srcset="img/overview-dark.webp" media="(prefers-color-scheme: dark)">
+          <img src="img/overview-light.webp" width="2560" height="1640" alt="The Overview board: active users, average DAU, WAU, MAU, stickiness and new users with change against the previous period, and charts of daily, weekly and monthly active users.">
+        </picture>
+      </div>
+      <figcaption>The Overview board in the demo: KPIs with change against the previous period, people counted after identity stitching.</figcaption>
+    </figure>
+
+    <section id="reports" class="split">
+      <header><div class="sticky"><span class="label">Reports</span><h2>The questions product teams ask</h2><p>Defined the way Mixpanel and Amplitude define them, so the numbers mean what people expect.</p></div></header>
+      <div>
+        <dl class="reports">
+          <div><dt>Trends</dt><dd>Up to five metrics per chart: counts, unique people, events per person, sessions, or the sum, average and percentiles of a property. Combine them with formulas such as <code>B / A * 100</code> and compare with the previous period.</dd></div>
+          <div><dt>Funnels</dt><dd>People who completed steps in order within a window, the drop-off between steps, and a breakdown by any property.</dd></div>
+          <div><dt>Retention</dt><dd>People grouped by the first time they ever did something, and the share who came back each following day, week or month.</dd></div>
+          <div><dt>Active users</dt><dd>Daily actives, rolling 7- and 30-day actives, stickiness and new users, with your own definition of what counts as active.</dd></div>
+          <div><dt>Cohorts</dt><dd>Groups defined by behaviour, like “bought twice in 60 days” or “active this month but not this week”, usable as a filter in every report.</dd></div>
+          <div><dt>Dashboards</dt><dd>An overview board that works with no setup, plus your own boards of saved reports and an explorer for every event and property.</dd></div>
+        </dl>
+      </div>
+    </section>
+
+    <figure class="shot wide-figure">
+      <div class="window">
+        <div class="bar"><i></i><i></i><i></i><span>app.infooverload.in · Insights</span></div>
+        <picture>
+          <source srcset="img/funnel-dark.webp" media="(prefers-color-scheme: dark)">
+          <img src="img/funnel-light.webp" width="2560" height="1640" loading="lazy" alt="A three-step funnel from app_opened to checkout_started to purchase, broken down by web, iOS and Android.">
+        </picture>
+      </div>
+      <figcaption>A checkout funnel broken down by platform, built in Insights.</figcaption>
+    </figure>
+
+    <section id="how-it-works" class="split">
+      <header><div class="sticky"><span class="label">Architecture</span><h2>How it works</h2><p>Ingestion and querying are separate paths. Writes go through a durable queue, so a slow or restarting database never makes an app wait or lose events.</p></div></header>
+      <div class="prose">
+        <div class="diagram">
+          <svg viewBox="0 0 860 196" role="img" aria-label="SDKs send events to an nginx gateway, then to ingest API replicas, then to Redpanda. Workers read from Redpanda and insert into ClickHouse. The query API reads ClickHouse and serves the dashboard.">
+            <defs><marker id="a" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="6" markerHeight="6" orient="auto"><path d="M0 0L10 5L0 10z" fill="#868a91"/></marker></defs>
+            <rect x="2" y="18" width="128" height="58" rx="9"/><text x="66" y="43" text-anchor="middle">SDK</text><text class="sub" x="66" y="61" text-anchor="middle">web, React Native</text>
+            <rect x="176" y="18" width="128" height="58" rx="9"/><text x="240" y="43" text-anchor="middle">nginx</text><text class="sub" x="240" y="61" text-anchor="middle">TLS, rate limits</text>
+            <rect x="350" y="18" width="128" height="58" rx="9"/><text x="414" y="43" text-anchor="middle">Ingest API</text><text class="sub" x="414" y="61" text-anchor="middle">Go, 2 replicas</text>
+            <rect class="store" x="524" y="18" width="128" height="58" rx="9"/><text x="588" y="43" text-anchor="middle">Redpanda</text><text class="sub" x="588" y="61" text-anchor="middle">durable queue</text>
+            <rect x="698" y="18" width="128" height="58" rx="9"/><text x="762" y="43" text-anchor="middle">Workers</text><text class="sub" x="762" y="61" text-anchor="middle">batch, dedupe</text>
+            <rect class="store" x="698" y="124" width="128" height="58" rx="9"/><text x="762" y="149" text-anchor="middle">ClickHouse</text><text class="sub" x="762" y="167" text-anchor="middle">event storage</text>
+            <rect x="524" y="124" width="128" height="58" rx="9"/><text x="588" y="149" text-anchor="middle">Query API</text><text class="sub" x="588" y="167" text-anchor="middle">SQL compiler</text>
+            <rect x="350" y="124" width="128" height="58" rx="9"/><text x="414" y="149" text-anchor="middle">Dashboard</text><text class="sub" x="414" y="167" text-anchor="middle">React</text>
+            <path class="l" d="M130 47H174" marker-end="url(#a)"/><path class="l" d="M304 47H348" marker-end="url(#a)"/><path class="l" d="M478 47H522" marker-end="url(#a)"/><path class="l" d="M652 47H696" marker-end="url(#a)"/>
+            <path class="l" d="M762 76V122" marker-end="url(#a)"/><path class="l" d="M698 153H654" marker-end="url(#a)"/><path class="l" d="M524 153H480" marker-end="url(#a)"/>
+            <path class="flow" d="M130 47H172M304 47H346M478 47H520M652 47H694M762 76V120"/>
+            <path class="flow read" d="M698 153H656M524 153H482"/>
+          </svg>
+        </div>
+        <ol class="flow-list">
+          <li><strong>The SDK batches events in memory</strong> and sends them every few seconds. Offline, it stores them on the device and sends them with their original timestamps once the network is back.</li>
+          <li><strong>nginx</strong> terminates TLS, limits requests per IP and per write key, and spreads load over the ingest replicas.</li>
+          <li><strong>The ingest API</strong> checks the write key and publishes to Redpanda, keyed by project. It never waits on the database.</li>
+          <li><strong>Workers</strong> insert into ClickHouse in batches and commit the Kafka offset only after the insert succeeds; retried events are dropped by event id.</li>
+          <li><strong>The query API</strong> compiles each report to ClickHouse SQL. Property names and values are bound parameters; formulas run in Go on the results.</li>
+          <li><strong>Identity stitching</strong>: a materialized view links each anonymous device to the account it signs in to, so one person counts once.</li>
+        </ol>
+        <h3>Counting people, not devices</h3>
+        <p>A visitor who browses anonymously and then signs in is one person. Every report resolves events to people through the identity links, so funnels across sign-up work and active-user counts are not inflated by devices.</p>
+      </div>
+    </section>
+
+    <section id="performance" class="split">
+      <header><div class="sticky"><span class="label">Performance</span><h2>Measured on a small server</h2><p>k6 against the deployed system on one AWS t3.medium (2 vCPU, 4 GB) running every component.</p></div></header>
+      <div>
+        <div class="numbers">
+          <div><b>1,500/s</b><span>events sustained, p95 51 ms</span></div>
+          <div><b>0</b><span>events lost or duplicated end to end</span></div>
+          <div><b>&lt;600 ms</b><span>p95 for every report type</span></div>
+        </div>
+        <div class="scroll">
+          <table>
+            <thead><tr><th>Test</th><th>Result</th></tr></thead>
+            <tbody>
+              <tr><td>1,500 events/s for 2 minutes</td><td>All 214,040 accepted; p95 latency 51 ms; server load average under 1</td></tr>
+              <tr><td>Bulk load in batches of 200</td><td>100,000 events at about 14,000 events/s</td></tr>
+              <tr><td>End-to-end check</td><td>357,480 events accepted, 357,480 rows stored, no duplicates</td></tr>
+              <tr><td>Reports over 357,000 events, 5 concurrent users</td><td>p95: trends 87 to 161 ms, funnel 226 ms, retention 559 ms</td></tr>
+              <tr><td>500 events/s while 3 people use the dashboard</td><td>Ingest p95 48 ms, report p95 296 ms</td></tr>
+              <tr><td>Burst above the rate limit</td><td>Excess requests answered 429 with <code>Retry-After</code>; no server errors</td></tr>
+            </tbody>
+          </table>
+        </div>
+        <p class="prose" style="margin-top:16px"><span style="color:var(--text-2)">Report numbers are tested for correctness too: integration tests load hand-built users into a real ClickHouse and compare every metric with values worked out by hand.</span></p>
+      </div>
+    </section>
+
+    <section id="sdk" class="split">
+      <header><div class="sticky"><span class="label">SDK</span><h2>Sending events</h2><p>On npm for the browser and React Native (iOS and Android).</p></div></header>
+      <div class="prose">
+<pre><code><span class="k">import</span> { init, track, identify } <span class="k">from</span> <span class="s">"@infooverload/web"</span>;
+
+init({ writeKey: <span class="s">"wk_..."</span>, endpoint: <span class="s">"https://analytics.infooverload.in"</span> });
+
+track(<span class="s">"checkout_started"</span>, { items: 3, value: 49.9 });
+identify(<span class="s">"user-42"</span>);  <span class="c">// earlier anonymous events now count for user-42</span></code></pre>
+        <p><code>track()</code> only appends to an in-memory queue, so it costs about a microsecond and never blocks the app. Every event carries a unique id, so retries after a network failure cannot double count.</p>
+        <p><a href="https://www.npmjs.com/package/@infooverload/web">@infooverload/web</a> · <a href="https://www.npmjs.com/package/@infooverload/react-native">@infooverload/react-native</a></p>
+      </div>
+    </section>
+
+    <section id="running" class="split">
+      <header><div class="sticky"><span class="label">Self-hosting</span><h2>Running it</h2><p>One Docker Compose file. Go, ClickHouse, Redpanda, nginx, React with TypeScript.</p></div></header>
+      <div class="prose">
+<pre><code><span class="c"># a fresh Ubuntu VM with DNS pointed at it</span>
+sudo DASHBOARD_DOMAIN=app.example.com ./deploy/vm-setup.sh analytics.example.com
+
+<span class="c"># optional: a demo project with 90 days of simulated activity</span>
+docker compose exec query /query demo</code></pre>
+        <p>The setup script installs Docker, gets a Let’s Encrypt certificate, generates secrets and starts the stack. The demo project comes from a built-in simulation, so anyone can explore every report before sending their own data.</p>
+      </div>
+    </section>
+
+    <div class="closing">
+      <div>
+        <h2>See it with data</h2>
+        <p>An overview board, saved cohorts, a growth dashboard, and every report type to build your own.</p>
+      </div>
       <a class="button" href="https://app.infooverload.in/">Open the live demo</a>
-      <span>Read-only, no account needed.</span>
     </div>
   </div>
-
-  <div class="wide">
-    <figure>
-      <picture>
-        <source srcset="img/overview-dark.webp" media="(prefers-color-scheme: dark)">
-        <img src="img/overview-light.webp" width="2560" height="1640" alt="The Overview board: active users, average DAU, WAU, MAU, stickiness and new users with change against the previous period, and charts of daily, weekly and monthly active users.">
-      </picture>
-      <figcaption>The Overview board on the demo project: 60 days of generated activity from about 60,000 users.</figcaption>
-    </figure>
-  </div>
-
-  <section class="col">
-    <h2>What it reports</h2>
-    <dl class="reports">
-      <dt>Trends</dt>
-      <dd>Up to five metrics on one chart: event counts, unique people, events per person, sessions, or the sum, average and percentiles of a numeric property such as order value. Metrics can be combined with a formula (conversion as <code>B / A * 100</code>) and compared with the previous period.</dd>
-      <dt>Funnels</dt>
-      <dd>People who completed a sequence of steps in order within a time window, with the drop-off between steps and a breakdown by any property.</dd>
-      <dt>Retention</dt>
-      <dd>People grouped by the first time they ever did something, and the share who came back in each following day, week or month.</dd>
-      <dt>Active users</dt>
-      <dd>Daily actives, rolling 7-day and 30-day actives, stickiness (DAU divided by MAU) and new users, using your own definition of an active event.</dd>
-      <dt>Cohorts</dt>
-      <dd>Groups defined by behaviour, such as “bought at least twice in 60 days” or “active this month but not this week”, usable as a filter in every report.</dd>
-    </dl>
-  </section>
-
-  <div class="wide" style="margin-top:28px">
-    <figure>
-      <picture>
-        <source srcset="img/funnel-dark.webp" media="(prefers-color-scheme: dark)">
-        <img src="img/funnel-light.webp" width="2560" height="1640" loading="lazy" alt="A three-step funnel from app_opened to checkout_started to purchase, converting 6.6% overall, broken down by web, iOS and Android.">
-      </picture>
-      <figcaption>A checkout funnel broken down by platform, built in the Insights view.</figcaption>
-    </figure>
-  </div>
-
-  <section class="col" id="how-it-works">
-    <h2>How it works</h2>
-    <p class="muted">Ingestion and querying are separate paths. Writes go through a durable queue so a slow or restarting database never makes an app wait or lose events.</p>
-  </section>
-  <div class="wide">
-    <div class="diagram">
-      <svg viewBox="0 0 900 200" role="img" aria-label="SDKs send events to an nginx gateway, then to ingest API replicas, then to Redpanda. Workers read from Redpanda and insert into ClickHouse. The query API reads ClickHouse and serves the dashboard.">
-        <defs><marker id="a" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="6" markerHeight="6" orient="auto"><path d="M0 0L10 5L0 10z" fill="currentColor" style="color: var(--text-3)"/></marker></defs>
-        <rect x="4" y="20" width="132" height="58" rx="8"/><text x="70" y="45" text-anchor="middle">SDK</text><text class="sub" x="70" y="63" text-anchor="middle">web, React Native</text>
-        <rect x="186" y="20" width="132" height="58" rx="8"/><text x="252" y="45" text-anchor="middle">nginx</text><text class="sub" x="252" y="63" text-anchor="middle">TLS, rate limits</text>
-        <rect x="368" y="20" width="132" height="58" rx="8"/><text x="434" y="45" text-anchor="middle">Ingest API</text><text class="sub" x="434" y="63" text-anchor="middle">Go, 2 replicas</text>
-        <rect x="550" y="20" width="132" height="58" rx="8"/><text x="616" y="45" text-anchor="middle">Redpanda</text><text class="sub" x="616" y="63" text-anchor="middle">Kafka API queue</text>
-        <rect x="732" y="20" width="132" height="58" rx="8"/><text x="798" y="45" text-anchor="middle">Workers</text><text class="sub" x="798" y="63" text-anchor="middle">batch and dedupe</text>
-        <rect x="732" y="128" width="132" height="58" rx="8"/><text x="798" y="153" text-anchor="middle">ClickHouse</text><text class="sub" x="798" y="171" text-anchor="middle">event storage</text>
-        <rect x="550" y="128" width="132" height="58" rx="8"/><text x="616" y="153" text-anchor="middle">Query API</text><text class="sub" x="616" y="171" text-anchor="middle">Go</text>
-        <rect x="368" y="128" width="132" height="58" rx="8"/><text x="434" y="153" text-anchor="middle">Dashboard</text><text class="sub" x="434" y="171" text-anchor="middle">React</text>
-        <g style="color: var(--text-3)">
-          <path class="l" d="M136 49H184" marker-end="url(#a)"/><path class="l" d="M318 49H366" marker-end="url(#a)"/><path class="l" d="M500 49H548" marker-end="url(#a)"/><path class="l" d="M682 49H730" marker-end="url(#a)"/>
-          <path class="l" d="M798 78V126" marker-end="url(#a)"/><path class="l" d="M732 157H684" marker-end="url(#a)"/><path class="l" d="M550 157H502" marker-end="url(#a)"/>
-        </g>
-      </svg>
-    </div>
-  </div>
-  <div class="col">
-    <ol class="flow">
-      <li><strong>The SDK batches events in memory</strong> and sends them every few seconds. When the device is offline it writes them to local storage and sends them, with their original timestamps, once the network is back.</li>
-      <li><strong>nginx</strong> terminates TLS, limits requests per IP and per write key, and spreads load over the ingest replicas.</li>
-      <li><strong>The ingest API</strong> checks the write key and publishes to Redpanda, keyed by project. It does not touch the database.</li>
-      <li><strong>Workers</strong> insert into ClickHouse in batches and commit the Kafka offset only after the insert succeeds, so a crash means a retry, not a loss. Retried events are dropped by event id.</li>
-      <li><strong>The query API</strong> compiles each report into ClickHouse SQL. Property names and values are always bound parameters; formulas are evaluated in Go on the results.</li>
-    </ol>
-
-    <h3>Counting people, not devices</h3>
-    <p class="muted">A visitor who browses anonymously and then signs in is one person. A ClickHouse materialized view records which anonymous id each user signed in from, and every report resolves events to people through it. In the demo data that is the difference between 85,370 apparent users and the 58,086 people who actually exist.</p>
-  </div>
-
-  <section class="col" id="performance">
-    <h2>Performance</h2>
-    <p class="muted">Measured with k6 against the deployed system on one AWS t3.medium (2 vCPU, 4 GB) running everything: ClickHouse, Redpanda, two ingest replicas, two workers, nginx and the dashboard.</p>
-    <div class="scroll">
-      <table>
-        <thead><tr><th>Test</th><th>Result</th></tr></thead>
-        <tbody>
-          <tr><td>1,500 events/s for 2 minutes</td><td>All 214,040 accepted; p95 latency 51 ms; server load average under 1</td></tr>
-          <tr><td>Bulk load in batches of 200</td><td>100,000 events at about 14,000 events/s</td></tr>
-          <tr><td>End-to-end check</td><td>357,480 events accepted, 357,480 rows stored, no duplicates</td></tr>
-          <tr><td>Reports over 357,000 events, 5 concurrent users</td><td>p95: trends 87 to 161 ms, funnel 226 ms, retention 559 ms</td></tr>
-          <tr><td>500 events/s while 3 people use the dashboard</td><td>Ingest p95 48 ms, report p95 296 ms</td></tr>
-          <tr><td>Burst above the rate limit</td><td>Excess requests answered 429 with Retry-After; no server errors</td></tr>
-        </tbody>
-      </table>
-    </div>
-    <p class="muted">The report numbers are also checked for correctness: integration tests load a handful of hand-built users into a real ClickHouse and compare every metric with values worked out by hand.</p>
-  </section>
-
-  <section class="col" id="sdk">
-    <h2>Sending events</h2>
-    <p class="muted">The SDKs are on npm for the browser and for React Native (iOS and Android).</p>
-<pre><code>import { init, track, identify } from "@infooverload/web";
-
-init({ writeKey: "wk_...", endpoint: "https://analytics.infooverload.in" });
-
-track("checkout_started", { items: 3, value: 49.9 });
-identify("user-42");  // earlier anonymous events now count for user-42</code></pre>
-    <p class="muted"><code>track()</code> only appends to an in-memory queue, so it costs about a microsecond and never blocks the app. Every event carries a unique id, so retries after a network failure cannot double count.</p>
-    <p><a href="https://www.npmjs.com/package/@infooverload/web">@infooverload/web</a> · <a href="https://www.npmjs.com/package/@infooverload/react-native">@infooverload/react-native</a></p>
-  </section>
-
-  <section class="col">
-    <h2>Running it</h2>
-    <p class="muted">Everything is one Docker Compose file. On a fresh Ubuntu machine with DNS pointed at it, one script installs Docker, gets a Let’s Encrypt certificate, generates secrets and starts the stack:</p>
-<pre><code>sudo DASHBOARD_DOMAIN=app.example.com ./deploy/vm-setup.sh analytics.example.com</code></pre>
-    <p class="muted">Built with Go, ClickHouse, Redpanda, nginx, React with TypeScript, and React Native. Tested with Go’s test runner, Vitest and k6.</p>
-  </section>
 </main>
 
 <footer>
-  <div class="col">
+  <div class="container">
     <span>infoOverload</span>
     <span class="grow"></span>
     <a href="https://app.infooverload.in/">Live demo</a>

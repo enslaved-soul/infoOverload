@@ -159,6 +159,74 @@ func (s *Store) CreateProject(ctx context.Context, name string) (Project, error)
 	return p, err
 }
 
+// EnsureProject creates a project with a fixed id unless it already exists (used by the built-in demo).
+func (s *Store) EnsureProject(ctx context.Context, id, name string) (Project, error) {
+	ps, err := s.Projects(ctx)
+	if err != nil {
+		return Project{}, err
+	}
+	for _, p := range ps {
+		if p.ID == id {
+			return p, nil
+		}
+	}
+	p := Project{ID: id, Name: name, CreatedAt: time.Now().UTC()}
+	return p, s.insert(ctx, "projects", p.ID, p.Name, uint8(0), p.CreatedAt, version())
+}
+
+// ClearProjectContent deletes a project's events, identity links, cohorts and dashboards, keeping the project
+// and its keys. Event deletion is a synchronous ClickHouse mutation.
+func (s *Store) ClearProjectContent(ctx context.Context, id string) error {
+	for _, q := range []string{
+		`ALTER TABLE events DELETE WHERE project_id = ? SETTINGS mutations_sync = 1`,
+		`ALTER TABLE identities DELETE WHERE project_id = ? SETTINGS mutations_sync = 1`,
+	} {
+		if err := s.conn.Exec(ctx, q, id); err != nil {
+			return err
+		}
+	}
+	cs, err := s.Cohorts(ctx, id)
+	if err != nil {
+		return err
+	}
+	for _, c := range cs {
+		if err := s.DeleteCohort(ctx, c.ID); err != nil {
+			return err
+		}
+	}
+	ds, err := s.Dashboards(ctx, id)
+	if err != nil {
+		return err
+	}
+	for _, d := range ds {
+		if err := s.DeleteDashboard(ctx, d.ID); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
+// DeleteProject removes a project for good: its data, cohorts and dashboards, and revokes its keys.
+func (s *Store) DeleteProject(ctx context.Context, id string) error {
+	var p Project
+	if err := s.conn.QueryRow(ctx, `SELECT id, name, created_at FROM projects FINAL WHERE id = ? AND deleted = 0`, id).Scan(&p.ID, &p.Name, &p.CreatedAt); err != nil {
+		return ErrNotFound
+	}
+	if err := s.ClearProjectContent(ctx, id); err != nil {
+		return err
+	}
+	keys, err := s.Keys(ctx, id)
+	if err != nil {
+		return err
+	}
+	for _, k := range keys {
+		if err := s.RevokeKey(ctx, k.Key); err != nil {
+			return err
+		}
+	}
+	return s.insert(ctx, "projects", p.ID, p.Name, uint8(1), p.CreatedAt, version())
+}
+
 // ---- keys ----
 
 func (s *Store) Keys(ctx context.Context, projectID string) ([]Key, error) {

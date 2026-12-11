@@ -19,6 +19,8 @@ export const setToken = (t: string | null, role: Role = "admin") =>
 export const getSavedProject = () => safe(() => localStorage.getItem(PROJECT_KEY), null);
 export const setSavedProject = (id: string) => safe(() => localStorage.setItem(PROJECT_KEY, id), undefined);
 
+export interface DemoStatus { state: "idle" | "running" | "done" | "failed"; events: number; error?: string }
+
 let onUnauthorized: () => void = () => {};
 export const setUnauthorizedHandler = (fn: () => void) => { onUnauthorized = fn; };
 
@@ -45,6 +47,9 @@ export const api = {
 
   projects: () => call<{ projects: Project[] }>("GET", "/v1/admin/projects").then((r) => r.projects),
   createProject: (name: string) => call<Project>("POST", "/v1/admin/projects", { name }),
+  deleteProject: (id: string) => call<void>("DELETE", `/v1/admin/projects/${id}`),
+  demoStatus: () => call<{ project_id: string; status: DemoStatus }>("GET", "/v1/admin/demo"),
+  createDemo: (days?: number) => call<{ project_id: string; status: DemoStatus }>("POST", "/v1/admin/demo", days ? { days } : {}),
   keys: (project: string) => call<{ keys: ApiKey[] }>("GET", `/v1/admin/projects/${project}/keys`).then((r) => r.keys),
   createKey: (project: string, kind: "write" | "read", name: string) => call<ApiKey>("POST", `/v1/admin/projects/${project}/keys`, { kind, name }),
   revokeKey: (key: string) => call<void>("DELETE", `/v1/admin/keys/${encodeURIComponent(key)}`),
