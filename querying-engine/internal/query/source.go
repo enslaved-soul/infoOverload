@@ -31,7 +31,31 @@ type srcOpts struct {
 	from, to time.Time // zero = unbounded
 	events   []string  // empty = any event
 	filters  []Filter  // column, property and cohort filters
+	fields   []string  // other fields the caller reads from the rows (breakdowns), so person properties get joined
+	person   string    // only this person's events
 }
+
+// needsPersonProps reports whether any filter or field reads a person property (user.<key>).
+func (o srcOpts) needsPersonProps() bool {
+	for _, f := range o.filters {
+		if userField(f.Field) {
+			return true
+		}
+	}
+	for _, f := range o.fields {
+		if userField(f) {
+			return true
+		}
+	}
+	return false
+}
+
+// personPropsSQL is one row per person with their latest value of every property: uprops['plan'] = 'pro'.
+const personPropsSQL = `(
+	SELECT person AS pid, mapFromArrays(groupArray(key), groupArray(val)) AS uprops FROM (
+		SELECT person, key, argMax(value, ts) AS val FROM person_props WHERE project_id = ? GROUP BY person, key
+	) GROUP BY person
+)`
 
 // personExpr is who an event belongs to. Identity stitching: an event with a user id belongs to that user; an
 // anonymous event belongs to the user its anonymous id was later identified as (the identities table, kept up
@@ -58,9 +82,25 @@ func (q *Q) source(ctx context.Context, o srcOpts) (string, []any, error) {
 			args = append(args, ev)
 		}
 	}
+	if o.person != "" {
+		// Narrow the scan to the ids that can belong to the person; the outer check below keeps stitching exact.
+		inner = append(inner, "(e.user_id = ? OR e.anon_id = ? OR e.anon_id IN (SELECT anon_id FROM identities WHERE project_id = ? AND user_id = ?))")
+		args = append(args, o.person, o.person, q.Project, o.person)
+	}
 	where, whereArgs, err := q.filterSQL(ctx, o.filters)
 	if err != nil {
 		return "", nil, err
+	}
+	if o.person != "" {
+		where += " AND person = ?"
+		whereArgs = append(whereArgs, o.person)
+	}
+	// Person properties are joined only when something reads them (a user.<key> filter or breakdown).
+	join := ""
+	var joinArgs []any
+	if o.needsPersonProps() {
+		join = " AS s LEFT JOIN " + personPropsSQL + " AS u ON s.person = u.pid"
+		joinArgs = []any{q.Project}
 	}
 	sql := fmt.Sprintf(`(
 		SELECT * FROM (
@@ -74,9 +114,9 @@ func (q *Q) source(ctx context.Context, o srcOpts) (string, []any, error) {
 				SELECT anon_id AS aid, argMax(user_id, ts) AS uid FROM identities WHERE project_id = ? GROUP BY anon_id
 			) AS m ON e.anon_id = m.aid
 			WHERE %s
-		) WHERE 1%s
-	)`, personExpr, strings.Join(inner, " AND "), where)
-	return sql, append(args, whereArgs...), nil
+		)%s WHERE 1%s
+	)`, personExpr, strings.Join(inner, " AND "), join, where)
+	return sql, append(append(args, joinArgs...), whereArgs...), nil
 }
 
 // filterSQL is whereClause plus cohort membership filters ({field: "cohort", op: "in"|"not_in", value: id}).

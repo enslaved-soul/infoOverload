@@ -46,6 +46,9 @@ func EnsureSchema(conn driver.Conn) error {
 	if err := ensureIdentities(ctx, conn); err != nil {
 		return err
 	}
+	if err := ensurePersonProps(ctx, conn); err != nil {
+		return err
+	}
 
 	// CREATE TABLE IF NOT EXISTS silently keeps a table created with an older schema.
 	var n uint64

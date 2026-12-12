@@ -51,11 +51,12 @@ docker compose up -d --scale ingest-api=2 --scale worker=2
 
 - **Projects & keys.** A project is an isolated dataset. *Write keys* (SDK, send-only) and *read keys* (scripts, query-only) are managed in the dashboard and stored in ClickHouse; revocation takes effect within ~10s.
 - **Events.** `track(name, props)`; `props` is free-form JSON. Every event also carries `anon_id`, `user_id` (after `identify`), `session_id`, platform/app version/OS/device. A "user" is `user_id` if set, else `anon_id`.
-- **Reports.** Trends (total events or unique users, filters, breakdown, hour/day/week/month), funnels (ordered steps within a window), retention (cohort by first start-event in range). Time is UTC.
+- **People and their properties.** `identify(userId, traits)` says who someone is, using whatever id your system has, and `traits` describe them with keys you choose (`{ plan: "pro", company: "Acme", seats: 12 }`); `setUserProperties(props)` updates them later (e.g. after an upgrade; `null` clears a key). The latest value of each key is kept per person and every report can filter or break down by it as `user.<key>`. Nothing is predefined: the dashboard lists whatever keys your app has sent.
+- **Reports.** Trends, funnels, retention, flows and active users (below). Time is UTC.
 
 ## Query API
 
-`POST /v1/query` with either `X-Read-Key: rk_...` or the dashboard's admin token + `X-Project-Id`. `from`/`to` are RFC 3339 or `YYYY-MM-DD` (UTC). Four report types:
+`POST /v1/query` with either `X-Read-Key: rk_...` or the dashboard's admin token + `X-Project-Id`. `from`/`to` are RFC 3339 or `YYYY-MM-DD` (UTC). Five report types:
 
 ```jsonc
 // Trends: up to 5 metrics (A..E), an optional formula over them, a breakdown and a previous-period comparison.
@@ -74,8 +75,15 @@ docker compose up -d --scale ingest-api=2 --scale worker=2
 // Active users: DAU, rolling WAU (7d) and MAU (30d), stickiness and new users per day; "events" defines active.
 { "type": "active", "events": ["app_opened", "purchase"], "compare": true, "from": "...", "to": "..." }
 
-// Funnel: people (not events) who did the steps in order within the window; breakdown by a step-1 property.
-{ "type": "funnel", "steps": ["app_opened", "signup", "purchase"], "window_seconds": 604800, "group_by": "platform", "from": "...", "to": "..." }
+// Funnel: people (not events) who did the steps in order within the window; breakdown by a step-1 property or a
+// person property. "exclude" drops people who did one of those events between starting and finishing.
+// The result also has the median and 90th-percentile time between steps, and conversion by start day/week.
+{ "type": "funnel", "steps": ["app_opened", "signup", "purchase"], "window_seconds": 604800, "group_by": "user.plan",
+  "exclude": ["support_ticket"], "from": "...", "to": "..." }
+
+// Flows: the most common next (or previous) events after each person's first "event" in the range, in the same
+// session (or "within": "day"); depth 1-5, the top 6 events per step plus "Other". Returns nodes and links.
+{ "type": "flows", "event": "app_opened", "direction": "after", "depth": 3, "collapse": true, "from": "...", "to": "..." }
 
 // Retention: first_time (default) = cohort by the first time EVER; recurring = first time in range. "" = any event.
 { "type": "retention", "start_event": "", "return_event": "", "period": "week", "periods": 8, "mode": "first_time", "from": "...", "to": "..." }
@@ -85,9 +93,11 @@ Measures: `total`, `unique_users`, `per_user` (events per person), `sessions`, a
 
 **People, not ids.** Events are attributed to a person with identity stitching: an anonymous id is linked to the user it was later identified as (a ClickHouse materialized view keeps an `identities` table up to date on every insert), so a visitor who browses anonymously and then signs in counts once, and funnels across sign-up work. Unique users, funnels, retention, active users and cohorts all use it.
 
-**Cohorts.** Saved per project (`/v1/admin/projects/{id}/cohorts`) and evaluated live. A cohort is people who match all/any of: did an event (optionally with filters) at least/at most/exactly N times in the last D days, did not do it, or were first seen in the last D days. Use one anywhere as a filter: `{ "field": "cohort", "op": "in" | "not_in", "value": "<cohort id>" }`. `POST /v1/cohorts/preview` with `{ "definition": {...} }` or `{ "cohort_id": "..." }` returns the current size and a sample.
+**People.** `POST /v1/people` lists people active in a range, most recent first, with their properties: `{ "from", "to", "search": "acme", "filters": [...], "limit": 50, "offset": 0 }`, or the people behind a funnel number with `"funnel": { "steps": [...], "window_seconds": 604800, "step": 2, "mode": "dropped" }` (`reached` = got to step 2, `dropped` = got to step 2 and no further). `GET /v1/people/{id}` is a profile (properties, first/last seen, sessions, linked device ids, top events) and `GET /v1/people/{id}/events?before=` pages through their activity. `GET /v1/meta/person-properties` lists the keys apps have sent.
 
-Filter `field`: a column (`event_name`, `platform`, `app_version`, `os_version`, `device_model`, `event_type`, `user_id`), `props.<key>`, or `cohort`. Ops: `eq neq contains not_contains gt gte lt lte set not_set` (numeric ops need a `props.` field). Property keys, values and formulas never reach SQL as text: keys and values are bound as parameters, and formulas are evaluated in Go on the results.
+**Cohorts.** Saved per project (`/v1/admin/projects/{id}/cohorts`) and evaluated live. A cohort is people who match all/any of: did an event (optionally with filters) at least/at most/exactly N times in the last D days, did not do it, were first seen in the last D days, have a person property (`{"type": "property", "filters": [{"field": "user.plan", "op": "eq", "value": "pro"}]}`), or reached / dropped off at a funnel step (`{"type": "funnel", "steps": [...], "window_days": 7, "step": 1, "mode": "dropped"}`; the dashboard saves these from a funnel's drop-off list). Use one anywhere as a filter: `{ "field": "cohort", "op": "in" | "not_in", "value": "<cohort id>" }`. `POST /v1/cohorts/preview` with `{ "definition": {...} }` or `{ "cohort_id": "..." }` returns the current size and a sample.
+
+Filter `field`: a column (`event_name`, `platform`, `app_version`, `os_version`, `device_model`, `event_type`, `user_id`), `props.<key>` (the event's properties), `user.<key>` (the person's latest property), or `cohort`. Ops: `eq neq contains not_contains gt gte lt lte set not_set` (numeric ops need a `props.` or `user.` field). Property keys, values and formulas never reach SQL as text: keys and values are bound as parameters, and formulas are evaluated in Go on the results.
 
 The dashboard's **Overview** page is a starter board built on these: active-user KPIs with change against the previous period, DAU/WAU/MAU, new users, stickiness, top events, people by platform and new-user retention. It needs no setup (any event counts as activity).
 

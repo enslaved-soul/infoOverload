@@ -16,7 +16,7 @@ const MEASURES: { group: string; items: [Measure, string][] }[] = [
 const LETTERS = "ABCDE";
 
 export const PRESETS: [Report["range"], string][] = [["24h", "Last 24 hours"], ["7d", "Last 7 days"], ["14d", "Last 14 days"], ["30d", "Last 30 days"], ["90d", "Last 90 days"]];
-const TYPES: [ReportType, string][] = [["trends", "Trends"], ["funnel", "Funnels"], ["retention", "Retention"], ["active", "Active users"]];
+const TYPES: [ReportType, string][] = [["trends", "Trends"], ["funnel", "Funnels"], ["retention", "Retention"], ["flows", "Flows"], ["active", "Active users"]];
 
 /** Event names and saved cohorts for a project, loaded once per builder. */
 export function useProjectMeta(project: string) {
@@ -29,6 +29,25 @@ export function useProjectMeta(project: string) {
     return () => { live = false; };
   }, [project]);
   return { events, cohorts };
+}
+
+// Person-property keys change rarely; one request per project per minute is plenty for every picker on a page.
+const personPropsCache = new Map<string, { at: number; keys: Promise<string[]> }>();
+
+/** Keys of the project's person properties (whatever the app sends as identify traits). */
+export function usePersonProps(project: string) {
+  const [keys, setKeys] = useState<string[]>([]);
+  useEffect(() => {
+    let live = true;
+    let c = personPropsCache.get(project);
+    if (!c || Date.now() - c.at > 60_000) {
+      c = { at: Date.now(), keys: api.personProperties(project).then((ps) => ps.map((p) => p.key)).catch(() => []) };
+      personPropsCache.set(project, c);
+    }
+    c.keys.then((k) => live && setKeys(k));
+    return () => { live = false; };
+  }, [project]);
+  return keys;
 }
 
 function useProps(project: string, event: string) {
@@ -52,7 +71,9 @@ export function EventSelect({ events, value, onChange, allLabel, label }: { even
   );
 }
 
-function FieldOptions({ props, withEventName }: { props: string[]; withEventName?: boolean }) {
+function FieldOptions({ props, personProps, withEventName, personOnly }: { props: string[]; personProps: string[]; withEventName?: boolean; personOnly?: boolean }) {
+  const person = personProps.length > 0 && <optgroup label="Person properties">{personProps.map((p) => <option key={p} value={`user.${p}`}>{p}</option>)}</optgroup>;
+  if (personOnly) return <>{person}</>;
   return (
     <>
       <optgroup label="Context">
@@ -60,12 +81,14 @@ function FieldOptions({ props, withEventName }: { props: string[]; withEventName
         {COLUMNS.map((c) => <option key={c} value={c}>{c}</option>)}
       </optgroup>
       <optgroup label="Event properties">{props.map((p) => <option key={p} value={`props.${p}`}>{p}</option>)}</optgroup>
+      {person}
     </>
   );
 }
 
-export function FilterRow({ project, event, f, props, cohorts, onChange, onRemove }: {
-  project: string; event: string; f: Filter; props: string[]; cohorts?: Cohort[]; onChange: (f: Filter) => void; onRemove: () => void;
+export function FilterRow({ project, event, f, props, personProps, personOnly, cohorts, onChange, onRemove }: {
+  project: string; event: string; f: Filter; props: string[]; personProps: string[]; personOnly?: boolean; cohorts?: Cohort[];
+  onChange: (f: Filter) => void; onRemove: () => void;
 }) {
   const [values, setValues] = useState<string[]>([]);
   const isCohort = f.field === "cohort";
@@ -86,7 +109,7 @@ export function FilterRow({ project, event, f, props, cohorts, onChange, onRemov
     <div className="filter">
       <select value={fieldValue} onChange={(e) => pickField(e.target.value)} aria-label="Filter property">
         <option value="" disabled>Property…</option>
-        <FieldOptions props={props} withEventName />
+        <FieldOptions props={props} personProps={personProps} personOnly={personOnly} withEventName />
         {cohorts && cohorts.length > 0 && <optgroup label="Users in cohort">{cohorts.map((c) => <option key={c.id} value={`cohort:${c.id}`}>{c.name}</option>)}</optgroup>}
       </select>
       {isCohort ? (
@@ -108,15 +131,18 @@ export function FilterRow({ project, event, f, props, cohorts, onChange, onRemov
   );
 }
 
-export function FilterList({ project, event, filters, onChange, cohorts, label = "Filters", addLabel = "+ Add filter" }: {
+export function FilterList({ project, event, filters, onChange, cohorts, label = "Filters", addLabel = "+ Add filter", personOnly }: {
   project: string; event: string; filters: Filter[]; onChange: (f: Filter[]) => void; cohorts?: Cohort[]; label?: string | null; addLabel?: string;
+  /** Only person properties (user.<key>) can be picked. */
+  personOnly?: boolean;
 }) {
   const props = useProps(project, event);
+  const personProps = usePersonProps(project);
   return (
     <div className="field">
       {label && <label>{label}</label>}
       {filters.map((f, i) => (
-        <FilterRow key={i} project={project} event={event} f={f} props={props} cohorts={cohorts}
+        <FilterRow key={i} project={project} event={event} f={f} props={props} personProps={personProps} personOnly={personOnly} cohorts={personOnly ? undefined : cohorts}
           onChange={(nf) => onChange(filters.map((x, j) => (j === i ? nf : x)))}
           onRemove={() => onChange(filters.filter((_, j) => j !== i))} />
       ))}
@@ -127,12 +153,13 @@ export function FilterList({ project, event, filters, onChange, cohorts, label =
 
 function BreakdownSelect({ project, event, value, onChange, withEventName }: { project: string; event: string; value: string; onChange: (v: string) => void; withEventName?: boolean }) {
   const props = useProps(project, event);
+  const personProps = usePersonProps(project);
   return (
     <div className="field">
       <label>Break down by</label>
       <select value={value} onChange={(e) => onChange(e.target.value)}>
         <option value="">Nothing</option>
-        <FieldOptions props={props} withEventName={withEventName} />
+        <FieldOptions props={props} personProps={personProps} withEventName={withEventName} />
       </select>
     </div>
   );
@@ -184,6 +211,8 @@ export function Builder({ project, report, onChange }: { project: string; report
   const setF = (p: Partial<typeof fn>) => set({ funnel: { ...fn, ...p } });
   const setR = (p: Partial<typeof rt>) => set({ retention: { ...rt, ...p } });
   const setA = (p: Partial<typeof ac>) => set({ active: { ...ac, ...p } });
+  const fl = report.flows;
+  const setFl = (p: Partial<typeof fl>) => set({ flows: { ...fl, ...p } });
   const firstEvent = t.series[0]?.event ?? "";
   const colorFor = useColorFor(report.colors);
   // One line per metric only without a breakdown or formula; then each metric's letter doubles as its colour picker.
@@ -249,6 +278,23 @@ export function Builder({ project, report, onChange }: { project: string; report
               <option value={1}>1 day</option><option value={7}>7 days</option><option value={14}>14 days</option><option value={30}>30 days</option>
             </select>
           </div>
+          <div className="field">
+            <label>Exclude people who did <span className="muted">(optional)</span></label>
+            {fn.exclude.length > 0 && (
+              <div className="chips">
+                {fn.exclude.map((e) => (
+                  <span className="chip-x" key={e}>{e}<button aria-label={`Stop excluding ${e}`} onClick={() => setF({ exclude: fn.exclude.filter((x) => x !== e) })}>✕</button></span>
+                ))}
+              </div>
+            )}
+            {fn.exclude.length < 5 && (
+              <select value="" onChange={(e) => e.target.value && setF({ exclude: [...fn.exclude, e.target.value] })} aria-label="Exclude people who did an event">
+                <option value="">+ Exclude an event…</option>
+                {events.filter((e) => !fn.exclude.includes(e.name) && !fn.steps.includes(e.name)).map((e) => <option key={e.name} value={e.name}>{e.name}</option>)}
+              </select>
+            )}
+            <span className="muted small">Leaves out anyone who did it between starting the funnel and finishing (e.g. contacted support).</span>
+          </div>
           <FilterList project={project} event={fn.steps[0]} filters={fn.filters} cohorts={cohorts} onChange={(f) => setF({ filters: f })} />
           <BreakdownSelect project={project} event={fn.steps[0]} value={fn.group_by} onChange={(v) => setF({ group_by: v })} />
         </>
@@ -282,6 +328,40 @@ export function Builder({ project, report, onChange }: { project: string; report
             </div>
           </div>
           <FilterList project={project} event={rt.start_event} filters={rt.filters} cohorts={cohorts} onChange={(f) => setR({ filters: f })} />
+        </>
+      )}
+
+      {report.type === "flows" && (
+        <>
+          <div className="field">
+            <label>Show what people did</label>
+            <div className="seg" role="group" aria-label="Direction">
+              <button aria-pressed={fl.direction === "after"} onClick={() => setFl({ direction: "after" })}>After</button>
+              <button aria-pressed={fl.direction === "before"} onClick={() => setFl({ direction: "before" })}>Before</button>
+            </div>
+          </div>
+          <div className="field">
+            <label>Event</label>
+            <EventSelect events={events} value={fl.event} label="Flows event" onChange={(v) => setFl({ event: v })} />
+            <span className="muted small">Starts from each person's first time doing it in the range.</span>
+          </div>
+          <div className="field">
+            <label>Within</label>
+            <select value={fl.within} onChange={(e) => setFl({ within: e.target.value as typeof fl.within })}>
+              <option value="session">The same session</option>
+              <option value="day">24 hours</option>
+            </select>
+          </div>
+          <div className="field">
+            <label>Steps to show</label>
+            <select value={fl.depth} onChange={(e) => setFl({ depth: Number(e.target.value) })}>
+              {[1, 2, 3, 4, 5].map((n) => <option key={n} value={n}>{n}</option>)}
+            </select>
+          </div>
+          <label className="check" style={{ marginBottom: 14 }}>
+            <input type="checkbox" checked={fl.collapse} onChange={(e) => setFl({ collapse: e.target.checked })} /> Merge repeats in a row (page_view, page_view)
+          </label>
+          <FilterList project={project} event={fl.event} filters={fl.filters} cohorts={cohorts} onChange={(f) => setFl({ filters: f })} />
         </>
       )}
 

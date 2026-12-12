@@ -68,6 +68,10 @@ func (h *Handler) Register(mux *http.ServeMux) {
 	mux.HandleFunc("GET /v1/meta/values", h.handleMetaValues)
 	mux.HandleFunc("GET /v1/meta/schema", h.handleMetaSchema)
 	mux.HandleFunc("POST /v1/cohorts/preview", h.handleCohortPreview)
+	mux.HandleFunc("GET /v1/meta/person-properties", h.handleMetaPersonProperties)
+	mux.HandleFunc("POST /v1/people", h.handlePeople)
+	mux.HandleFunc("GET /v1/people/{person}", h.handlePerson)
+	mux.HandleFunc("GET /v1/people/{person}/events", h.handlePersonEvents)
 
 	// Login: the admin password, or (when enabled) a one-click read-only demo session.
 	mux.HandleFunc("GET /v1/auth/config", h.handleAuthConfig)
@@ -224,7 +228,7 @@ func (h *Handler) handleDemoLogin(w http.ResponseWriter, r *http.Request) {
 // queryRequest is the body of POST /v1/query. Fields are shared between report types where the meaning is the
 // same (filters, group_by, compare); each type reads what it needs.
 type queryRequest struct {
-	Type string `json:"type"` // trends | funnel | retention | active
+	Type string `json:"type"` // trends | funnel | retention | active | flows
 	From string `json:"from"`
 	To   string `json:"to"`
 
@@ -242,6 +246,7 @@ type queryRequest struct {
 	// funnel
 	Steps         []string `json:"steps"`
 	WindowSeconds uint64   `json:"window_seconds"`
+	Exclude       []string `json:"exclude"`
 
 	// retention
 	StartEvent  string `json:"start_event"`
@@ -252,6 +257,13 @@ type queryRequest struct {
 
 	// active
 	Events []string `json:"events"`
+
+	// flows (the anchor event is `event`)
+	Direction string `json:"direction"`
+	Depth     int    `json:"depth"`
+	Collapse  bool   `json:"collapse"`
+	Within    string `json:"within"`
+	Top       int    `json:"top"`
 }
 
 // newQ binds a query to a project; cohort filters may only use that project's cohorts.
@@ -313,7 +325,7 @@ func (h *Handler) runQuery(ctx context.Context, q *query.Q, body queryRequest, f
 			Granularity: body.Granularity, Compare: body.Compare, Event: body.Event, Measure: body.Measure,
 		}, from, to)
 	case "funnel":
-		result, err = q.Funnel(ctx, query.FunnelSpec{Steps: body.Steps, WindowSeconds: body.WindowSeconds, Filters: body.Filters, GroupBy: body.GroupBy}, from, to)
+		result, err = q.Funnel(ctx, query.FunnelSpec{Steps: body.Steps, WindowSeconds: body.WindowSeconds, Filters: body.Filters, GroupBy: body.GroupBy, Exclude: body.Exclude}, from, to)
 	case "retention":
 		result, err = q.Retention(ctx, query.RetentionSpec{
 			StartEvent: body.StartEvent, ReturnEvent: body.ReturnEvent, Period: body.Period, Periods: body.Periods,
@@ -321,8 +333,12 @@ func (h *Handler) runQuery(ctx context.Context, q *query.Q, body queryRequest, f
 		}, from, to)
 	case "active":
 		result, err = q.Active(ctx, query.ActiveSpec{Events: body.Events, Filters: body.Filters, Compare: body.Compare}, from, to)
+	case "flows":
+		result, err = q.Flows(ctx, query.FlowsSpec{
+			Event: body.Event, Direction: body.Direction, Depth: body.Depth, Collapse: body.Collapse, Within: body.Within, Top: body.Top, Filters: body.Filters,
+		}, from, to)
 	default:
-		err = errors.Join(query.ErrInvalid, errors.New("type must be trends, funnel, retention or active"))
+		err = errors.Join(query.ErrInvalid, errors.New("type must be trends, funnel, retention, active or flows"))
 	}
 	return result, err
 }

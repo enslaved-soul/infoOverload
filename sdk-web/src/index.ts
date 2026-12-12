@@ -33,6 +33,10 @@ export function identify(userId: string, traits?: Props): void {
   client()?.identify(userId, traits);
 }
 
+export function setUserProperties(props: Props): void {
+  client()?.setUserProperties(props);
+}
+
 export function reset(): void {
   client()?.reset();
 }

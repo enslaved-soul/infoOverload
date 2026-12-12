@@ -7,6 +7,14 @@ import { ColorPick } from "./ColorPick";
 /** Integers with separators; fractions with up to 2 decimals (averages, ratios, formulas). */
 export const fmt = (n: number) => (Number.isInteger(n) ? n.toLocaleString() : n.toLocaleString(undefined, { maximumFractionDigits: 2 }));
 export const pct = (n: number, digits = 1) => `${(n * 100).toFixed(digits)}%`;
+/** 45s, 12m, 3h 5m, 2d 4h */
+export function duration(sec: number): string {
+  if (sec < 60) return `${Math.round(sec)}s`;
+  if (sec < 3600) return `${Math.round(sec / 60)}m`;
+  if (sec < 86400) { const h = Math.floor(sec / 3600), m = Math.round((sec % 3600) / 60); return m ? `${h}h ${m}m` : `${h}h`; }
+  const d = Math.floor(sec / 86400), h = Math.round((sec % 86400) / 3600);
+  return h ? `${d}d ${h}h` : `${d}d`;
+}
 const MAX_SHOWN = 8;
 
 export function bucketLabel(iso: string, g: Granularity | "day" | "week" | "month", long = false): string {
@@ -180,7 +188,10 @@ export function TrendChart({ data, granularity, compact, colors: picks, onColor 
   );
 }
 
-function FunnelBars({ steps, colors: picks, onColor }: { steps: FunnelStep[] } & Paint) {
+/** Opens the people behind a funnel number: who reached step `step` (1-based), or who stopped there. */
+export type OnFunnelPeople = (step: number, mode: "reached" | "dropped", group?: string) => void;
+
+function FunnelBars({ steps, colors: picks, onColor, onPeople }: { steps: FunnelStep[]; onPeople?: OnFunnelPeople } & Paint) {
   const colorFor = useColorFor(picks);
   return (
     <div className="funnel">
@@ -198,8 +209,22 @@ function FunnelBars({ steps, colors: picks, onColor }: { steps: FunnelStep[] } &
               <div style={{ width: `${Math.max(s.rate * 100, 0.5)}%`, background: color }} />
             </div>
             <div className="num">
-              <b>{fmt(s.users)}</b> <span className="muted">· {pct(s.rate)}</span>
-              {i > 0 && <div className="muted small">−{pct(drop)} from prev</div>}
+              {onPeople && s.users > 0
+                ? <button className="link strong" title="See these people" onClick={() => onPeople(i + 1, "reached")}>{fmt(s.users)}</button>
+                : <b>{fmt(s.users)}</b>}
+              <span className="muted"> · {pct(s.rate)}</span>
+              {i > 0 && (
+                <div className="muted small">
+                  {onPeople && prev - s.users > 0
+                    ? <button className="link" title="See who stopped at the previous step" onClick={() => onPeople(i, "dropped")}>{fmt(prev - s.users)} dropped</button>
+                    : `${fmt(prev - s.users)} dropped`} (−{pct(drop)})
+                </div>
+              )}
+              {s.median_seconds !== undefined && (
+                <div className="muted small" title="Time from the previous step, for people who reached this one">
+                  median {duration(s.median_seconds)}{s.p90_seconds !== undefined ? ` · p90 ${duration(s.p90_seconds)}` : ""}
+                </div>
+              )}
             </div>
           </div>
         );
@@ -208,14 +233,24 @@ function FunnelBars({ steps, colors: picks, onColor }: { steps: FunnelStep[] } &
   );
 }
 
-export function FunnelChart({ data, colors, onColor }: { data: FunnelResult } & Paint) {
+export function FunnelChart({ data, colors, onColor, onPeople, compact }: { data: FunnelResult; onPeople?: OnFunnelPeople; compact?: boolean } & Paint) {
+  const colorFor = useColorFor(colors);
   const steps = data.steps;
   if (steps.every((s) => s.users === 0)) return <div className="empty">No users completed the first step in this range.</div>;
   const overall = steps.length ? steps[steps.length - 1].rate : 0;
   return (
     <div>
-      <div className="toolbar"><div><div className="big">{pct(overall)}</div><div className="muted small">overall conversion · {fmt(steps[0].users)} people started</div></div></div>
-      <FunnelBars steps={steps} colors={colors} onColor={onColor} />
+      <div className="toolbar">
+        <div>
+          <div className="big">{pct(overall)}</div>
+          <div className="muted small">
+            overall conversion · {fmt(steps[0].users)} people started
+            {data.median_seconds !== undefined && <> · median time to convert {duration(data.median_seconds)}</>}
+          </div>
+        </div>
+      </div>
+      <FunnelBars steps={steps} colors={colors} onColor={onColor} onPeople={onPeople} />
+      {!compact && <FunnelOverTime data={data} color={colorFor("over_time", 0)} />}
       {data.breakdown && data.breakdown.length > 0 && (
         <div className="scroll-x" style={{ marginTop: 18 }}>
           <table className="data">
@@ -232,6 +267,44 @@ export function FunnelChart({ data, colors, onColor }: { data: FunnelResult } & 
           </table>
         </div>
       )}
+    </div>
+  );
+}
+
+/** Conversion rate of the people who started in each day or week. */
+function FunnelOverTime({ data, color }: { data: FunnelResult; color: string }) {
+  const pts = data.over_time ?? [];
+  if (pts.filter((p) => p.started > 0).length < 2) return null;
+  const g = data.granularity ?? "day";
+  const rows = pts.map((p) => ({ label: bucketLabel(p.bucket, g), "Conversion (%)": p.started ? Math.round(p.rate * 1000) / 10 : null, started: p.started, converted: p.converted }));
+  return (
+    <div style={{ marginTop: 20 }}>
+      <div className="label" style={{ marginBottom: 6 }}>Conversion by {g === "week" ? "week" : "day"} people started</div>
+      <div className="chart-wrap sm">
+        <ResponsiveContainer width="100%" height="100%">
+          <LineChart data={rows} margin={{ top: 8, right: 8, bottom: 0, left: -8 }}>
+            <CartesianGrid vertical={false} stroke="var(--grid)" />
+            <XAxis dataKey="label" tickLine={false} axisLine={false} tick={{ fill: "var(--text-2)", fontSize: 11 }} minTickGap={24} />
+            <YAxis tickLine={false} axisLine={false} tick={{ fill: "var(--text-2)", fontSize: 11 }} unit="%" />
+            <Tooltip content={<FunnelTip />} cursor={{ stroke: "var(--text-3)", strokeDasharray: "3 3" }} />
+            <Line type="linear" dataKey="Conversion (%)" stroke={color} strokeWidth={2} dot={rows.length <= 14 ? { r: 3, strokeWidth: 0, fill: color } : false}
+              connectNulls activeDot={{ r: 5, stroke: "var(--surface)", strokeWidth: 2 }} isAnimationActive={false} />
+          </LineChart>
+        </ResponsiveContainer>
+      </div>
+    </div>
+  );
+}
+
+function FunnelTip({ active, label, payload }: { active?: boolean; label?: string; payload?: { payload: { started: number; converted: number }; value: number }[] }) {
+  if (!active || !payload?.length) return null;
+  const p = payload[0];
+  return (
+    <div className="tip">
+      <div className="t">{label}</div>
+      <div className="r"><span>Converted</span><b>{p.value}%</b></div>
+      <div className="r"><span>Started</span><b>{fmt(p.payload.started)}</b></div>
+      <div className="r"><span>Finished</span><b>{fmt(p.payload.converted)}</b></div>
     </div>
   );
 }

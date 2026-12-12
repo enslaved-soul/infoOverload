@@ -11,7 +11,7 @@ npm i react-native-get-random-values   # and `import "react-native-get-random-va
 ```
 
 ```ts
-import { init, track, screen, identify, reset } from "@infooverload/react-native";
+import { init, track, screen, identify, setUserProperties, reset } from "@infooverload/react-native";
 
 init({
   writeKey: "wk_...",                      // Dashboard → Settings → API keys
@@ -21,9 +21,12 @@ init({
 
 track("checkout_started", { items: 3 });
 screen("Checkout");                        // event `screen_view`, property `screen_name`
-identify("user-42", { plan: "pro" });      // after login
+identify("user-42", { plan: "pro" });      // after login: your user id, plus any properties you like
+setUserProperties({ plan: "team" });       // later changes to the person (null clears a key)
 reset();                                   // on logout
 ```
+
+**Identifying people is up to you.** Use whatever id your system already has (database id, a hash of the email). The traits are free-form: send the keys that matter to your product (`plan`, `company`, `role`, `country`...) and each one shows up in the dashboard as a person property (`user.<key>`) for filters, breakdowns, cohorts and the People page.
 
 `init()` is async (it loads saved identity and unsent events first) but you don't need to await it: calls made before it finishes are buffered and replayed in order.
 

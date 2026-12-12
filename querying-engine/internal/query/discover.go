@@ -62,8 +62,64 @@ func PropertyKeys(ctx context.Context, conn driver.Conn, projectID, event string
 	return out, rows.Err()
 }
 
+// PersonProperty is a key people have been given with identify(): how many people have it, and common values.
+type PersonProperty struct {
+	Key     string   `json:"key"`
+	People  uint64   `json:"people"`
+	Samples []string `json:"samples"`
+}
+
+// PersonProperties lists the person-property keys of a project, most widespread first.
+func PersonProperties(ctx context.Context, conn driver.Conn, projectID string) ([]PersonProperty, error) {
+	rows, err := conn.Query(ctx, `
+		SELECT key, count() AS people, groupUniqArray(5)(substring(val, 1, 60)) FROM (
+			SELECT person, key, argMax(value, ts) AS val FROM person_props WHERE project_id = ? GROUP BY person, key
+		) WHERE val != '' GROUP BY key ORDER BY people DESC, key LIMIT 200`, projectID)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	out := []PersonProperty{}
+	for rows.Next() {
+		var p PersonProperty
+		if err := rows.Scan(&p.Key, &p.People, &p.Samples); err != nil {
+			return nil, err
+		}
+		out = append(out, p)
+	}
+	return out, rows.Err()
+}
+
+// personPropertyValues is PropertyValues for user.<key>: the most common current values among people.
+func personPropertyValues(ctx context.Context, conn driver.Conn, projectID, key string) ([]string, error) {
+	rows, err := conn.Query(ctx, `
+		SELECT val, count() AS c FROM (
+			SELECT person, argMax(value, ts) AS val FROM person_props WHERE project_id = ? AND key = ? GROUP BY person
+		) WHERE val != '' GROUP BY val ORDER BY c DESC LIMIT 50`, projectID, key)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	out := []string{}
+	for rows.Next() {
+		var v string
+		var c uint64
+		if err := rows.Scan(&v, &c); err != nil {
+			return nil, err
+		}
+		out = append(out, v)
+	}
+	return out, rows.Err()
+}
+
 // PropertyValues returns the most common values of a field, for filter value suggestions.
 func PropertyValues(ctx context.Context, conn driver.Conn, projectID, event, field string) ([]string, error) {
+	if key, ok := strings.CutPrefix(field, "user."); ok {
+		if !propKeyRe.MatchString(key) {
+			return nil, invalid("unknown field %q", field)
+		}
+		return personPropertyValues(ctx, conn, projectID, key)
+	}
 	expr, exprArgs, err := stringExpr(field)
 	if err != nil {
 		return nil, err

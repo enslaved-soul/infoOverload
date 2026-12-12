@@ -71,7 +71,11 @@ export class BaseClient {
     this.enqueue("track", eventName, props);
   }
 
-  /** Associates subsequent events with a known user, e.g. after login. */
+  /**
+   * Associates subsequent events with a known user, e.g. after login. `userId` is whatever identifies the person
+   * in your system (database id, email hash, ...). `traits` are properties of the person, with keys you choose,
+   * e.g. `{ plan: "pro", company: "Acme" }`; each report can then filter or break down by them (`user.plan`).
+   */
   identify(userId: string, traits: Props = {}): void {
     if (!userId) {
       this.log("identify called without a user id, ignoring");
@@ -80,6 +84,19 @@ export class BaseClient {
     this.userId = userId;
     this.storage.setItem(STORAGE_KEYS.userId, userId);
     this.enqueue("identify", "identify", traits);
+  }
+
+  /**
+   * Sets or updates properties of the current person without changing who they are, e.g. after an upgrade:
+   * `setUserProperties({ plan: "team" })`. Keys you leave out keep their values; `null` clears one. Before
+   * identify() the properties belong to the anonymous visitor.
+   */
+  setUserProperties(props: Props): void {
+    if (!props || Object.keys(props).length === 0) {
+      this.log("setUserProperties called without properties, ignoring");
+      return;
+    }
+    this.enqueue("identify", "identify", props);
   }
 
   /** Clears the user and starts a fresh anonymous identity and session, e.g. on logout. */

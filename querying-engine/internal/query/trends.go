@@ -154,7 +154,7 @@ func (q *Q) runMetric(ctx context.Context, s TrendsSpec, m Metric, from, to time
 	if m.Event != "" {
 		events = []string{m.Event}
 	}
-	src, sargs, err := q.source(ctx, srcOpts{from: from, to: to, events: events, filters: append(append([]Filter{}, s.Filters...), m.Filters...)})
+	src, sargs, err := q.source(ctx, srcOpts{from: from, to: to, events: events, filters: append(append([]Filter{}, s.Filters...), m.Filters...), fields: []string{s.GroupBy}})
 	if err != nil {
 		return nil, err
 	}

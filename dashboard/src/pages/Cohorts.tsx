@@ -2,7 +2,7 @@ import { useCallback, useEffect, useState } from "react";
 import { api } from "../api";
 import { EventSelect, FilterList, useProjectMeta } from "../components/Builder";
 import { fmt } from "../components/Charts";
-import { defaultReport, type Cohort, type CohortCondition, type CohortDef, type CohortPreview, type Report } from "../types";
+import { defaultReport, type Cohort, type CohortCondition, type CohortDef, type CohortPreview, type PeopleQuery, type Report } from "../types";
 
 const DAYS = [1, 3, 7, 14, 30, 60, 90, 180, 365];
 
@@ -13,6 +13,7 @@ const TEMPLATES: { name: string; def: CohortDef }[] = [
   { name: "New users (last 7 days)", def: { match: "all", conditions: [cond({ type: "first_seen", days: 7 })] } },
   { name: "At risk of churning", def: { match: "all", conditions: [cond({ days: 30 }), cond({ type: "did_not", days: 7 })] } },
   { name: "One-time visitors", def: { match: "all", conditions: [cond({ op: "eq", count: 1, days: 30 })] } },
+  { name: "By a person property (e.g. plan)", def: { match: "all", conditions: [cond({ type: "property", days: 90, filters: [{ field: "", op: "eq", value: "" }] })] } },
 ];
 
 /** Cohorts saved by the API (or older versions) may omit fields; fill them so the editor never sees null. */
@@ -29,6 +30,17 @@ export function describeCohort(d: CohortDef): string {
     const ev = c.event || "any event";
     const f = c.filters.length ? ` (${c.filters.length} filter${c.filters.length > 1 ? "s" : ""})` : "";
     if (c.type === "first_seen") return `first seen in the last ${c.days} days`;
+    if (c.type === "property") {
+      const fs = c.filters.map((x) => `${x.field.replace(/^user\./, "")} ${x.op === "eq" ? "=" : x.op} ${x.value}`.trim()).join(", ");
+      return `${fs || "has a person property"} (active in the last ${c.days} days)`;
+    }
+    if (c.type === "funnel") {
+      const steps = c.steps ?? [];
+      const at = steps[(c.step ?? 1) - 1];
+      return c.mode === "dropped"
+        ? `did ${at} but not ${steps[c.step ?? 1]} in the funnel ${steps.join(" → ")} (started in the last ${c.days} days)`
+        : `reached ${at} in the funnel ${steps.join(" → ")} (started in the last ${c.days} days)`;
+    }
     if (c.type === "did_not") return `did not do ${ev}${f} in the last ${c.days} days`;
     const op = c.op === "gte" ? "at least" : c.op === "lte" ? "at most" : "exactly";
     return `did ${ev}${f} ${op} ${c.count}× in the last ${c.days} days`;
@@ -44,8 +56,11 @@ function ConditionEditor({ project, c, events, onChange, onRemove }: {
       <div className="row wrap">
         <select value={c.type} aria-label="Condition" onChange={(e) => onChange({ ...c, type: e.target.value as CohortCondition["type"] })}>
           <option value="did">Did</option><option value="did_not">Did not do</option><option value="first_seen">Was first seen</option>
+          <option value="property">Has person property</option>
+          {c.type === "funnel" && <option value="funnel">Funnel step</option>}
         </select>
-        {c.type !== "first_seen" && <div style={{ flex: "1 1 160px" }}><EventSelect events={events} value={c.event} allLabel="any event" onChange={(v) => onChange({ ...c, event: v })} /></div>}
+        {c.type === "funnel" && <span className="muted small" style={{ flex: "1 1 160px" }}>{describeCohort({ match: "all", conditions: [c] })}</span>}
+        {(c.type === "did" || c.type === "did_not") && <div style={{ flex: "1 1 160px" }}><EventSelect events={events} value={c.event} allLabel="any event" onChange={(v) => onChange({ ...c, event: v })} /></div>}
         {onRemove && <button className="btn ghost danger" aria-label="Remove condition" onClick={onRemove}>✕</button>}
       </div>
       <div className="row wrap" style={{ marginTop: 6 }}>
@@ -58,14 +73,15 @@ function ConditionEditor({ project, c, events, onChange, onRemove }: {
             <span className="muted">times</span>
           </>
         )}
-        <span className="muted">in the last</span>
+        <span className="muted">{c.type === "property" ? "and active in the last" : c.type === "funnel" ? "started in the last" : "in the last"}</span>
         <select value={c.days} aria-label="Days" onChange={(e) => onChange({ ...c, days: Number(e.target.value) })}>
           {DAYS.map((d) => <option key={d} value={d}>{d} day{d > 1 ? "s" : ""}</option>)}
         </select>
       </div>
-      {c.type !== "first_seen" && (
+      {(c.type === "did" || c.type === "did_not" || c.type === "property") && (
         <div style={{ marginTop: 8 }}>
-          <FilterList project={project} event={c.event} filters={c.filters} label={null} addLabel="+ Where…" onChange={(f) => onChange({ ...c, filters: f })} />
+          <FilterList project={project} event={c.type === "property" ? "" : c.event} filters={c.filters} label={null} personOnly={c.type === "property"}
+            addLabel={c.type === "property" ? "+ Person property…" : "+ Where…"} onChange={(f) => onChange({ ...c, filters: f })} />
         </div>
       )}
     </div>
@@ -148,7 +164,9 @@ function Size({ project, id }: { project: string; id: string }) {
   return <b>{n === null ? "…" : fmt(n)}</b>;
 }
 
-export function Cohorts({ project, readOnly, explore, toast }: { project: string; readOnly: boolean; explore: (r: Report) => void; toast: (m: string) => void }) {
+export function Cohorts({ project, readOnly, explore, openPeople, toast }: {
+  project: string; readOnly: boolean; explore: (r: Report) => void; openPeople: (q: PeopleQuery) => void; toast: (m: string) => void;
+}) {
   const [list, setList] = useState<Cohort[] | null>(null);
   const [editing, setEditing] = useState<{ id?: string; name: string; def: CohortDef } | null>(null);
   const [err, setErr] = useState<string | null>(null);
@@ -196,6 +214,7 @@ export function Cohorts({ project, readOnly, explore, toast }: { project: string
               <p className="muted small" style={{ margin: "0 0 10px" }}>{describeCohort(c.definition)}</p>
               <div className="row">
                 <button className="btn small" onClick={() => analyze(c)}>Analyze</button>
+                <button className="btn small" onClick={() => openPeople({ range: "90d", filters: [{ field: "cohort", op: "in", value: c.id }], title: `In cohort “${c.name}”` })}>People</button>
                 <button className="btn ghost small" onClick={() => setEditing({ id: readOnly ? undefined : c.id, name: c.name, def: structuredClone(c.definition) })}>{readOnly ? "View" : "Edit"}</button>
                 {!readOnly && <button className="btn ghost small danger" onClick={() => remove(c)}>Delete</button>}
               </div>

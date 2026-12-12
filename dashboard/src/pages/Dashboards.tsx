@@ -1,10 +1,12 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import { api } from "../api";
 import { ReportView } from "../components/ReportView";
-import { normalizeReport, withColor, type Dashboard, type Report } from "../types";
+import { funnelPeopleQuery, normalizeReport, withColor, type Dashboard, type PeopleQuery, type Report } from "../types";
 import type { OnColor } from "../theme";
 
-export function Dashboards({ project, openInInsights, readOnly = false }: { project: string; openInInsights: (r: Report) => void; readOnly?: boolean }) {
+export function Dashboards({ project, openInInsights, openPeople, readOnly = false }: {
+  project: string; openInInsights: (r: Report) => void; openPeople: (q: PeopleQuery) => void; readOnly?: boolean;
+}) {
   const [list, setList] = useState<Dashboard[] | null>(null);
   const [active, setActive] = useState<string>("");
   const [err, setErr] = useState<string | null>(null);
@@ -84,7 +86,8 @@ export function Dashboards({ project, openInInsights, readOnly = false }: { proj
                   {!readOnly && <button className="btn ghost small danger" aria-label={`Remove ${item.title}`} onClick={() => removeItem(item.id)}>✕</button>}
                 </div>
               </div>
-              <ReportView project={project} report={item.report} run={run} compact={item.report.type === "trends"} onColor={recolor(dash.id, item.id)} />
+              <ReportView project={project} report={item.report} run={run} compact={item.report.type === "trends" || item.report.type === "funnel"}
+                onColor={recolor(dash.id, item.id)} onPeople={(sel, title) => openPeople(funnelPeopleQuery(item.report, sel, title))} />
             </div>
           ))}
         </div>

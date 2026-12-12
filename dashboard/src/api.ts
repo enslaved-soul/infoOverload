@@ -1,4 +1,7 @@
-import { PROPERTY_MEASURES, type ApiKey, type Cohort, type CohortDef, type CohortPreview, type Dashboard, type DashboardItem, type EventInfo, type EventSchema, type Filter, type Project, type Report } from "./types";
+import {
+  PROPERTY_MEASURES, type ApiKey, type Cohort, type CohortDef, type CohortPreview, type Dashboard, type DashboardItem, type EventInfo,
+  type EventSchema, type Filter, type PeopleQuery, type PeopleResult, type Person, type PersonEvent, type PersonProperty, type Project, type Report,
+} from "./types";
 
 const TOKEN_KEY = "io:token";
 const PROJECT_KEY = "io:project";
@@ -77,6 +80,19 @@ export const api = {
   deleteCohort: (id: string) => call<void>("DELETE", `/v1/admin/cohorts/${id}`),
   previewCohort: (project: string, def: { definition?: CohortDef; cohort_id?: string }) =>
     call<CohortPreview>("POST", "/v1/cohorts/preview", def, project),
+
+  personProperties: (project: string) =>
+    call<{ properties: PersonProperty[] }>("GET", "/v1/meta/person-properties", undefined, project).then((r) => r.properties),
+  people: (project: string, q: PeopleQuery, search: string, offset = 0, limit = 50) => {
+    const { from, to } = resolveRange(q.range);
+    return call<PeopleResult>("POST", "/v1/people", {
+      from, to, search, offset, limit, filters: q.filters.filter(validFilter), funnel: q.funnel,
+    }, project);
+  },
+  person: (project: string, id: string) => call<Person>("GET", `/v1/people/${encodeURIComponent(id)}`, undefined, project),
+  personEvents: (project: string, id: string, before?: string) =>
+    call<{ events: PersonEvent[] }>("GET", `/v1/people/${encodeURIComponent(id)}/events${before ? `?before=${encodeURIComponent(before)}` : ""}`, undefined, project)
+      .then((r) => r.events),
 };
 
 const PRESET_MS: Record<string, number> = { "24h": 864e5, "7d": 7 * 864e5, "14d": 14 * 864e5, "30d": 30 * 864e5, "90d": 90 * 864e5 };
@@ -103,9 +119,17 @@ export function toQueryBody(r: Report) {
       };
     }
     case "funnel":
-      return { type: "funnel", from, to, steps: r.funnel.steps, window_seconds: r.funnel.window_days * 86400, filters: r.funnel.filters.filter(validFilter), group_by: r.funnel.group_by };
+      return {
+        type: "funnel", from, to, steps: r.funnel.steps, window_seconds: r.funnel.window_days * 86400,
+        filters: r.funnel.filters.filter(validFilter), group_by: r.funnel.group_by, exclude: r.funnel.exclude.filter(Boolean),
+      };
     case "retention":
       return { type: "retention", from, to, ...r.retention, filters: r.retention.filters.filter(validFilter) };
+    case "flows":
+      return {
+        type: "flows", from, to, event: r.flows.event, direction: r.flows.direction, depth: r.flows.depth,
+        collapse: r.flows.collapse, within: r.flows.within, filters: r.flows.filters.filter(validFilter),
+      };
     case "active":
       return { type: "active", from, to, events: r.active.events, filters: r.active.filters.filter(validFilter), compare: r.active.compare };
   }
@@ -118,5 +142,6 @@ export const validFilter = (f: Filter) =>
 export function isRunnable(r: Report): boolean {
   if (r.type === "funnel") return r.funnel.steps.length >= 2 && r.funnel.steps.every((s) => s);
   if (r.type === "trends") return r.trends.series.every((m) => !PROPERTY_MEASURES.includes(m.measure) || !!m.property);
+  if (r.type === "flows") return !!r.flows.event;
   return true;
 }

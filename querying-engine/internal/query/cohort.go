@@ -11,7 +11,9 @@ import (
 //	{"match": "all", "conditions": [
 //	  {"type": "did",        "event": "purchase", "op": "gte", "count": 2, "days": 30},
 //	  {"type": "did_not",    "event": "app_opened", "days": 7},
-//	  {"type": "first_seen", "days": 14}
+//	  {"type": "first_seen", "days": 14},
+//	  {"type": "property",   "days": 90, "filters": [{"field": "user.plan", "op": "eq", "value": "pro"}]},
+//	  {"type": "funnel",     "days": 30, "steps": ["signup", "purchase"], "window_days": 14, "step": 1, "mode": "dropped"}
 //	]}
 type CohortDef struct {
 	Match      string            `json:"match"` // all | any
@@ -19,12 +21,26 @@ type CohortDef struct {
 }
 
 type CohortCondition struct {
-	Type    string   `json:"type"`    // did | did_not | first_seen
+	Type    string   `json:"type"`    // did | did_not | first_seen | property | funnel
 	Event   string   `json:"event"`   // did / did_not: event name, "" = any event
-	Filters []Filter `json:"filters"` // did / did_not: property and column filters on that event
+	Filters []Filter `json:"filters"` // did / did_not / funnel: filters on the events; property: user.<key> filters
 	Op      string   `json:"op"`      // did: gte | lte | eq (default gte)
 	Count   int      `json:"count"`   // did: how many times (default 1)
-	Days    int      `json:"days"`    // within the last N days
+	Days    int      `json:"days"`    // within the last N days (funnel: started in the last N days)
+
+	// funnel: people who reached step `step` (mode "reached") or stopped there (mode "dropped")
+	Steps      []string `json:"steps,omitempty"`
+	WindowDays int      `json:"window_days,omitempty"`
+	Step       int      `json:"step,omitempty"`
+	Mode       string   `json:"mode,omitempty"`
+	Exclude    []string `json:"exclude,omitempty"`
+}
+
+func (c CohortCondition) funnel() FunnelSelection {
+	return FunnelSelection{
+		FunnelSpec: FunnelSpec{Steps: c.Steps, WindowSeconds: uint64(max(c.WindowDays, 0)) * 86400, Filters: c.Filters, Exclude: c.Exclude},
+		Step:       c.Step, Mode: c.Mode,
+	}
 }
 
 const (
@@ -70,8 +86,26 @@ func (d *CohortDef) Validate() error {
 			}
 		case "did_not":
 		case "first_seen":
+		case "property":
+			if len(c.Filters) == 0 {
+				return invalid("condition %d: pick a person property", i+1)
+			}
+			for _, f := range c.Filters {
+				if !userField(f.Field) {
+					return invalid("condition %d: property conditions filter on person properties (user.<key>)", i+1)
+				}
+			}
+		case "funnel":
+			if c.WindowDays <= 0 {
+				c.WindowDays = 7
+			}
+			f := c.funnel()
+			if err := f.normalize(); err != nil {
+				return invalid("condition %d: %v", i+1, strings.TrimPrefix(err.Error(), ErrInvalid.Error()+": "))
+			}
+			c.Mode = f.Mode
 		default:
-			return invalid("condition %d: type must be did, did_not or first_seen", i+1)
+			return invalid("condition %d: type must be did, did_not, first_seen, property or funnel", i+1)
 		}
 		for _, f := range c.Filters {
 			if f.Field == "cohort" {
@@ -94,7 +128,13 @@ func (q *Q) cohortSQL(ctx context.Context, d CohortDef) (string, []any, error) {
 	for _, c := range d.Conditions {
 		maxDays = max(maxDays, c.Days)
 	}
-	src, args, err := q.source(ctx, srcOpts{from: now.AddDate(0, 0, -maxDays), to: now})
+	var fields []string // condition filters are applied here, so person properties they read must be joined
+	for _, c := range d.Conditions {
+		for _, f := range c.Filters {
+			fields = append(fields, f.Field)
+		}
+	}
+	src, args, err := q.source(ctx, srcOpts{from: now.AddDate(0, 0, -maxDays), to: now, fields: fields})
 	if err != nil {
 		return "", nil, err
 	}
@@ -124,6 +164,20 @@ func (q *Q) cohortSQL(ctx context.Context, d CohortDef) (string, []any, error) {
 				cargs = append(cargs, uint64(c.Count))
 			}
 			args = append(args, cargs...)
+		case "property":
+			where, wargs, err := whereClause(c.Filters)
+			if err != nil {
+				return "", nil, err
+			}
+			conds = append(conds, fmt.Sprintf("countIf(ts >= ?%s) > 0", where))
+			args = append(append(args, since), wargs...)
+		case "funnel":
+			sub, subArgs, err := q.funnelPersonSet(ctx, c.funnel(), since, now)
+			if err != nil {
+				return "", nil, err
+			}
+			conds = append(conds, fmt.Sprintf("person IN (%s)", sub))
+			args = append(args, subArgs...)
 		case "first_seen":
 			// First event ever (all time), not just inside the window.
 			all, allArgs, err := q.source(ctx, srcOpts{})

@@ -80,6 +80,7 @@ export function createSDK(native: NativeModules) {
     track: (name: string, props?: Props) => call((c) => c.track(name, props)),
     screen: (name: string, props?: Props) => call((c) => c.screen(name, props)),
     identify: (userId: string, traits?: Props) => call((c) => c.identify(userId, traits)),
+    setUserProperties: (props: Props) => call((c) => c.setUserProperties(props)),
     reset: () => call((c) => c.reset()),
     flush: async (): Promise<void> => {
       const c = client ?? (await starting?.catch(() => undefined));

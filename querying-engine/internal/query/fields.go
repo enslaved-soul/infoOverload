@@ -16,7 +16,8 @@ func invalid(format string, a ...any) error {
 	return fmt.Errorf("%w: %s", ErrInvalid, fmt.Sprintf(format, a...))
 }
 
-// Filter restricts events by a column or an event property ("props.<key>").
+// Filter restricts events by a column, an event property ("props.<key>"), or a property of the person
+// ("user.<key>", the latest value they were given with identify()).
 type Filter struct {
 	Field string `json:"field"`
 	Op    string `json:"op"`
@@ -30,11 +31,20 @@ var columnFields = map[string]bool{
 
 var propKeyRe = regexp.MustCompile(`^[A-Za-z0-9_\-. $]{1,64}$`)
 
+// userField reports whether a field is a person property, which needs the person-properties join in source().
+func userField(field string) bool { return strings.HasPrefix(field, "user.") }
+
 // stringExpr returns a SQL expression yielding the field as a string, plus its bind args.
 // Property keys are always bound as parameters, never interpolated.
 func stringExpr(field string) (string, []any, error) {
 	if columnFields[field] {
 		return field, nil, nil
+	}
+	if key, ok := strings.CutPrefix(field, "user."); ok {
+		if !propKeyRe.MatchString(key) {
+			return "", nil, invalid("unknown field %q", field)
+		}
+		return "uprops[?]", []any{key}, nil // "" when the person never had it
 	}
 	key, ok := strings.CutPrefix(field, "props.")
 	if !ok || !propKeyRe.MatchString(key) {
@@ -46,6 +56,9 @@ func stringExpr(field string) (string, []any, error) {
 }
 
 func numberExpr(field string) (string, []any, error) {
+	if key, ok := strings.CutPrefix(field, "user."); ok && propKeyRe.MatchString(key) {
+		return "toFloat64OrZero(uprops[?])", []any{key}, nil
+	}
 	key, ok := strings.CutPrefix(field, "props.")
 	if !ok || !propKeyRe.MatchString(key) {
 		return "", nil, invalid("numeric comparison needs a props.<key> field, got %q", field)

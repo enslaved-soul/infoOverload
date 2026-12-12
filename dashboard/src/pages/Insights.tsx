@@ -2,7 +2,7 @@ import { useEffect, useState } from "react";
 import { api } from "../api";
 import { Builder } from "../components/Builder";
 import { ReportView, reportTitle } from "../components/ReportView";
-import { withColor, type Dashboard, type Report } from "../types";
+import { funnelPeopleQuery, withColor, type Dashboard, type PeopleQuery, type Report } from "../types";
 
 function SaveModal({ project, report, onClose, onSaved }: { project: string; report: Report; onClose: () => void; onSaved: (msg: string) => void }) {
   const [dashboards, setDashboards] = useState<Dashboard[] | null>(null);
@@ -54,7 +54,9 @@ function SaveModal({ project, report, onClose, onSaved }: { project: string; rep
   );
 }
 
-export function Insights({ project, report, setReport, toast, readOnly = false }: { project: string; report: Report; setReport: (r: Report) => void; toast: (m: string) => void; readOnly?: boolean }) {
+export function Insights({ project, report, setReport, toast, readOnly = false, openPeople }: {
+  project: string; report: Report; setReport: (r: Report) => void; toast: (m: string) => void; readOnly?: boolean; openPeople: (q: PeopleQuery) => void;
+}) {
   const [run, setRun] = useState(0);
   const [saving, setSaving] = useState(false);
   return (
@@ -69,7 +71,8 @@ export function Insights({ project, report, setReport, toast, readOnly = false }
       <div className="builder">
         <Builder project={project} report={report} onChange={setReport} />
         <div className="card report-pane">
-          <ReportView project={project} report={report} run={run} onColor={(k, c) => setReport(withColor(report, k, c))} />
+          <ReportView project={project} report={report} run={run} onColor={(k, c) => setReport(withColor(report, k, c))}
+            onPeople={(sel, title) => openPeople(funnelPeopleQuery(report, sel, title))} />
         </div>
       </div>
       {saving && <SaveModal project={project} report={report} onClose={() => setSaving(false)} onSaved={(m) => { setSaving(false); toast(m); }} />}

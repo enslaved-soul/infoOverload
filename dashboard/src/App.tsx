@@ -5,10 +5,11 @@ import { Dashboards } from "./pages/Dashboards";
 import { Events } from "./pages/Events";
 import { Insights } from "./pages/Insights";
 import { Overview } from "./pages/Overview";
+import { People } from "./pages/People";
 import { Settings } from "./pages/Settings";
-import { defaultReport, normalizeReport, type Project, type Report } from "./types";
+import { defaultReport, normalizeReport, type PeopleQuery, type Project, type Report } from "./types";
 
-type Page = "overview" | "insights" | "events" | "cohorts" | "dashboards" | "settings";
+type Page = "overview" | "insights" | "people" | "events" | "cohorts" | "dashboards" | "settings";
 
 function Login({ onLogin }: { onLogin: () => void }) {
   const [pw, setPw] = useState("");
@@ -78,7 +79,7 @@ function DesktopHint() {
 }
 
 const PAGE_TITLES: Record<string, string> = {
-  overview: "Overview", insights: "Insights", events: "Events", cohorts: "Cohorts", dashboards: "Dashboards", settings: "Settings",
+  overview: "Overview", insights: "Insights", people: "People", events: "Events", cohorts: "Cohorts", dashboards: "Dashboards", settings: "Settings",
 };
 
 /** Shown when an admin has no projects at all (fresh install after deleting the default, or everything deleted). */
@@ -134,6 +135,7 @@ export default function App() {
   const [projectId, setProjectId] = useState<string>(getSavedProject() ?? "");
   const [page, setPage] = useState<Page>("overview");
   const [report, setReport] = useState<Report>(defaultReport);
+  const [peopleQuery, setPeopleQuery] = useState<PeopleQuery>({ range: "30d", filters: [] });
   const [msg, setMsg] = useState<string | null>(null);
 
   const toast = useCallback((m: string) => { setMsg(m); setTimeout(() => setMsg(null), 2200); }, []);
@@ -161,10 +163,11 @@ export default function App() {
 
   const pick = (id: string) => { setProjectId(id); setSavedProject(id); };
   const navItems: [Page, string][] = [
-    ["overview", "Overview"], ["insights", "Insights"], ["events", "Events"], ["cohorts", "Cohorts"], ["dashboards", "Dashboards"],
+    ["overview", "Overview"], ["insights", "Insights"], ["people", "People"], ["events", "Events"], ["cohorts", "Cohorts"], ["dashboards", "Dashboards"],
     ...(readOnly ? [] : [["settings", "Settings"] as [Page, string]]),
   ];
   const explore = (r: Report) => { setReport(normalizeReport(r)); setPage("insights"); };
+  const openPeople = (q: PeopleQuery) => { setPeopleQuery(q); setPage("people"); };
 
   return (
     <div className="shell">
@@ -188,10 +191,11 @@ export default function App() {
         {loaded && projects.length === 0 && !readOnly ? <NoProjects onCreated={loadProjects} /> : !project ? <div className="empty">Loading projects…</div> : (
           <PageBoundary resetKey={`${page}:${project.id}`}>
             {page === "overview" && <Overview key={project.id} project={project.id} explore={explore} />}
-            {page === "cohorts" && <Cohorts key={project.id} project={project.id} readOnly={readOnly} explore={explore} toast={toast} />}
-            {page === "insights" && <Insights key={project.id} project={project.id} report={report} setReport={setReport} toast={toast} readOnly={readOnly} />}
+            {page === "cohorts" && <Cohorts key={project.id} project={project.id} readOnly={readOnly} explore={explore} openPeople={openPeople} toast={toast} />}
+            {page === "insights" && <Insights key={project.id} project={project.id} report={report} setReport={setReport} toast={toast} readOnly={readOnly} openPeople={openPeople} />}
+            {page === "people" && <People key={project.id} project={project.id} query={peopleQuery} setQuery={setPeopleQuery} readOnly={readOnly} toast={toast} />}
             {page === "events" && <Events project={project.id} explore={explore} />}
-            {page === "dashboards" && <Dashboards project={project.id} readOnly={readOnly} openInInsights={explore} />}
+            {page === "dashboards" && <Dashboards project={project.id} readOnly={readOnly} openInInsights={explore} openPeople={openPeople} />}
             {page === "settings" && !readOnly && (
               <Settings project={project} projects={projects} toast={toast} onChanged={loadProjects}
                 onCreated={(p) => { setProjects((ps) => [...ps, p]); pick(p.id); toast(`Created project “${p.name}”`); }} />

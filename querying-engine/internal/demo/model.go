@@ -93,7 +93,7 @@ type profile struct {
 	signupAt                  time.Time
 	platform, os, device, ver string
 	tau, base, floor          float64 // activity on day `age`: base*exp(-age/tau) + floor
-	plan                      string
+	plan, country             string
 }
 
 var (
@@ -108,6 +108,10 @@ var (
 		name   string
 		weight float64
 	}{{"free", 0.6}, {"pro", 0.3}, {"team", 0.08}, {"enterprise", 0.02}}
+	countries = []struct {
+		name   string
+		weight float64
+	}{{"India", 0.3}, {"United States", 0.25}, {"Germany", 0.1}, {"United Kingdom", 0.1}, {"Brazil", 0.08}, {"Japan", 0.07}, {"Canada", 0.05}, {"Australia", 0.05}}
 	paths   = []string{"/", "/pricing", "/docs", "/blog", "/changelog", "/integrations"}
 	screens = []string{"Home", "Search", "Library", "Profile", "Settings", "Notifications"}
 	buttons = []string{"share", "save", "export", "invite", "filter", "help"}
@@ -152,6 +156,15 @@ func (m Model) profile(idx, joinDay int) profile {
 	}
 	if p.plan == "" {
 		p.plan = "free"
+	}
+	// Drawn last, so adding it left every earlier draw (and therefore the rest of the simulation) unchanged.
+	p.country = countries[0].name
+	x = r.Float64()
+	for _, c := range countries {
+		if x -= c.weight; x <= 0 {
+			p.country = c.name
+			break
+		}
 	}
 	return p
 }
@@ -247,6 +260,9 @@ func (m Model) userDay(p profile, d int, from, to time.Time, emit func(Event)) {
 		o.add(p.signupAt.Add(-time.Duration(60+r.IntN(180))*time.Second), pageType, page, s, props)
 		method := []string{"email", "google", "apple"}[r.IntN(3)]
 		o.add(p.signupAt, "track", "signup", s, fmt.Sprintf(`{"plan":%q,"method":%q}`, p.plan, method))
+		// What the app passes to identify(userId, traits): the keys are the app's choice.
+		o.add(p.signupAt.Add(time.Second), "identify", "identify", s,
+			fmt.Sprintf(`{"plan":%q,"country":%q,"signup_method":%q}`, p.plan, p.country, method))
 	}
 }
 

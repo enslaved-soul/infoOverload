@@ -7,7 +7,7 @@ npm i @infooverload/web
 ```
 
 ```ts
-import { init, track, page, identify, reset } from "@infooverload/web";
+import { init, track, page, identify, setUserProperties, reset } from "@infooverload/web";
 
 init({
   writeKey: "wk_...",                      // Dashboard → Settings → API keys
@@ -17,9 +17,12 @@ init({
 
 page();                                    // event `page_view` (call it on route changes too)
 track("signup_completed", { plan: "pro", seats: 3 });
-identify("user-42", { email_domain: "acme.com" });   // after login
+identify("user-42", { plan: "pro", company: "Acme" });   // after login: your user id, plus any properties you like
+setUserProperties({ plan: "team" });       // later changes to the person (null clears a key)
 reset();                                   // on logout
 ```
+
+**Identifying people is up to you.** Use whatever id your system already has (database id, a hash of the email). The traits are free-form: send the keys that matter to your product (`plan`, `company`, `role`, `country`...) and each one shows up in the dashboard as a person property (`user.<key>`) for filters, breakdowns, cohorts and the People page.
 
 Or with a script tag:
 
@@ -40,7 +43,8 @@ Pin a version in the URL (`@infooverload/web@0.1.0`) for production pages.
 | `init(config)` | Once per page. Returns the client; a second call returns the existing one. |
 | `track(name, props?)` | Any event name; `props` is a flat or nested JSON object. |
 | `page(name?, props?)` | Page view (`page_view` by default). Not automatic, call it on load and on route changes. |
-| `identify(userId, traits?)` | Links this browser's anonymous events to a user. |
+| `identify(userId, traits?)` | Links this browser's anonymous events to a user. `userId` is whatever identifies the person in your system; `traits` are their properties with keys you choose (`{ plan: "pro", company: "Acme" }`), usable as `user.<key>` in every report. |
+| `setUserProperties(props)` | Updates the current person's properties without re-identifying (e.g. `{ plan: "team" }` after an upgrade). Unlisted keys keep their values; `null` clears one. |
 | `reset()` | Forgets the user and starts a new anonymous identity and session. |
 | `flush()` | Sends queued events now (returns a promise). |
 

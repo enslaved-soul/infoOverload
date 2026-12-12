@@ -89,6 +89,10 @@ func (s *Store) EnsureSchema(ctx context.Context) error {
 		`CREATE TABLE IF NOT EXISTS identities (
 			project_id LowCardinality(String), anon_id String, user_id String, ts DateTime64(3, 'UTC')
 		) ENGINE = ReplacingMergeTree(ts) ORDER BY (project_id, anon_id)`,
+		// Person properties from identify(); filled by a materialized view the ingestor creates (same as identities).
+		`CREATE TABLE IF NOT EXISTS person_props (
+			project_id LowCardinality(String), person String, key String, value String, ts DateTime64(3, 'UTC')
+		) ENGINE = ReplacingMergeTree(ts) ORDER BY (project_id, person, key)`,
 	}
 	for _, q := range ddl {
 		if err := s.conn.Exec(ctx, q); err != nil {
@@ -180,6 +184,7 @@ func (s *Store) ClearProjectContent(ctx context.Context, id string) error {
 	for _, q := range []string{
 		`ALTER TABLE events DELETE WHERE project_id = ? SETTINGS mutations_sync = 1`,
 		`ALTER TABLE identities DELETE WHERE project_id = ? SETTINGS mutations_sync = 1`,
+		`ALTER TABLE person_props DELETE WHERE project_id = ? SETTINGS mutations_sync = 1`,
 	} {
 		if err := s.conn.Exec(ctx, q, id); err != nil {
 			return err
