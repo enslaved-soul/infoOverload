@@ -13,9 +13,8 @@ import (
 // handlePeople lists people active in a range (POST /v1/people), optionally filtered, searched or picked from a
 // funnel step: {"from", "to", "search", "filters": [...], "funnel": {steps, window_seconds, step, mode, group}}.
 func (h *Handler) handlePeople(w http.ResponseWriter, r *http.Request) {
-	projectID, ok := h.projectID(r)
+	projectID, ok := h.projectFor(w, r)
 	if !ok {
-		http.Error(w, "invalid or missing credentials", http.StatusUnauthorized)
 		return
 	}
 	var body struct {
@@ -48,9 +47,8 @@ func (h *Handler) handlePeople(w http.ResponseWriter, r *http.Request) {
 
 // handlePerson returns one person's profile (GET /v1/people/{person}).
 func (h *Handler) handlePerson(w http.ResponseWriter, r *http.Request) {
-	projectID, ok := h.projectID(r)
+	projectID, ok := h.projectFor(w, r)
 	if !ok {
-		http.Error(w, "invalid or missing credentials", http.StatusUnauthorized)
 		return
 	}
 	ctx, cancel := context.WithTimeout(r.Context(), queryTimeout)
@@ -69,9 +67,8 @@ func (h *Handler) handlePerson(w http.ResponseWriter, r *http.Request) {
 
 // handlePersonEvents pages through a person's events, newest first (GET /v1/people/{person}/events?before=&limit=).
 func (h *Handler) handlePersonEvents(w http.ResponseWriter, r *http.Request) {
-	projectID, ok := h.projectID(r)
+	projectID, ok := h.projectFor(w, r)
 	if !ok {
-		http.Error(w, "invalid or missing credentials", http.StatusUnauthorized)
 		return
 	}
 	var before time.Time
@@ -96,9 +93,8 @@ func (h *Handler) handlePersonEvents(w http.ResponseWriter, r *http.Request) {
 
 // handleMetaPersonProperties lists person-property keys with how many people have each (GET /v1/meta/person-properties).
 func (h *Handler) handleMetaPersonProperties(w http.ResponseWriter, r *http.Request) {
-	projectID, ok := h.projectID(r)
+	projectID, ok := h.projectFor(w, r)
 	if !ok {
-		http.Error(w, "invalid or missing credentials", http.StatusUnauthorized)
 		return
 	}
 	ctx, cancel := context.WithTimeout(r.Context(), queryTimeout)

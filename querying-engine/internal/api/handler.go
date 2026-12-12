@@ -8,7 +8,6 @@ import (
 	"log"
 	"net/http"
 	"strconv"
-	"strings"
 	"time"
 
 	"github.com/ClickHouse/clickhouse-go/v2/lib/driver"
@@ -22,7 +21,6 @@ import (
 
 const (
 	queryTimeout = 15 * time.Second
-	tokenTTL     = 12 * time.Hour
 	demoTTL      = 4 * time.Hour
 )
 
@@ -31,16 +29,26 @@ var errRange = errors.New("from must be before to")
 type Handler struct {
 	conn driver.Conn
 	meta *meta.Store
-	// readKeys are static keys from QUERY_READ_KEYS; keys created in the dashboard live in ClickHouse.
+	// readKeys are static keys from QUERY_READ_KEYS; keys created in the dashboard live in Postgres.
 	readKeys map[string]string
-	admin    *auth.Admin
-	// demoProject is the one project a read-only viewer token may see; empty disables the demo.
+	// signer issues the demo's read-only tokens; setupSecret (ADMIN_PASSWORD) unlocks first-run setup.
+	signer      *auth.Signer
+	setupSecret string
+	// cookieSecure: "" = Secure on HTTPS only (auto), "1" = always, "0" = never.
+	cookieSecure string
+	// demoProject is the one project a demo visitor may see; empty disables the demo.
 	demoProject string
 	seeder      *demo.Seeder
 }
 
-func NewHandler(conn driver.Conn, store *meta.Store, readKeys map[string]string, admin *auth.Admin) *Handler {
-	return &Handler{conn: conn, meta: store, readKeys: readKeys, admin: admin}
+func NewHandler(conn driver.Conn, store *meta.Store, readKeys map[string]string, signer *auth.Signer, setupSecret string) *Handler {
+	return &Handler{conn: conn, meta: store, readKeys: readKeys, signer: signer, setupSecret: setupSecret}
+}
+
+// WithCookieSecure overrides when cookies get the Secure flag (COOKIE_SECURE).
+func (h *Handler) WithCookieSecure(v string) *Handler {
+	h.cookieSecure = v
+	return h
 }
 
 // WithSeeder enables the admin endpoints that build the built-in Demo project.
@@ -55,10 +63,14 @@ func (h *Handler) WithDemoProject(id string) *Handler {
 	return h
 }
 
+// Register adds every route. Each one states who may call it: analytics and people need read access to the
+// project (a signed-in member, the demo visitor for the demo project, or a read key); saving dashboards and
+// cohorts needs editor; keys and project settings need project admin; team, project creation and deletion, and
+// the demo builder need an instance owner or admin. Use Routes() for the CSRF-protected handler.
 func (h *Handler) Register(mux *http.ServeMux) {
 	mux.HandleFunc("GET /healthz", h.handleHealth)
 
-	// Analytics: authenticated with a read key, or an admin token plus X-Project-Id.
+	// Analytics (read access to the project).
 	mux.HandleFunc("POST /v1/query", h.handleQuery)
 	mux.HandleFunc("GET /v1/events/count", h.handleCounts)
 	mux.HandleFunc("GET /v1/users/dau", h.handleDAU)
@@ -67,160 +79,57 @@ func (h *Handler) Register(mux *http.ServeMux) {
 	mux.HandleFunc("GET /v1/meta/properties", h.handleMetaProperties)
 	mux.HandleFunc("GET /v1/meta/values", h.handleMetaValues)
 	mux.HandleFunc("GET /v1/meta/schema", h.handleMetaSchema)
-	mux.HandleFunc("POST /v1/cohorts/preview", h.handleCohortPreview)
 	mux.HandleFunc("GET /v1/meta/person-properties", h.handleMetaPersonProperties)
+	mux.HandleFunc("POST /v1/cohorts/preview", h.handleCohortPreview)
 	mux.HandleFunc("POST /v1/people", h.handlePeople)
 	mux.HandleFunc("GET /v1/people/{person}", h.handlePerson)
 	mux.HandleFunc("GET /v1/people/{person}/events", h.handlePersonEvents)
 
-	// Login: the admin password, or (when enabled) a one-click read-only demo session.
+	// Signing in.
 	mux.HandleFunc("GET /v1/auth/config", h.handleAuthConfig)
+	mux.HandleFunc("POST /v1/auth/setup", h.handleSetup)
+	mux.HandleFunc("POST /v1/auth/login", h.handleLogin)
+	mux.HandleFunc("POST /v1/auth/logout", h.handleLogout)
 	mux.HandleFunc("POST /v1/auth/demo", h.handleDemoLogin)
+	mux.HandleFunc("GET /v1/auth/me", h.handleMe)
+	mux.HandleFunc("POST /v1/auth/logout-all", h.signedIn(h.handleLogoutAll))
+	mux.HandleFunc("POST /v1/auth/password", h.signedIn(h.handleChangePassword))
+	mux.HandleFunc("GET /v1/auth/links/{token}", h.handleInviteInfo)
+	mux.HandleFunc("POST /v1/auth/links/{token}", h.handleInviteAccept)
 
-	// Admin (dashboard): projects, keys, saved dashboards. A demo viewer may only read the demo project and its dashboards.
-	mux.HandleFunc("POST /v1/admin/login", h.handleLogin)
-	mux.HandleFunc("GET /v1/admin/projects", h.adminOrViewer(h.handleListProjects))
-	mux.HandleFunc("POST /v1/admin/projects", h.adminOnly(h.handleCreateProject))
-	mux.HandleFunc("GET /v1/admin/projects/{id}/keys", h.adminOnly(h.handleListKeys))
-	mux.HandleFunc("POST /v1/admin/projects/{id}/keys", h.adminOnly(h.handleCreateKey))
-	mux.HandleFunc("DELETE /v1/admin/keys/{key}", h.adminOnly(h.handleRevokeKey))
-	mux.HandleFunc("GET /v1/admin/projects/{id}/dashboards", h.adminOrViewer(h.handleListDashboards))
-	mux.HandleFunc("POST /v1/admin/projects/{id}/dashboards", h.adminOnly(h.handleCreateDashboard))
-	mux.HandleFunc("PUT /v1/admin/dashboards/{id}", h.adminOnly(h.handleUpdateDashboard))
-	mux.HandleFunc("DELETE /v1/admin/dashboards/{id}", h.adminOnly(h.handleDeleteDashboard))
-	mux.HandleFunc("DELETE /v1/admin/projects/{id}", h.adminOnly(h.handleDeleteProject))
-	mux.HandleFunc("GET /v1/admin/demo", h.adminOnly(h.handleDemoStatus))
-	mux.HandleFunc("POST /v1/admin/demo", h.adminOnly(h.handleDemoCreate))
-	mux.HandleFunc("GET /v1/admin/projects/{id}/cohorts", h.adminOrViewer(h.handleListCohorts))
-	mux.HandleFunc("POST /v1/admin/projects/{id}/cohorts", h.adminOnly(h.handleCreateCohort))
-	mux.HandleFunc("PUT /v1/admin/cohorts/{id}", h.adminOnly(h.handleUpdateCohort))
-	mux.HandleFunc("DELETE /v1/admin/cohorts/{id}", h.adminOnly(h.handleDeleteCohort))
+	// Projects and what belongs to them.
+	mux.HandleFunc("GET /v1/admin/projects", h.handleListProjects)
+	mux.HandleFunc("POST /v1/admin/projects", h.instanceAdmin(h.handleCreateProject))
+	mux.HandleFunc("PATCH /v1/admin/projects/{id}", h.handleRenameProject)
+	mux.HandleFunc("DELETE /v1/admin/projects/{id}", h.instanceAdmin(h.handleDeleteProject))
+	mux.HandleFunc("GET /v1/admin/projects/{id}/keys", h.handleListKeys)
+	mux.HandleFunc("POST /v1/admin/projects/{id}/keys", h.handleCreateKey)
+	mux.HandleFunc("DELETE /v1/admin/keys/{key}", h.handleRevokeKey)
+	mux.HandleFunc("GET /v1/admin/projects/{id}/dashboards", h.handleListDashboards)
+	mux.HandleFunc("POST /v1/admin/projects/{id}/dashboards", h.handleCreateDashboard)
+	mux.HandleFunc("PUT /v1/admin/dashboards/{id}", h.handleUpdateDashboard)
+	mux.HandleFunc("DELETE /v1/admin/dashboards/{id}", h.handleDeleteDashboard)
+	mux.HandleFunc("GET /v1/admin/projects/{id}/cohorts", h.handleListCohorts)
+	mux.HandleFunc("POST /v1/admin/projects/{id}/cohorts", h.handleCreateCohort)
+	mux.HandleFunc("PUT /v1/admin/cohorts/{id}", h.handleUpdateCohort)
+	mux.HandleFunc("DELETE /v1/admin/cohorts/{id}", h.handleDeleteCohort)
+	mux.HandleFunc("GET /v1/admin/demo", h.instanceAdmin(h.handleDemoStatus))
+	mux.HandleFunc("POST /v1/admin/demo", h.instanceAdmin(h.handleDemoCreate))
+
+	// Team (owners and admins).
+	mux.HandleFunc("GET /v1/admin/users", h.instanceAdmin(h.handleListUsers))
+	mux.HandleFunc("PATCH /v1/admin/users/{uid}", h.instanceAdmin(h.handleUpdateUser))
+	mux.HandleFunc("DELETE /v1/admin/users/{uid}", h.instanceAdmin(h.handleDeleteUser))
+	mux.HandleFunc("PUT /v1/admin/users/{uid}/projects/{pid}", h.instanceAdmin(h.handleSetMembership))
+	mux.HandleFunc("POST /v1/admin/users/{uid}/reset", h.instanceAdmin(h.handleResetLink))
+	mux.HandleFunc("POST /v1/admin/invites", h.instanceAdmin(h.handleCreateInvite))
+	mux.HandleFunc("DELETE /v1/admin/invites/{iid}", h.instanceAdmin(h.handleDeleteInvite))
+	mux.HandleFunc("GET /v1/admin/audit", h.instanceAdmin(h.handleAudit))
 }
 
 func (h *Handler) handleHealth(w http.ResponseWriter, _ *http.Request) {
 	w.WriteHeader(http.StatusOK)
 	_, _ = w.Write([]byte("ok"))
-}
-
-// ---- auth ----
-
-func bearer(r *http.Request) (string, bool) {
-	return strings.CutPrefix(r.Header.Get("Authorization"), "Bearer ")
-}
-
-func (h *Handler) isAdmin(r *http.Request) bool {
-	tok, ok := bearer(r)
-	return ok && h.admin.Verify(tok)
-}
-
-// viewerProject returns the demo project when the request carries a valid read-only viewer token.
-func (h *Handler) viewerProject(r *http.Request) (string, bool) {
-	if h.demoProject == "" {
-		return "", false
-	}
-	tok, ok := bearer(r)
-	if !ok {
-		return "", false
-	}
-	p, ok := h.admin.Viewer(tok)
-	return p, ok && p == h.demoProject
-}
-
-// adminOrViewer lets the admin through, and a demo viewer only for read handlers that check the project themselves.
-func (h *Handler) adminOrViewer(next http.HandlerFunc) http.HandlerFunc {
-	return func(w http.ResponseWriter, r *http.Request) {
-		if !h.isAdmin(r) {
-			p, ok := h.viewerProject(r)
-			if !ok {
-				http.Error(w, "login required", http.StatusUnauthorized)
-				return
-			}
-			if id := r.PathValue("id"); id != "" && id != p {
-				http.Error(w, "not available in the demo", http.StatusForbidden)
-				return
-			}
-		}
-		next(w, r)
-	}
-}
-
-func (h *Handler) adminOnly(next http.HandlerFunc) http.HandlerFunc {
-	return func(w http.ResponseWriter, r *http.Request) {
-		if !h.isAdmin(r) {
-			http.Error(w, "admin login required", http.StatusUnauthorized)
-			return
-		}
-		next(w, r)
-	}
-}
-
-// projectID resolves the project for analytics calls.
-func (h *Handler) projectID(r *http.Request) (string, bool) {
-	if h.isAdmin(r) {
-		id := r.Header.Get("X-Project-Id")
-		return id, id != ""
-	}
-	// A demo viewer is pinned to the demo project, whatever X-Project-Id says.
-	if p, ok := h.viewerProject(r); ok {
-		return p, true
-	}
-	key := r.Header.Get("X-Read-Key")
-	if key == "" {
-		key = r.URL.Query().Get("read_key")
-	}
-	if key == "" {
-		return "", false
-	}
-	if p, ok := h.readKeys[key]; ok {
-		return p, true
-	}
-	ctx, cancel := context.WithTimeout(r.Context(), 5*time.Second)
-	defer cancel()
-	return h.meta.LookupReadKey(ctx, key)
-}
-
-func (h *Handler) handleLogin(w http.ResponseWriter, r *http.Request) {
-	var body struct {
-		Password string `json:"password"`
-	}
-	if err := json.NewDecoder(http.MaxBytesReader(w, r.Body, 4096)).Decode(&body); err != nil {
-		http.Error(w, "invalid JSON body", http.StatusBadRequest)
-		return
-	}
-	if !h.admin.CheckPassword(body.Password) {
-		time.Sleep(500 * time.Millisecond) // slow down guessing
-		http.Error(w, "wrong password", http.StatusUnauthorized)
-		return
-	}
-	writeJSON(w, map[string]any{"token": h.admin.Issue(tokenTTL), "expires_in": int(tokenTTL.Seconds()), "role": "admin"})
-}
-
-// handleAuthConfig tells the login page whether to offer the demo button.
-func (h *Handler) handleAuthConfig(w http.ResponseWriter, _ *http.Request) {
-	writeJSON(w, map[string]any{"demo": h.demoProject != ""})
-}
-
-// handleDemoLogin issues a short-lived read-only token for the demo project. No password: the demo is public by design.
-func (h *Handler) handleDemoLogin(w http.ResponseWriter, r *http.Request) {
-	if h.demoProject == "" {
-		http.Error(w, "demo is not enabled", http.StatusNotFound)
-		return
-	}
-	ctx, cancel := context.WithTimeout(r.Context(), 5*time.Second)
-	defer cancel()
-	ps, err := h.meta.Projects(ctx)
-	if err != nil {
-		log.Printf("demo login: %v", err)
-		http.Error(w, "internal error", http.StatusInternalServerError)
-		return
-	}
-	for _, p := range ps {
-		if p.ID == h.demoProject {
-			writeJSON(w, map[string]any{"token": h.admin.IssueViewer(h.demoProject, demoTTL), "expires_in": int(demoTTL.Seconds()), "role": "viewer"})
-			return
-		}
-	}
-	http.Error(w, "demo project not found", http.StatusNotFound)
 }
 
 // ---- unified query ----
@@ -286,9 +195,8 @@ func (h *Handler) newQ(projectID string) *query.Q {
 }
 
 func (h *Handler) handleQuery(w http.ResponseWriter, r *http.Request) {
-	projectID, ok := h.projectID(r)
+	projectID, ok := h.projectFor(w, r)
 	if !ok {
-		http.Error(w, "invalid or missing credentials", http.StatusUnauthorized)
 		return
 	}
 	var body queryRequest
@@ -362,9 +270,8 @@ func retryOnMemoryPressure(ctx context.Context, run func() error) error {
 
 // handleCohortPreview sizes a cohort: either an unsaved definition (the cohort builder) or a saved cohort by id.
 func (h *Handler) handleCohortPreview(w http.ResponseWriter, r *http.Request) {
-	projectID, ok := h.projectID(r)
+	projectID, ok := h.projectFor(w, r)
 	if !ok {
-		http.Error(w, "invalid or missing credentials", http.StatusUnauthorized)
 		return
 	}
 	var body struct {
@@ -414,9 +321,8 @@ func (h *Handler) fail(w http.ResponseWriter, err error) {
 // ---- legacy single-purpose endpoints (read-key friendly) ----
 
 func (h *Handler) handleCounts(w http.ResponseWriter, r *http.Request) {
-	projectID, ok := h.projectID(r)
+	projectID, ok := h.projectFor(w, r)
 	if !ok {
-		http.Error(w, "invalid or missing credentials", http.StatusUnauthorized)
 		return
 	}
 	from, to, err := parseRange(r)
@@ -454,9 +360,8 @@ func (h *Handler) handleCounts(w http.ResponseWriter, r *http.Request) {
 }
 
 func (h *Handler) handleDAU(w http.ResponseWriter, r *http.Request) {
-	projectID, ok := h.projectID(r)
+	projectID, ok := h.projectFor(w, r)
 	if !ok {
-		http.Error(w, "invalid or missing credentials", http.StatusUnauthorized)
 		return
 	}
 	from, to, err := parseRange(r)
@@ -490,9 +395,8 @@ type funnelRequest struct {
 }
 
 func (h *Handler) handleFunnel(w http.ResponseWriter, r *http.Request) {
-	projectID, ok := h.projectID(r)
+	projectID, ok := h.projectFor(w, r)
 	if !ok {
-		http.Error(w, "invalid or missing credentials", http.StatusUnauthorized)
 		return
 	}
 	var body funnelRequest
@@ -523,9 +427,8 @@ func (h *Handler) handleFunnel(w http.ResponseWriter, r *http.Request) {
 // ---- metadata for the query builder ----
 
 func (h *Handler) handleMetaEvents(w http.ResponseWriter, r *http.Request) {
-	projectID, ok := h.projectID(r)
+	projectID, ok := h.projectFor(w, r)
 	if !ok {
-		http.Error(w, "invalid or missing credentials", http.StatusUnauthorized)
 		return
 	}
 	ctx, cancel := context.WithTimeout(r.Context(), queryTimeout)
@@ -539,9 +442,8 @@ func (h *Handler) handleMetaEvents(w http.ResponseWriter, r *http.Request) {
 }
 
 func (h *Handler) handleMetaProperties(w http.ResponseWriter, r *http.Request) {
-	projectID, ok := h.projectID(r)
+	projectID, ok := h.projectFor(w, r)
 	if !ok {
-		http.Error(w, "invalid or missing credentials", http.StatusUnauthorized)
 		return
 	}
 	ctx, cancel := context.WithTimeout(r.Context(), queryTimeout)
@@ -555,9 +457,8 @@ func (h *Handler) handleMetaProperties(w http.ResponseWriter, r *http.Request) {
 }
 
 func (h *Handler) handleMetaValues(w http.ResponseWriter, r *http.Request) {
-	projectID, ok := h.projectID(r)
+	projectID, ok := h.projectFor(w, r)
 	if !ok {
-		http.Error(w, "invalid or missing credentials", http.StatusUnauthorized)
 		return
 	}
 	ctx, cancel := context.WithTimeout(r.Context(), queryTimeout)
@@ -571,9 +472,8 @@ func (h *Handler) handleMetaValues(w http.ResponseWriter, r *http.Request) {
 }
 
 func (h *Handler) handleMetaSchema(w http.ResponseWriter, r *http.Request) {
-	projectID, ok := h.projectID(r)
+	projectID, ok := h.projectFor(w, r)
 	if !ok {
-		http.Error(w, "invalid or missing credentials", http.StatusUnauthorized)
 		return
 	}
 	days := 30

@@ -87,6 +87,8 @@ set_env() { if grep -q "^$1=" "$REPO/.env.prod"; then sed -i "s|^$1=.*|$1=$2|" "
 set_env DASHBOARD_HOST "$DASH"
 set_env SITE_HOST "$SITE"
 set_env QUERY_CORS_ORIGINS "https://$DASH"
+# Files written before Postgres was added have no POSTGRES_PASSWORD yet.
+if ! grep -q '^POSTGRES_PASSWORD=.' "$REPO/.env.prod"; then set_env POSTGRES_PASSWORD "$(openssl rand -hex 16)"; fi
 if [ "$RUN_USER" != "root" ]; then chown "$RUN_USER":"$RUN_USER" "$REPO/.env.prod"; fi
 
 # ---------------------------------------------------------------- Certificate (Let's Encrypt, HTTP-01 on port 80)
@@ -169,7 +171,7 @@ cat <<EOF
 Done.
   Dashboard:     https://$DASH${SITE:+
   Product page:  https://$SITE}
-  Admin password: $pw      (also in $REPO/.env.prod)
+  Setup code:    $pw      (ADMIN_PASSWORD in $REPO/.env.prod; the dashboard asks for it to create the owner account)
   SDK endpoint:  https://$DOMAIN
   Write key:     ${wk:-<see Settings -> API keys in the dashboard>}
 

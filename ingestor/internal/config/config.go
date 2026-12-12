@@ -14,6 +14,8 @@ type Config struct {
 	ClickHouseDB       string
 	ClickHouseUser     string
 	ClickHousePassword string
+	// PostgresURL is where write keys live (managed in the dashboard); the ingest API reads them every 10 s.
+	PostgresURL string
 	// WriteKeys maps write key to project id. Nil when INGESTOR_WRITE_KEYS is unset (dev mode).
 	WriteKeys     map[string]string
 	CORSOrigins   []string
@@ -31,6 +33,7 @@ func Load() (Config, error) {
 		ClickHouseDB:       getenv("CLICKHOUSE_DB", "default"),
 		ClickHouseUser:     getenv("CLICKHOUSE_USER", "default"),
 		ClickHousePassword: getenv("CLICKHOUSE_PASSWORD", "dev"),
+		PostgresURL:        getenv("POSTGRES_URL", "postgres://infooverload:dev@localhost:5433/infooverload?sslmode=disable"),
 		CORSOrigins:        splitList(getenv("INGESTOR_CORS_ORIGINS", "*")),
 		KafkaBrokers:       splitList(getenv("KAFKA_BROKERS", "localhost:19092")),
 		KafkaTopic:         getenv("KAFKA_TOPIC", "events"),

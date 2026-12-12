@@ -25,6 +25,25 @@ services:
       retries: 20
       start_period: 10s
 
+  # App data: users, sessions, projects, API keys, dashboards, cohorts. Events stay in ClickHouse.
+  postgres:
+    image: postgres:17-alpine
+    command: ["postgres", "-c", "shared_buffers=64MB", "-c", "max_connections=40", "-c", "work_mem=4MB"]
+    environment:
+      POSTGRES_USER: infooverload
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:-dev}
+      POSTGRES_DB: infooverload
+    ports:
+      - "5433:5432"
+    volumes:
+      - postgres-data:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U infooverload -d infooverload"]
+      interval: 5s
+      timeout: 3s
+      retries: 20
+    restart: unless-stopped
+
   redpanda:
     image: docker.redpanda.com/redpandadata/redpanda:v25.1.1
     command:
@@ -74,15 +93,12 @@ services:
       KAFKA_TOPIC: ${KAFKA_TOPIC:-events}
       INGESTOR_WRITE_KEYS: ${INGESTOR_WRITE_KEYS:-}
       INGESTOR_CORS_ORIGINS: ${INGESTOR_CORS_ORIGINS:-*}
-      # Write keys are managed in the dashboard and read from ClickHouse.
-      CLICKHOUSE_ADDR: clickhouse:9000
-      CLICKHOUSE_DB: ${CLICKHOUSE_DB:-default}
-      CLICKHOUSE_USER: ${CLICKHOUSE_USER:-default}
-      CLICKHOUSE_PASSWORD: ${CLICKHOUSE_PASSWORD:-dev}
+      # Write keys are managed in the dashboard and read from Postgres.
+      POSTGRES_URL: postgres://infooverload:${POSTGRES_PASSWORD:-dev}@postgres:5432/infooverload?sslmode=disable
     expose:
       - "8082"
     depends_on:
-      clickhouse:
+      postgres:
         condition: service_healthy
       redpanda:
         condition: service_healthy
@@ -158,12 +174,17 @@ services:
       CLICKHOUSE_PASSWORD: ${CLICKHOUSE_PASSWORD:-dev}
       QUERY_READ_KEYS: ${QUERY_READ_KEYS:-}
       QUERY_CORS_ORIGINS: ${QUERY_CORS_ORIGINS:-*}
+      POSTGRES_URL: postgres://infooverload:${POSTGRES_PASSWORD:-dev}@postgres:5432/infooverload?sslmode=disable
+      # Setup code for creating the first owner account (and, with ADMIN_EMAIL, that owner's first password).
       ADMIN_PASSWORD: ${ADMIN_PASSWORD:-admin}
+      ADMIN_EMAIL: ${ADMIN_EMAIL:-}
       DEMO_PROJECT_ID: ${DEMO_PROJECT_ID:-}
     ports:
       - "8083:8083"
     depends_on:
       clickhouse:
+        condition: service_healthy
+      postgres:
         condition: service_healthy
     restart: unless-stopped
 
@@ -180,5 +201,6 @@ services:
     restart: unless-stopped
 
 volumes:
+  postgres-data:
   clickhouse-data:
   redpanda-data:

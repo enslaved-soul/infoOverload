@@ -17,9 +17,7 @@ export const WRITE_KEY = str("WRITE_KEY");
 // Query API. Direct: http://localhost:8083. Through the dashboard proxy: http://localhost:3000/api (dev) or
 // https://<host>:3443/api (production, where the query service is not published).
 export const QUERY_URL = trim(str("QUERY_URL", "http://localhost:8083"));
-export const READ_KEY = str("READ_KEY"); // preferred: no login needed
-export const ADMIN_PASSWORD = str("ADMIN_PASSWORD"); // alternative: log in once in setup()
-export const PROJECT_ID = str("PROJECT_ID"); // optional with ADMIN_PASSWORD; first project is used if empty
+export const READ_KEY = str("READ_KEY"); // a project read key: queries need no sign-in
 
 // Workload shape.
 export const EPS = num("EPS", 500); // target events per second

@@ -22,7 +22,6 @@
 | `WRITE_KEY` | required for ingest | A write key (`wk_...`) |
 | `QUERY_URL` | `http://localhost:8083` | Query API. Through the dashboard proxy: `http://localhost:3000/api` or `https://<dashboard-host>/api` (in production the query service is not published) |
 | `READ_KEY` | | A read key (`rk_...`), preferred for query tests |
-| `ADMIN_PASSWORD`, `PROJECT_ID` | | Alternative to `READ_KEY`: logs in once in `setup()`; first project is used if `PROJECT_ID` is empty |
 | `EPS` | 500 | Target **events** per second. Requests/s = `EPS / BATCH` |
 | `BATCH` | 20 | Events per request (SDK default 20, API max 500) |
 | `DURATION` | `2m` (soak: `30m`) | Steady-state length |

@@ -14,7 +14,7 @@ import (
 	"github.com/enslaved-soul/infoOverload/ingestor/internal/config"
 	"github.com/enslaved-soul/infoOverload/ingestor/internal/keys"
 	"github.com/enslaved-soul/infoOverload/ingestor/internal/queue"
-	"github.com/enslaved-soul/infoOverload/ingestor/internal/store"
+	"github.com/jackc/pgx/v5/pgxpool"
 )
 
 func main() {
@@ -29,21 +29,29 @@ func main() {
 	}
 	defer publisher.Close()
 
-	conn, err := store.DBConnect(cfg.ClickHouseAddr, cfg.ClickHouseDB, cfg.ClickHouseUser, cfg.ClickHousePassword)
+	// Write keys live in Postgres. The pool connects lazily, so a database that is still starting (or briefly
+	// down) never stops ingestion with static keys; dashboard keys load as soon as it answers.
+	db, err := pgxpool.New(context.Background(), cfg.PostgresURL)
 	if err != nil {
-		log.Fatal(err)
+		log.Fatalf("POSTGRES_URL: %v", err)
 	}
-	defer conn.Close()
+	defer db.Close()
 
-	resolver := keys.NewResolver(conn, cfg.WriteKeys)
-	initCtx, cancelInit := context.WithTimeout(context.Background(), 15*time.Second)
-	if err := resolver.EnsureSchema(initCtx); err != nil {
-		log.Fatalf("api_keys schema: %v", err)
+	resolver := keys.NewResolver(db, cfg.WriteKeys)
+	for attempt := 1; ; attempt++ {
+		initCtx, cancelInit := context.WithTimeout(context.Background(), 5*time.Second)
+		err := resolver.Refresh(initCtx)
+		cancelInit()
+		if err == nil {
+			break
+		}
+		if attempt == 15 {
+			log.Printf("write keys not loaded yet (%v); starting anyway and retrying every 10s", err)
+			break
+		}
+		log.Printf("waiting for write keys: %v", err)
+		time.Sleep(2 * time.Second)
 	}
-	if err := resolver.Refresh(initCtx); err != nil {
-		log.Fatalf("load write keys: %v", err)
-	}
-	cancelInit()
 
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
 	defer stop()

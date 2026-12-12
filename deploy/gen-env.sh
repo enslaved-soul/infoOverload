@@ -14,17 +14,19 @@ fi
 rand() { openssl rand -hex "$1"; }
 ch="$(rand 16)"
 pw="$(rand 12)"
+pg="$(rand 16)"
 secret="$(rand 32)"
 
 # Fill only the empty secret lines, keep everything else (and the comments) as in the example.
 sed -e "s|^DASHBOARD_HOST=\$|DASHBOARD_HOST=${DASHBOARD_HOST:-}|" \
     -e "s|^CLICKHOUSE_PASSWORD=\$|CLICKHOUSE_PASSWORD=$ch|" \
+    -e "s|^POSTGRES_PASSWORD=\$|POSTGRES_PASSWORD=$pg|" \
     -e "s|^ADMIN_PASSWORD=\$|ADMIN_PASSWORD=$pw|" \
     -e "s|^ADMIN_SECRET=\$|ADMIN_SECRET=$secret|" \
     "$src" > "$dst"
 chmod 600 "$dst"
 
 echo "wrote $dst"
-echo "dashboard admin password: $pw"
+echo "dashboard setup code (create the owner account with it): $pw"
 echo "next: put fullchain.pem and privkey.pem in ${CERTS_DIR:-deploy/certs}, then"
 echo "  docker compose --env-file .env.prod -f docker-compose.prod.yml up -d --build"

@@ -18,6 +18,7 @@ import (
 	"github.com/enslaved-soul/infoOverload/querying-engine/internal/config"
 	"github.com/enslaved-soul/infoOverload/querying-engine/internal/demo"
 	"github.com/enslaved-soul/infoOverload/querying-engine/internal/meta"
+	"github.com/enslaved-soul/infoOverload/querying-engine/internal/pg"
 	"github.com/enslaved-soul/infoOverload/querying-engine/internal/store"
 )
 
@@ -42,10 +43,22 @@ func main() {
 	}
 	defer conn.Close()
 
-	store := meta.New(conn)
-	initCtx, cancelInit := context.WithTimeout(context.Background(), 30*time.Second)
-	if err := store.EnsureSchema(initCtx); err != nil {
-		log.Fatalf("meta schema: %v", err)
+	initCtx, cancelInit := context.WithTimeout(context.Background(), 2*time.Minute)
+	db, err := pg.Connect(initCtx, cfg.PostgresURL, 60*time.Second)
+	if err != nil {
+		log.Fatal(err)
+	}
+	defer db.Close()
+	if err := pg.Migrate(initCtx, db); err != nil {
+		log.Fatalf("postgres migrations: %v", err)
+	}
+	store := meta.New(db, conn)
+	if err := store.EnsureClickHouse(initCtx); err != nil {
+		log.Fatalf("clickhouse schema: %v", err)
+	}
+	// Installs from before Postgres kept projects, keys, dashboards and cohorts in ClickHouse: move them over once.
+	if err := store.ImportFromClickHouse(initCtx); err != nil {
+		log.Fatalf("moving app data from ClickHouse to Postgres: %v", err)
 	}
 	if created, p, wk, rk, err := store.Bootstrap(initCtx); err != nil {
 		log.Fatalf("bootstrap: %v", err)
@@ -54,16 +67,33 @@ func main() {
 		log.Printf("  write key: %s", wk.Key)
 		log.Printf("  read key:  %s", rk.Key)
 	}
-	cancelInit()
 
-	password := cfg.AdminPassword
-	if password == "" {
+	setupCode := cfg.AdminPassword
+	if setupCode == "" {
 		b := make([]byte, 9)
 		_, _ = rand.Read(b)
-		password = hex.EncodeToString(b)
-		log.Printf("WARNING: ADMIN_PASSWORD is not set; generated a temporary dashboard password: %s", password)
-		log.Print("         set ADMIN_PASSWORD so it is stable across restarts and replicas")
+		setupCode = hex.EncodeToString(b)
 	}
+	switch n, err := store.CountUsers(initCtx); {
+	case err != nil:
+		log.Fatalf("users: %v", err)
+	case n == 0 && cfg.AdminEmail != "" && cfg.AdminPassword != "":
+		hash, err := auth.HashPassword(cfg.AdminPassword)
+		if err != nil {
+			log.Fatal(err)
+		}
+		if _, err := store.CreateFirstOwner(initCtx, auth.NewID("u_"), cfg.AdminEmail, "", hash); err != nil && !errors.Is(err, meta.ErrConflict) {
+			log.Fatalf("creating the owner from ADMIN_EMAIL: %v", err)
+		}
+		log.Printf("created the owner account %s (password: ADMIN_PASSWORD; change it after signing in)", cfg.AdminEmail)
+	case n == 0:
+		if cfg.AdminPassword == "" {
+			log.Printf("no accounts yet: open the dashboard and create the owner with setup code %s (set ADMIN_PASSWORD to choose it)", setupCode)
+		} else {
+			log.Print("no accounts yet: open the dashboard and create the owner account; the setup code is ADMIN_PASSWORD")
+		}
+	}
+	cancelInit()
 
 	seeder := &demo.Seeder{Conn: conn, Meta: store}
 	if demoCmd {
@@ -77,14 +107,14 @@ func main() {
 		return
 	}
 
-	mux := http.NewServeMux()
-	api.NewHandler(conn, store, cfg.ReadKeys, auth.New(password, cfg.AdminSecret)).WithDemoProject(cfg.DemoProject).WithSeeder(seeder).Register(mux)
+	handler := api.NewHandler(conn, store, cfg.ReadKeys, auth.NewSigner(cfg.AdminSecret, setupCode), setupCode).
+		WithDemoProject(cfg.DemoProject).WithSeeder(seeder).WithCookieSecure(cfg.CookieSecure)
 	if cfg.DemoProject != "" {
 		log.Printf("public read-only demo enabled for project %s", cfg.DemoProject)
 	}
 	srv := &http.Server{
 		Addr:              cfg.Addr,
-		Handler:           api.CORS(cfg.CORSOrigins, mux),
+		Handler:           api.CORS(cfg.CORSOrigins, handler.Routes()),
 		ReadHeaderTimeout: 5 * time.Second,
 	}
 
@@ -113,6 +143,24 @@ func main() {
 			}
 		}()
 	}
+
+	// Expired sessions and old links are cleaned up hourly.
+	go func() {
+		t := time.NewTicker(time.Hour)
+		defer t.Stop()
+		for {
+			pctx, cancel := context.WithTimeout(ctx, 30*time.Second)
+			if err := store.PruneSessions(pctx); err != nil {
+				log.Printf("prune sessions: %v", err)
+			}
+			cancel()
+			select {
+			case <-ctx.Done():
+				return
+			case <-t.C:
+			}
+		}
+	}()
 
 	go func() {
 		log.Printf("query API listening on %s", cfg.Addr)

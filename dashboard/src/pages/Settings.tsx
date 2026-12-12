@@ -40,8 +40,10 @@ function DemoCard({ projects, onChanged, toast }: { projects: Project[]; onChang
   );
 }
 
-export function Settings({ project, projects, onCreated, onChanged, toast }: {
-  project: Project; projects: Project[]; onCreated: (p: Project) => void; onChanged: (select?: string) => void; toast: (m: string) => void;
+/** Project settings (project admins): name and API keys. Owners and admins also get new projects, the demo builder
+ * and deleting the project. */
+export function Settings({ project, projects, instanceAdmin, onCreated, onChanged, toast }: {
+  project: Project; projects: Project[]; instanceAdmin: boolean; onCreated: (p: Project) => void; onChanged: (select?: string) => void; toast: (m: string) => void;
 }) {
   const [keys, setKeys] = useState<ApiKey[]>([]);
   const [err, setErr] = useState<string | null>(null);
@@ -62,6 +64,12 @@ export function Settings({ project, projects, onCreated, onChanged, toast }: {
     const name = prompt("Project name")?.trim();
     if (!name) return;
     try { onCreated(await api.createProject(name)); } catch (e) { setErr((e as Error).message); }
+  };
+
+  const rename = async () => {
+    const name = prompt("Project name", project.name)?.trim();
+    if (!name || name === project.name) return;
+    try { await api.renameProject(project.id, name); toast("Renamed"); onChanged(project.id); } catch (e) { setErr((e as Error).message); }
   };
 
   const removeProject = async () => {
@@ -86,11 +94,14 @@ track("app_opened", { plan: "pro" });`;
     <>
       <div className="page-head">
         <h1>Settings</h1>
-        <button className="btn" onClick={newProject}>+ New project</button>
+        {instanceAdmin && <button className="btn" onClick={newProject}>+ New project</button>}
       </div>
       {err && <p className="error">{err}</p>}
       <div className="card" style={{ marginBottom: 16 }}>
-        <h2 style={{ marginBottom: 4 }}>{project.name}</h2>
+        <div className="card-head">
+          <h2 style={{ marginBottom: 4 }}>{project.name}</h2>
+          <button className="btn ghost small" onClick={rename}>Rename</button>
+        </div>
         <p className="muted small mono" style={{ marginTop: 0 }}>{project.id} · {projects.length} project{projects.length === 1 ? "" : "s"}</p>
         <h3 style={{ margin: "16px 0 8px" }}>API keys</h3>
         <p className="muted small" style={{ marginTop: 0 }}>
@@ -120,12 +131,14 @@ track("app_opened", { plan: "pro" });`;
         <pre className="mono small" style={{ margin: 0, overflowX: "auto", background: "var(--surface-2)", padding: 12, borderRadius: 8 }}>{snippet}</pre>
         <button className="btn" style={{ marginTop: 10 }} onClick={() => copy(snippet)}>Copy snippet</button>
       </div>
-      <DemoCard projects={projects} onChanged={onChanged} toast={toast} />
-      <div className="card danger-zone" style={{ marginTop: 16 }}>
-        <h3 style={{ marginBottom: 6 }}>Delete project</h3>
-        <p className="muted small" style={{ marginTop: 0 }}>Removes “{project.name}” with all of its events, cohorts, dashboards and API keys.</p>
-        <button className="btn danger" onClick={removeProject}>Delete this project…</button>
-      </div>
+      {instanceAdmin && <DemoCard projects={projects} onChanged={onChanged} toast={toast} />}
+      {instanceAdmin && (
+        <div className="card danger-zone" style={{ marginTop: 16 }}>
+          <h3 style={{ marginBottom: 6 }}>Delete project</h3>
+          <p className="muted small" style={{ marginTop: 0 }}>Removes “{project.name}” with all of its events, cohorts, dashboards and API keys.</p>
+          <button className="btn danger" onClick={removeProject}>Delete this project…</button>
+        </div>
+      )}
     </>
   );
 }

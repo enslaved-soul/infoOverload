@@ -1,5 +1,7 @@
 import { Component, useCallback, useEffect, useState, type ReactNode } from "react";
-import { api, getRole, getSavedProject, getToken, setSavedProject, setToken, setUnauthorizedHandler } from "./api";
+import { api, getSavedProject, setSavedProject, setUnauthorizedHandler, type Me } from "./api";
+import { Account } from "./pages/Account";
+import { LinkPage, Login, Mark } from "./pages/Auth";
 import { Cohorts } from "./pages/Cohorts";
 import { Dashboards } from "./pages/Dashboards";
 import { Events } from "./pages/Events";
@@ -7,62 +9,15 @@ import { Insights } from "./pages/Insights";
 import { Overview } from "./pages/Overview";
 import { People } from "./pages/People";
 import { Settings } from "./pages/Settings";
+import { Team } from "./pages/Team";
 import { defaultReport, normalizeReport, type PeopleQuery, type Project, type Report } from "./types";
 
-type Page = "overview" | "insights" | "people" | "events" | "cohorts" | "dashboards" | "settings";
+type Page = "overview" | "insights" | "people" | "events" | "cohorts" | "dashboards" | "settings" | "team" | "account";
 
-function Login({ onLogin }: { onLogin: () => void }) {
-  const [pw, setPw] = useState("");
-  const [err, setErr] = useState<string | null>(null);
-  const [busy, setBusy] = useState(false);
-  const [demo, setDemo] = useState(false);
-  const [showAdmin, setShowAdmin] = useState(false);
-  useEffect(() => { api.authConfig().then((c) => { setDemo(c.demo); setShowAdmin(!c.demo); }).catch(() => setShowAdmin(true)); }, []);
-
-  const submit = async (e: React.FormEvent) => {
-    e.preventDefault(); setBusy(true); setErr(null);
-    try { const r = await api.login(pw); setToken(r.token, r.role); onLogin(); }
-    catch (x) { setErr((x as Error).message); setBusy(false); }
-  };
-  const openDemo = async () => {
-    setBusy(true); setErr(null);
-    try { const r = await api.demoLogin(); setToken(r.token, r.role); onLogin(); }
-    catch (x) { setErr((x as Error).message); setBusy(false); }
-  };
-  return (
-    <div className="login">
-      <div className="card">
-        <div className="brand" style={{ marginBottom: 8, padding: 0 }}><Mark />infoOverload</div>
-        <p className="small muted" style={{ margin: "0 0 16px" }}>Self-hosted product analytics: event trends, funnels and retention.</p>
-        {demo && (
-          <>
-            <button className="btn primary" style={{ width: "100%" }} onClick={openDemo} disabled={busy}>Explore the live demo</button>
-            <p className="small muted" style={{ margin: "8px 0 0" }}>No sign-up. Read-only, with sample data.</p>
-          </>
-        )}
-        {demo && !showAdmin && <button className="btn ghost small" style={{ marginTop: 16 }} onClick={() => setShowAdmin(true)}>Admin sign in</button>}
-        {showAdmin && (
-          <form onSubmit={submit} style={{ marginTop: demo ? 16 : 0, paddingTop: demo ? 16 : 0, borderTop: demo ? "1px solid var(--border)" : undefined }}>
-            <div className="field">
-              <label htmlFor="pw">Admin password</label>
-              <input id="pw" type="password" value={pw} onChange={(e) => setPw(e.target.value)} autoFocus={!demo} autoComplete="current-password" />
-            </div>
-            <button className="btn" style={{ width: "100%" }} disabled={busy || !pw}>Sign in</button>
-          </form>
-        )}
-        {err && <p className="error small" style={{ marginTop: 12 }}>{err}</p>}
-        <p className="desktop-note">Best viewed on a desktop or laptop. It works on a phone, but charts and tables have more room on a bigger screen.</p>
-        {demo && <p className="login-foot"><a href="https://infooverload.in/">What is infoOverload?</a> · <a href="https://github.com/enslaved-soul/infoOverload">Source on GitHub</a></p>}
-      </div>
-    </div>
-  );
-}
-
-const Mark = () => (
-  <svg viewBox="0 0 32 32" aria-hidden="true" className="mark">
-    <rect x="4" y="15" width="6.5" height="13" rx="3.25" fill="#00b894"/><rect x="12.75" y="9" width="6.5" height="19" rx="3.25" fill="#f47230"/><rect x="21.5" y="3" width="6.5" height="25" rx="3.25" fill="#257de0"/>
-  </svg>
-);
+const PAGE_TITLES: Record<Page, string> = {
+  overview: "Overview", insights: "Insights", people: "People", events: "Events", cohorts: "Cohorts", dashboards: "Dashboards",
+  settings: "Settings", team: "Team", account: "Account",
+};
 
 /** Phones only (CSS shows it under 760px); dismissing it is remembered in this browser. */
 function DesktopHint() {
@@ -78,13 +33,17 @@ function DesktopHint() {
   );
 }
 
-const PAGE_TITLES: Record<string, string> = {
-  overview: "Overview", insights: "Insights", people: "People", events: "Events", cohorts: "Cohorts", dashboards: "Dashboards", settings: "Settings",
-};
-
-/** Shown when an admin has no projects at all (fresh install after deleting the default, or everything deleted). */
-function NoProjects({ onCreated }: { onCreated: (select?: string) => void }) {
+/** Shown when someone can see no projects: owners and admins can create one; members wait to be added. */
+function NoProjects({ canCreate, onCreated }: { canCreate: boolean; onCreated: (select?: string) => void }) {
   const [msg, setMsg] = useState<string | null>(null);
+  if (!canCreate) {
+    return (
+      <div className="card empty">
+        <h2 style={{ marginBottom: 8 }}>No projects yet</h2>
+        <p className="muted" style={{ marginTop: 0 }}>You haven't been added to a project. Ask an owner or admin of this workspace to give you access.</p>
+      </div>
+    );
+  }
   const create = async () => {
     const name = prompt("Project name")?.trim();
     if (!name) return;
@@ -127,23 +86,27 @@ class PageBoundary extends Component<{ children: ReactNode; resetKey: string }, 
   }
 }
 
+const linkToken = () => new URLSearchParams(location.search).get("link");
+const clearLink = () => history.replaceState(null, "", location.pathname);
+
 export default function App() {
-  const [authed, setAuthed] = useState(!!getToken());
-  const [role, setRole] = useState(getRole());
-  const readOnly = role === "viewer";
+  const [me, setMe] = useState<Me | null | "loading">("loading");
+  const [link, setLink] = useState(linkToken);
   const [projects, setProjects] = useState<Project[]>([]);
   const [projectId, setProjectId] = useState<string>(getSavedProject() ?? "");
   const [page, setPage] = useState<Page>("overview");
   const [report, setReport] = useState<Report>(defaultReport);
   const [peopleQuery, setPeopleQuery] = useState<PeopleQuery>({ range: "30d", filters: [] });
   const [msg, setMsg] = useState<string | null>(null);
+  const [loaded, setLoaded] = useState(false);
 
   const toast = useCallback((m: string) => { setMsg(m); setTimeout(() => setMsg(null), 2200); }, []);
-  useEffect(() => { document.title = authed ? `${PAGE_TITLES[page]} · infoOverload` : "infoOverload"; }, [authed, page]);
-  const logout = useCallback(() => { setToken(null); setAuthed(false); setProjects([]); }, []);
-  useEffect(() => setUnauthorizedHandler(logout), [logout]);
+  const refreshMe = useCallback(() => api.me().then(setMe).catch(() => setMe(null)), []);
+  useEffect(() => { if (!link) refreshMe(); }, [link, refreshMe]);
+  const signedOut = useCallback(() => { setMe(null); setProjects([]); setLoaded(false); setPage("overview"); }, []);
+  useEffect(() => setUnauthorizedHandler(signedOut), [signedOut]);
+  useEffect(() => { document.title = me && me !== "loading" ? `${PAGE_TITLES[page]} · infoOverload` : "infoOverload"; }, [me, page]);
 
-  const [loaded, setLoaded] = useState(false);
   const loadProjects = useCallback((select?: string) => {
     api.projects().then((ps) => {
       setProjects(ps);
@@ -156,18 +119,30 @@ export default function App() {
       });
     }).catch(() => {});
   }, []);
+  const authed = !!me && me !== "loading";
   useEffect(() => { if (authed) loadProjects(); }, [authed, loadProjects]);
 
-  if (!authed) return <Login onLogin={() => { setRole(getRole()); setAuthed(true); }} />;
+  if (link) return <LinkPage token={link} onDone={() => { clearLink(); setLink(null); }} onCancel={() => { clearLink(); setLink(null); }} />;
+  if (me === "loading") return <div className="login"><p className="muted">Loading…</p></div>;
+  if (!me) return <Login onSignedIn={refreshMe} />;
+
+  const user = me.user;
+  const isDemo = !user;
+  const instanceAdmin = user?.role === "owner" || user?.role === "admin";
   const project = projects.find((p) => p.id === projectId);
+  const role = project?.role ?? "viewer";
+  const readOnly = role === "viewer";
 
   const pick = (id: string) => { setProjectId(id); setSavedProject(id); };
   const navItems: [Page, string][] = [
     ["overview", "Overview"], ["insights", "Insights"], ["people", "People"], ["events", "Events"], ["cohorts", "Cohorts"], ["dashboards", "Dashboards"],
-    ...(readOnly ? [] : [["settings", "Settings"] as [Page, string]]),
+    ...(role === "admin" ? [["settings", "Settings"] as [Page, string]] : []),
+    ...(instanceAdmin ? [["team", "Team"] as [Page, string]] : []),
   ];
+  const current: Page = navItems.some(([k]) => k === page) || (page === "account" && user) ? page : "overview";
   const explore = (r: Report) => { setReport(normalizeReport(r)); setPage("insights"); };
   const openPeople = (q: PeopleQuery) => { setPeopleQuery(q); setPage("people"); };
+  const signOut = async () => { await api.logout().catch(() => {}); signedOut(); };
 
   return (
     <div className="shell">
@@ -180,28 +155,42 @@ export default function App() {
           </select>
         </div>
         <nav className="nav">
-          {navItems.map(([k, l]) => <button key={k} aria-current={page === k ? "page" : undefined} onClick={() => setPage(k)}>{l}</button>)}
+          {navItems.map(([k, l]) => <button key={k} aria-current={current === k ? "page" : undefined} onClick={() => setPage(k)}>{l}</button>)}
         </nav>
         <div className="spacer" />
-        <button className="btn ghost side-foot" onClick={logout}>{readOnly ? "Exit demo" : "Sign out"}</button>
+        <div className="side-foot">
+          {user && (
+            <button className="me" aria-current={current === "account" ? "page" : undefined} onClick={() => setPage("account")} title="Your account">
+              <span className="avatar" aria-hidden="true">{(user.name || user.email)[0]?.toUpperCase()}</span>
+              <span className="me-text"><b>{user.name || user.email}</b><span className="muted small">{user.role}{project && user.role === "member" ? ` · ${role} here` : ""}</span></span>
+            </button>
+          )}
+          <button className="btn ghost small" onClick={signOut}>{isDemo ? "Exit demo" : "Sign out"}</button>
+        </div>
       </aside>
       <main className="main">
         <DesktopHint />
-        {readOnly && <div className="demo-banner" role="note"><b>Live demo</b>: read-only, with generated sample data. Build any chart you like; nothing you do here is saved.</div>}
-        {loaded && projects.length === 0 && !readOnly ? <NoProjects onCreated={loadProjects} /> : !project ? <div className="empty">Loading projects…</div> : (
-          <PageBoundary resetKey={`${page}:${project.id}`}>
-            {page === "overview" && <Overview key={project.id} project={project.id} explore={explore} />}
-            {page === "cohorts" && <Cohorts key={project.id} project={project.id} readOnly={readOnly} explore={explore} openPeople={openPeople} toast={toast} />}
-            {page === "insights" && <Insights key={project.id} project={project.id} report={report} setReport={setReport} toast={toast} readOnly={readOnly} openPeople={openPeople} />}
-            {page === "people" && <People key={project.id} project={project.id} query={peopleQuery} setQuery={setPeopleQuery} readOnly={readOnly} toast={toast} />}
-            {page === "events" && <Events project={project.id} explore={explore} />}
-            {page === "dashboards" && <Dashboards project={project.id} readOnly={readOnly} openInInsights={explore} openPeople={openPeople} />}
-            {page === "settings" && !readOnly && (
-              <Settings project={project} projects={projects} toast={toast} onChanged={loadProjects}
-                onCreated={(p) => { setProjects((ps) => [...ps, p]); pick(p.id); toast(`Created project “${p.name}”`); }} />
-            )}
-          </PageBoundary>
+        {isDemo && <div className="demo-banner" role="note"><b>Live demo</b>: read-only, with generated sample data. Build any chart you like; nothing you do here is saved.</div>}
+        {!isDemo && project && readOnly && current !== "account" && current !== "team" && (
+          <div className="role-banner" role="note">You can view this project. Saving dashboards and cohorts needs the editor role; ask an admin.</div>
         )}
+        {current === "account" && user ? <Account me={user} projects={projects} onSignedOut={signedOut} toast={toast} />
+          : current === "team" && user && instanceAdmin ? <Team me={user} projects={projects} toast={toast} />
+          : loaded && projects.length === 0 && !isDemo ? <NoProjects canCreate={instanceAdmin} onCreated={loadProjects} />
+          : !project ? <div className="empty">Loading projects…</div> : (
+            <PageBoundary resetKey={`${current}:${project.id}`}>
+              {current === "overview" && <Overview key={project.id} project={project.id} explore={explore} />}
+              {current === "cohorts" && <Cohorts key={project.id} project={project.id} readOnly={readOnly} explore={explore} openPeople={openPeople} toast={toast} />}
+              {current === "insights" && <Insights key={project.id} project={project.id} report={report} setReport={setReport} toast={toast} readOnly={readOnly} openPeople={openPeople} />}
+              {current === "people" && <People key={project.id} project={project.id} query={peopleQuery} setQuery={setPeopleQuery} readOnly={readOnly} toast={toast} />}
+              {current === "events" && <Events project={project.id} explore={explore} />}
+              {current === "dashboards" && <Dashboards project={project.id} readOnly={readOnly} openInInsights={explore} openPeople={openPeople} />}
+              {current === "settings" && role === "admin" && (
+                <Settings project={project} projects={projects} instanceAdmin={instanceAdmin} toast={toast} onChanged={loadProjects}
+                  onCreated={(p) => { setProjects((ps) => [...ps, p]); pick(p.id); toast(`Created project “${p.name}”`); }} />
+              )}
+            </PageBoundary>
+          )}
       </main>
       {msg && <div className="toast" role="status">{msg}</div>}
     </div>

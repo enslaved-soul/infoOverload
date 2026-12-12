@@ -1,25 +1,14 @@
 import {
-  PROPERTY_MEASURES, type ApiKey, type Cohort, type CohortDef, type CohortPreview, type Dashboard, type DashboardItem, type EventInfo,
+  PROPERTY_MEASURES, type ApiKey, type AuditEntry, type InstanceRole, type Invite, type Membership, type ProjectRole, type User, type Cohort, type CohortDef, type CohortPreview, type Dashboard, type DashboardItem, type EventInfo,
   type EventSchema, type Filter, type PeopleQuery, type PeopleResult, type Person, type PersonEvent, type PersonProperty, type Project, type Report,
 } from "./types";
 import { resolveISO } from "./range";
 
-const TOKEN_KEY = "io:token";
 const PROJECT_KEY = "io:project";
-const ROLE_KEY = "io:role";
 
 function safe<T>(fn: () => T, fallback: T): T {
   try { return fn(); } catch { return fallback; }
 }
-export type Role = "admin" | "viewer";
-export const getToken = () => safe(() => localStorage.getItem(TOKEN_KEY), null);
-/** The role is only used to decide what to show; the server enforces it on every request. */
-export const getRole = (): Role => safe(() => (localStorage.getItem(ROLE_KEY) === "viewer" ? "viewer" : "admin"), "admin");
-export const setToken = (t: string | null, role: Role = "admin") =>
-  safe(() => {
-    if (t) { localStorage.setItem(TOKEN_KEY, t); localStorage.setItem(ROLE_KEY, role); }
-    else { localStorage.removeItem(TOKEN_KEY); localStorage.removeItem(ROLE_KEY); }
-  }, undefined);
 export const getSavedProject = () => safe(() => localStorage.getItem(PROJECT_KEY), null);
 export const setSavedProject = (id: string) => safe(() => localStorage.setItem(PROJECT_KEY, id), undefined);
 
@@ -32,22 +21,41 @@ export class ApiError extends Error {
   constructor(public status: number, message: string) { super(message); }
 }
 
+// Signing in sets an HttpOnly session cookie: no token is ever visible to page scripts. Every request sends
+// X-Requested-With, which the API requires on changes (CSRF protection).
 async function call<T>(method: string, path: string, body?: unknown, project?: string): Promise<T> {
-  const headers: Record<string, string> = {};
-  const token = getToken();
-  if (token) headers.Authorization = `Bearer ${token}`;
+  const headers: Record<string, string> = { "X-Requested-With": "infooverload" };
   if (project) headers["X-Project-Id"] = project;
   if (body !== undefined) headers["Content-Type"] = "application/json";
-  const res = await fetch(`/api${path}`, { method, headers, body: body === undefined ? undefined : JSON.stringify(body) });
-  if (res.status === 401 && path !== "/v1/admin/login" && path !== "/v1/auth/demo") onUnauthorized();
+  const res = await fetch(`/api${path}`, { method, headers, credentials: "same-origin", body: body === undefined ? undefined : JSON.stringify(body) });
+  if (res.status === 401 && !path.startsWith("/v1/auth/")) onUnauthorized();
   if (!res.ok) throw new ApiError(res.status, (await res.text()).trim() || res.statusText);
   return res.status === 204 ? (undefined as T) : res.json();
 }
 
+export interface Me { user: User | null; demo_project?: string }
+
 export const api = {
-  login: (password: string) => call<{ token: string; role: Role }>("POST", "/v1/admin/login", { password }),
-  authConfig: () => call<{ demo: boolean }>("GET", "/v1/auth/config"),
-  demoLogin: () => call<{ token: string; role: Role }>("POST", "/v1/auth/demo"),
+  authConfig: () => call<{ demo: boolean; setup_required: boolean }>("GET", "/v1/auth/config"),
+  me: () => call<Me>("GET", "/v1/auth/me"),
+  login: (email: string, password: string) => call<{ user: User }>("POST", "/v1/auth/login", { email, password }),
+  setup: (setup_code: string, email: string, name: string, password: string) => call<{ user: User }>("POST", "/v1/auth/setup", { setup_code, email, name, password }),
+  logout: () => call<void>("POST", "/v1/auth/logout"),
+  logoutAll: () => call<void>("POST", "/v1/auth/logout-all"),
+  changePassword: (current: string, next: string) => call<void>("POST", "/v1/auth/password", { current, new: next }),
+  demoLogin: () => call<{ demo_project: string }>("POST", "/v1/auth/demo"),
+  linkInfo: (token: string) => call<{ kind: "invite" | "reset"; email: string; role: string; expires_at: string }>("GET", `/v1/auth/links/${encodeURIComponent(token)}`),
+  acceptLink: (token: string, name: string, password: string) => call<{ user: User }>("POST", `/v1/auth/links/${encodeURIComponent(token)}`, { name, password }),
+
+  users: () => call<{ users: User[]; invites: Invite[] }>("GET", "/v1/admin/users"),
+  invite: (email: string, role: InstanceRole, projects: Membership[]) => call<{ invite: Invite; token: string }>("POST", "/v1/admin/invites", { email, role, projects }),
+  deleteInvite: (id: string) => call<void>("DELETE", `/v1/admin/invites/${id}`),
+  updateUser: (id: string, patch: { role?: InstanceRole; disabled?: boolean; name?: string }) => call<User>("PATCH", `/v1/admin/users/${id}`, patch),
+  deleteUser: (id: string) => call<void>("DELETE", `/v1/admin/users/${id}`),
+  setMembership: (userId: string, projectId: string, role: ProjectRole | "") => call<void>("PUT", `/v1/admin/users/${userId}/projects/${projectId}`, { role }),
+  resetLink: (id: string) => call<{ token: string; expires_at: string }>("POST", `/v1/admin/users/${id}/reset`),
+  audit: (limit = 100) => call<{ entries: AuditEntry[] }>("GET", `/v1/admin/audit?limit=${limit}`).then((r) => r.entries),
+  renameProject: (id: string, name: string) => call<void>("PATCH", `/v1/admin/projects/${id}`, { name }),
 
   projects: () => call<{ projects: Project[] }>("GET", "/v1/admin/projects").then((r) => r.projects),
   createProject: (name: string) => call<Project>("POST", "/v1/admin/projects", { name }),

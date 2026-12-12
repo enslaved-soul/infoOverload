@@ -1,4 +1,19 @@
-export interface Project { id: string; name: string; created_at: string }
+/** role: what the signed-in person may do in this project. */
+export interface Project { id: string; name: string; created_at: string; role?: ProjectRole }
+
+// ---- accounts ----
+
+/** Instance-wide: owners and admins can do everything in every project; members only what their projects allow. */
+export type InstanceRole = "owner" | "admin" | "member";
+/** Per project: viewers read, editors also save dashboards and cohorts, admins also manage keys and settings. */
+export type ProjectRole = "viewer" | "editor" | "admin";
+export interface Membership { project_id: string; role: ProjectRole }
+export interface User {
+  id: string; email: string; name: string; role: InstanceRole; created_at: string;
+  last_login_at: string | null; disabled: boolean; projects: Membership[];
+}
+export interface Invite { id: string; kind: "invite" | "reset"; email: string; role: InstanceRole; projects: Membership[]; created_at: string; expires_at: string }
+export interface AuditEntry { id: number; at: string; user_id: string; user_email: string; action: string; target: string; detail: Record<string, unknown> }
 export interface ApiKey { key: string; project_id: string; kind: "write" | "read"; name: string; created_at: string }
 
 export type Op = "eq" | "neq" | "contains" | "not_contains" | "gt" | "gte" | "lt" | "lte" | "set" | "not_set" | "in" | "not_in";

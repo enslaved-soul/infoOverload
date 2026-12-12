@@ -1,6 +1,6 @@
-// Package keys resolves write keys to project ids from the api_keys table (managed by the
-// query service / dashboard), merged with static keys from INGESTOR_WRITE_KEYS.
-// Keys are held in memory and refreshed periodically, so the hot path never touches ClickHouse.
+// Package keys resolves write keys to project ids from the api_keys table in Postgres (managed by the query
+// service / dashboard), merged with static keys from INGESTOR_WRITE_KEYS.
+// Keys are held in memory and refreshed periodically, so the hot path never touches the database.
 package keys
 
 import (
@@ -9,7 +9,7 @@ import (
 	"sync"
 	"time"
 
-	"github.com/ClickHouse/clickhouse-go/v2/lib/driver"
+	"github.com/jackc/pgx/v5/pgxpool"
 )
 
 const (
@@ -18,7 +18,7 @@ const (
 )
 
 type Resolver struct {
-	conn   driver.Conn
+	db     *pgxpool.Pool
 	static map[string]string
 
 	mu          sync.RWMutex
@@ -26,16 +26,8 @@ type Resolver struct {
 	lastRefresh time.Time
 }
 
-func NewResolver(conn driver.Conn, static map[string]string) *Resolver {
-	return &Resolver{conn: conn, static: static, dynamic: map[string]string{}}
-}
-
-// EnsureSchema creates api_keys if the query service hasn't yet. Keep in sync with querying-engine/internal/meta.
-func (r *Resolver) EnsureSchema(ctx context.Context) error {
-	return r.conn.Exec(ctx, `CREATE TABLE IF NOT EXISTS api_keys (
-		key String, project_id String, kind LowCardinality(String), name String, revoked UInt8,
-		created_at DateTime64(3, 'UTC'), version UInt64
-	) ENGINE = ReplacingMergeTree(version) ORDER BY key`)
+func NewResolver(db *pgxpool.Pool, static map[string]string) *Resolver {
+	return &Resolver{db: db, static: static, dynamic: map[string]string{}}
 }
 
 func (r *Resolver) Lookup(key string) (string, bool) {
@@ -64,8 +56,16 @@ func (r *Resolver) Lookup(key string) (string, bool) {
 	return p, ok
 }
 
+// Refresh reloads the live write keys. Until the query service has created the table (first start), this fails
+// and the previous set (or only the static keys) stays in use.
 func (r *Resolver) Refresh(ctx context.Context) error {
-	rows, err := r.conn.Query(ctx, `SELECT key, project_id FROM api_keys FINAL WHERE kind = 'write' AND revoked = 0`)
+	r.mu.Lock()
+	r.lastRefresh = time.Now() // also rate-limits retries while the database is unavailable
+	r.mu.Unlock()
+	if r.db == nil {
+		return nil
+	}
+	rows, err := r.db.Query(ctx, `SELECT key, project_id FROM api_keys WHERE kind = 'write' AND revoked_at IS NULL`)
 	if err != nil {
 		return err
 	}
@@ -83,7 +83,6 @@ func (r *Resolver) Refresh(ctx context.Context) error {
 	}
 	r.mu.Lock()
 	r.dynamic = m
-	r.lastRefresh = time.Now()
 	r.mu.Unlock()
 	return nil
 }

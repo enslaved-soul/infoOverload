@@ -6,57 +6,88 @@ import (
 	"time"
 )
 
-func TestAdminTokenRoundTrip(t *testing.T) {
-	a := New("pw", "secret")
-	if !a.Verify(a.Issue(time.Minute)) {
-		t.Fatal("fresh admin token rejected")
+func TestPasswordHashRoundTrip(t *testing.T) {
+	h, err := HashPassword("correct horse battery")
+	if err != nil {
+		t.Fatal(err)
 	}
-	if a.Verify(a.Issue(-time.Minute)) {
-		t.Fatal("expired admin token accepted")
+	if !strings.HasPrefix(h, "$argon2id$v=19$m=19456,t=2,p=1$") {
+		t.Fatalf("hash format = %q", h)
 	}
-	if a.Verify("garbage") || a.Verify("") {
-		t.Fatal("garbage accepted")
+	if !CheckPassword(h, "correct horse battery") {
+		t.Fatal("right password rejected")
+	}
+	if CheckPassword(h, "correct horse batterz") || CheckPassword(h, "") {
+		t.Fatal("wrong password accepted")
+	}
+	h2, _ := HashPassword("correct horse battery")
+	if h == h2 {
+		t.Fatal("two hashes of one password should differ (random salt)")
+	}
+	for _, bad := range []string{"", "plain", "$argon2id$v=19$m=0,t=2,p=1$AAAA$AAAA", "$bcrypt$x$y$z$w", "$argon2id$v=19$m=99999999,t=2,p=1$AAAA$AAAA"} {
+		if CheckPassword(bad, "x") {
+			t.Fatalf("malformed hash %q accepted", bad)
+		}
 	}
 }
 
-func TestViewerTokenIsBoundToProjectAndNeverAdmin(t *testing.T) {
-	a := New("pw", "secret")
-	tok := a.IssueViewer("p_demo", time.Minute)
+func TestPasswordPolicy(t *testing.T) {
+	if CheckPasswordPolicy("short") == nil {
+		t.Error("a 5-character password should be refused")
+	}
+	if CheckPasswordPolicy("ten chars!") != nil {
+		t.Error("10 characters should be enough")
+	}
+	if CheckPasswordPolicy(strings.Repeat("x", 300)) == nil {
+		t.Error("absurdly long passwords should be refused")
+	}
+}
 
-	if p, ok := a.Viewer(tok); !ok || p != "p_demo" {
+func TestTokensAreRandomAndStoredHashed(t *testing.T) {
+	a, ha, _ := NewToken()
+	b, hb, _ := NewToken()
+	if a == b || ha == hb || len(a) < 40 {
+		t.Fatalf("tokens %q %q", a, b)
+	}
+	if HashToken(a) != ha || ha == a {
+		t.Fatal("the stored form must be the hash, not the token")
+	}
+	if !SameSecret("setup", "setup") || SameSecret("setup", "Setup") || SameSecret("", "") {
+		t.Fatal("SameSecret")
+	}
+}
+
+func TestViewerTokenIsBoundToProject(t *testing.T) {
+	s := NewSigner("secret", "")
+	tok := s.IssueViewer("p_demo", time.Minute)
+	if p, ok := s.Viewer(tok); !ok || p != "p_demo" {
 		t.Fatalf("Viewer(%q) = %q, %v", tok, p, ok)
 	}
-	if a.Verify(tok) {
-		t.Fatal("a viewer token must never pass as an admin token")
-	}
-	if _, ok := a.Viewer(a.Issue(time.Minute)); ok {
-		t.Fatal("an admin token must not parse as a viewer token")
-	}
-}
-
-func TestViewerTokenRejectsTamperingAndExpiry(t *testing.T) {
-	a := New("pw", "secret")
-	tok := a.IssueViewer("p_demo", time.Minute)
-
 	// Re-pointing the token at another project invalidates the signature.
-	if _, ok := a.Viewer(strings.Replace(tok, "p_demo", "p_other", 1)); ok {
+	if _, ok := s.Viewer(strings.Replace(tok, "p_demo", "p_other", 1)); ok {
 		t.Fatal("token for another project accepted")
 	}
 	// Extending the expiry invalidates the signature.
 	parts := strings.Split(tok, ".")
 	parts[len(parts)-2] = "99999999999"
-	if _, ok := a.Viewer(strings.Join(parts, ".")); ok {
+	if _, ok := s.Viewer(strings.Join(parts, ".")); ok {
 		t.Fatal("token with edited expiry accepted")
 	}
-	if _, ok := a.Viewer(a.IssueViewer("p_demo", -time.Minute)); ok {
+	if _, ok := s.Viewer(s.IssueViewer("p_demo", -time.Minute)); ok {
 		t.Fatal("expired viewer token accepted")
 	}
-	// Another secret cannot forge one.
-	if _, ok := New("pw", "other").Viewer(tok); ok {
+	if _, ok := NewSigner("other", "").Viewer(tok); ok {
 		t.Fatal("token signed with a different secret accepted")
 	}
-	for _, bad := range []string{"v.", "v..", "v.p.1", "v.p.x.sig", "v"} {
-		if _, ok := a.Viewer(bad); ok {
+	// Without a secret, one is derived from the fallback: stable, and different per fallback.
+	if _, ok := NewSigner("", "pw").Viewer(NewSigner("", "pw").IssueViewer("p", time.Minute)); !ok {
+		t.Fatal("derived secret not stable")
+	}
+	if _, ok := NewSigner("", "pw2").Viewer(NewSigner("", "pw").IssueViewer("p", time.Minute)); ok {
+		t.Fatal("derived secrets should differ")
+	}
+	for _, bad := range []string{"v.", "v..", "v.p.1", "v.p.x.sig", "v", "", "abc.def"} {
+		if _, ok := s.Viewer(bad); ok {
 			t.Fatalf("malformed token %q accepted", bad)
 		}
 	}

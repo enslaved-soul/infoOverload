@@ -1,34 +1,16 @@
 import http from "k6/http";
 import { check, fail } from "k6";
 import { Counter } from "k6/metrics";
-import { QUERY_URL, READ_KEY, ADMIN_PASSWORD, PROJECT_ID } from "./config.js";
+import { QUERY_URL, READ_KEY } from "./config.js";
 import { EVENT_NAMES } from "./events.js";
 
 export const queryErrors = new Counter("query_errors");
 
 /** Call from setup(): returns the auth headers every query needs, plus the event names present in the project. */
 export function queryAuth() {
-  let headers;
-  if (READ_KEY) {
-    headers = { "X-Read-Key": READ_KEY };
-  } else if (ADMIN_PASSWORD) {
-    const login = http.post(`${QUERY_URL}/v1/admin/login`, JSON.stringify({ password: ADMIN_PASSWORD }), {
-      headers: { "Content-Type": "application/json" },
-    });
-    if (login.status !== 200) fail(`admin login failed with ${login.status}; check ADMIN_PASSWORD and QUERY_URL`);
-    headers = { Authorization: `Bearer ${login.json("token")}` };
-    let project = PROJECT_ID;
-    if (!project) {
-      const list = http.get(`${QUERY_URL}/v1/admin/projects`, { headers });
-      const body = list.json();
-      const projects = Array.isArray(body) ? body : body.projects || [];
-      if (projects.length === 0) fail("no projects found; set PROJECT_ID");
-      project = projects[0].id;
-    }
-    headers["X-Project-Id"] = project;
-  } else {
-    fail("set READ_KEY, or ADMIN_PASSWORD (optionally with PROJECT_ID), so the query API accepts the requests");
-  }
+  // Scripts authenticate with a project read key (Settings → API keys); dashboard sign-in is for people.
+  if (!READ_KEY) fail("set READ_KEY (a read key of the project to query; Settings → API keys in the dashboard)");
+  const headers = { "X-Read-Key": READ_KEY };
 
   // Use whatever events really exist, busiest first, so queries return data instead of empty results.
   const meta = http.get(`${QUERY_URL}/v1/meta/events`, { headers });

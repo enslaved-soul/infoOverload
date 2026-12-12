@@ -19,12 +19,15 @@ func (h *Handler) adminCtx(r *http.Request) (context.Context, context.CancelFunc
 }
 
 func (h *Handler) adminFail(w http.ResponseWriter, err error) {
-	if errors.Is(err, meta.ErrNotFound) {
+	switch {
+	case errors.Is(err, meta.ErrNotFound):
 		http.Error(w, "not found", http.StatusNotFound)
-		return
+	case errors.Is(err, meta.ErrConflict):
+		http.Error(w, "already exists", http.StatusConflict)
+	default:
+		log.Printf("admin request failed: %v", err)
+		http.Error(w, "internal error", http.StatusInternalServerError)
 	}
-	log.Printf("admin request failed: %v", err)
-	http.Error(w, "internal error", http.StatusInternalServerError)
 }
 
 func decode(w http.ResponseWriter, r *http.Request, v any) bool {
@@ -35,7 +38,24 @@ func decode(w http.ResponseWriter, r *http.Request, v any) bool {
 	return true
 }
 
+func validName(w http.ResponseWriter, name string) (string, bool) {
+	name = strings.TrimSpace(name)
+	if name == "" || len(name) > 100 {
+		http.Error(w, "name is required (max 100 chars)", http.StatusBadRequest)
+		return "", false
+	}
+	return name, true
+}
+
+// ---- projects ----
+
+// handleListProjects lists the projects the caller can see, each with the caller's role in it.
 func (h *Handler) handleListProjects(w http.ResponseWriter, r *http.Request) {
+	p := h.who(r)
+	if p == nil || (p.user == nil && p.demo == "") {
+		http.Error(w, "sign in required", http.StatusUnauthorized)
+		return
+	}
 	ctx, cancel := h.adminCtx(r)
 	defer cancel()
 	ps, err := h.meta.Projects(ctx)
@@ -43,53 +63,97 @@ func (h *Handler) handleListProjects(w http.ResponseWriter, r *http.Request) {
 		h.adminFail(w, err)
 		return
 	}
-	if !h.isAdmin(r) { // a demo viewer sees only the demo project
-		only := ps[:0:0]
-		for _, p := range ps {
-			if p.ID == h.demoProject {
-				only = append(only, p)
-			}
+	out := []meta.Project{}
+	for _, pr := range ps {
+		if role := p.projectRole(pr.ID); role != "" {
+			pr.Role = role
+			out = append(out, pr)
 		}
-		ps = only
 	}
-	writeJSON(w, map[string]any{"projects": ps})
+	writeJSON(w, map[string]any{"projects": out})
 }
 
-func (h *Handler) handleCreateProject(w http.ResponseWriter, r *http.Request) {
+func (h *Handler) handleCreateProject(w http.ResponseWriter, r *http.Request, p *principal) {
 	var body struct {
 		Name string `json:"name"`
 	}
 	if !decode(w, r, &body) {
 		return
 	}
-	name := strings.TrimSpace(body.Name)
-	if name == "" || len(name) > 100 {
-		http.Error(w, "name is required (max 100 chars)", http.StatusBadRequest)
+	name, ok := validName(w, body.Name)
+	if !ok {
 		return
 	}
 	ctx, cancel := h.adminCtx(r)
 	defer cancel()
-	p, err := h.meta.CreateProject(ctx, name)
+	pr, err := h.meta.CreateProject(ctx, name)
 	if err != nil {
 		h.adminFail(w, err)
 		return
 	}
 	// Every project starts with one write key and one read key.
-	_, err = h.meta.CreateKey(ctx, p.ID, "write", "default")
+	_, err = h.meta.CreateKey(ctx, pr.ID, "write", "default")
 	if err == nil {
-		_, err = h.meta.CreateKey(ctx, p.ID, "read", "default")
+		_, err = h.meta.CreateKey(ctx, pr.ID, "read", "default")
 	}
 	if err != nil {
 		h.adminFail(w, err)
 		return
 	}
-	writeJSON(w, p)
+	h.audit(ctx, p, "project.created", pr.ID, map[string]any{"name": name})
+	pr.Role = meta.ProjectAdmin
+	writeJSON(w, pr)
 }
 
-func (h *Handler) handleListKeys(w http.ResponseWriter, r *http.Request) {
+func (h *Handler) handleRenameProject(w http.ResponseWriter, r *http.Request) {
+	id := r.PathValue("id")
+	p, ok := h.can(w, r, id, meta.ProjectAdmin)
+	if !ok {
+		return
+	}
+	var body struct {
+		Name string `json:"name"`
+	}
+	if !decode(w, r, &body) {
+		return
+	}
+	name, ok := validName(w, body.Name)
+	if !ok {
+		return
+	}
 	ctx, cancel := h.adminCtx(r)
 	defer cancel()
-	ks, err := h.meta.Keys(ctx, r.PathValue("id"))
+	if err := h.meta.RenameProject(ctx, id, name); err != nil {
+		h.adminFail(w, err)
+		return
+	}
+	h.audit(ctx, p, "project.renamed", id, map[string]any{"name": name})
+	w.WriteHeader(http.StatusNoContent)
+}
+
+func (h *Handler) handleDeleteProject(w http.ResponseWriter, r *http.Request, p *principal) {
+	// Deleting events is a ClickHouse mutation and can take a while on big projects.
+	ctx, cancel := context.WithTimeout(r.Context(), 2*time.Minute)
+	defer cancel()
+	id := r.PathValue("id")
+	if err := h.meta.DeleteProject(ctx, id); err != nil {
+		h.adminFail(w, err)
+		return
+	}
+	h.audit(ctx, p, "project.deleted", id, nil)
+	w.WriteHeader(http.StatusNoContent)
+}
+
+// ---- keys (project admins) ----
+
+func (h *Handler) handleListKeys(w http.ResponseWriter, r *http.Request) {
+	id := r.PathValue("id")
+	if _, ok := h.can(w, r, id, meta.ProjectAdmin); !ok {
+		return
+	}
+	ctx, cancel := h.adminCtx(r)
+	defer cancel()
+	ks, err := h.meta.Keys(ctx, id)
 	if err != nil {
 		h.adminFail(w, err)
 		return
@@ -98,6 +162,11 @@ func (h *Handler) handleListKeys(w http.ResponseWriter, r *http.Request) {
 }
 
 func (h *Handler) handleCreateKey(w http.ResponseWriter, r *http.Request) {
+	id := r.PathValue("id")
+	p, ok := h.can(w, r, id, meta.ProjectAdmin)
+	if !ok {
+		return
+	}
 	var body struct {
 		Kind string `json:"kind"`
 		Name string `json:"name"`
@@ -111,28 +180,62 @@ func (h *Handler) handleCreateKey(w http.ResponseWriter, r *http.Request) {
 	}
 	ctx, cancel := h.adminCtx(r)
 	defer cancel()
-	k, err := h.meta.CreateKey(ctx, r.PathValue("id"), body.Kind, strings.TrimSpace(body.Name))
+	k, err := h.meta.CreateKey(ctx, id, body.Kind, strings.TrimSpace(body.Name))
 	if err != nil {
 		h.adminFail(w, err)
 		return
 	}
+	h.audit(ctx, p, "key.created", id, map[string]any{"kind": k.Kind, "name": k.Name, "key": k.Key[:7] + "…"})
 	writeJSON(w, k)
 }
 
+// usersOnly refuses changes from demo visitors and read keys (they are only ever viewers) before any lookup.
+func (h *Handler) usersOnly(w http.ResponseWriter, r *http.Request) bool {
+	p := h.who(r)
+	if p == nil {
+		http.Error(w, "sign in required", http.StatusUnauthorized)
+		return false
+	}
+	if p.user == nil {
+		http.Error(w, "read-only access can't change anything", http.StatusForbidden)
+		return false
+	}
+	return true
+}
+
 func (h *Handler) handleRevokeKey(w http.ResponseWriter, r *http.Request) {
+	if !h.usersOnly(w, r) {
+		return
+	}
 	ctx, cancel := h.adminCtx(r)
 	defer cancel()
-	if err := h.meta.RevokeKey(ctx, r.PathValue("key")); err != nil {
+	k, err := h.meta.Key(ctx, r.PathValue("key"))
+	if err != nil {
 		h.adminFail(w, err)
 		return
 	}
+	p, ok := h.can(w, r, k.ProjectID, meta.ProjectAdmin)
+	if !ok {
+		return
+	}
+	if err := h.meta.RevokeKey(ctx, k.Key); err != nil {
+		h.adminFail(w, err)
+		return
+	}
+	h.audit(ctx, p, "key.revoked", k.ProjectID, map[string]any{"kind": k.Kind, "name": k.Name, "key": k.Key[:7] + "…"})
 	w.WriteHeader(http.StatusNoContent)
 }
 
+// ---- dashboards (viewers read, editors change) ----
+
 func (h *Handler) handleListDashboards(w http.ResponseWriter, r *http.Request) {
+	id := r.PathValue("id")
+	if _, ok := h.can(w, r, id, meta.ProjectViewer); !ok {
+		return
+	}
 	ctx, cancel := h.adminCtx(r)
 	defer cancel()
-	ds, err := h.meta.Dashboards(ctx, r.PathValue("id"))
+	ds, err := h.meta.Dashboards(ctx, id)
 	if err != nil {
 		h.adminFail(w, err)
 		return
@@ -141,20 +244,23 @@ func (h *Handler) handleListDashboards(w http.ResponseWriter, r *http.Request) {
 }
 
 func (h *Handler) handleCreateDashboard(w http.ResponseWriter, r *http.Request) {
+	id := r.PathValue("id")
+	if _, ok := h.can(w, r, id, meta.ProjectEditor); !ok {
+		return
+	}
 	var body struct {
 		Name string `json:"name"`
 	}
 	if !decode(w, r, &body) {
 		return
 	}
-	name := strings.TrimSpace(body.Name)
-	if name == "" || len(name) > 100 {
-		http.Error(w, "name is required (max 100 chars)", http.StatusBadRequest)
+	name, ok := validName(w, body.Name)
+	if !ok {
 		return
 	}
 	ctx, cancel := h.adminCtx(r)
 	defer cancel()
-	d, err := h.meta.CreateDashboard(ctx, r.PathValue("id"), name)
+	d, err := h.meta.CreateDashboard(ctx, id, name)
 	if err != nil {
 		h.adminFail(w, err)
 		return
@@ -162,7 +268,27 @@ func (h *Handler) handleCreateDashboard(w http.ResponseWriter, r *http.Request) 
 	writeJSON(w, d)
 }
 
+// dashboardFor loads a dashboard by id and checks the caller's role in its project.
+func (h *Handler) dashboardFor(w http.ResponseWriter, r *http.Request, min string) (meta.Dashboard, bool) {
+	if !h.usersOnly(w, r) {
+		return meta.Dashboard{}, false
+	}
+	ctx, cancel := h.adminCtx(r)
+	defer cancel()
+	d, err := h.meta.Dashboard(ctx, r.PathValue("id"))
+	if err != nil {
+		h.adminFail(w, err)
+		return d, false
+	}
+	_, ok := h.can(w, r, d.ProjectID, min)
+	return d, ok
+}
+
 func (h *Handler) handleUpdateDashboard(w http.ResponseWriter, r *http.Request) {
+	d, ok := h.dashboardFor(w, r, meta.ProjectEditor)
+	if !ok {
+		return
+	}
 	var body struct {
 		Name  string          `json:"name"`
 		Items json.RawMessage `json:"items"`
@@ -176,25 +302,29 @@ func (h *Handler) handleUpdateDashboard(w http.ResponseWriter, r *http.Request) 
 	}
 	ctx, cancel := h.adminCtx(r)
 	defer cancel()
-	d, err := h.meta.UpdateDashboard(ctx, r.PathValue("id"), strings.TrimSpace(body.Name), body.Items)
+	nd, err := h.meta.UpdateDashboard(ctx, d.ID, strings.TrimSpace(body.Name), body.Items)
 	if err != nil {
 		h.adminFail(w, err)
 		return
 	}
-	writeJSON(w, d)
+	writeJSON(w, nd)
 }
 
 func (h *Handler) handleDeleteDashboard(w http.ResponseWriter, r *http.Request) {
+	d, ok := h.dashboardFor(w, r, meta.ProjectEditor)
+	if !ok {
+		return
+	}
 	ctx, cancel := h.adminCtx(r)
 	defer cancel()
-	if err := h.meta.DeleteDashboard(ctx, r.PathValue("id")); err != nil {
+	if err := h.meta.DeleteDashboard(ctx, d.ID); err != nil {
 		h.adminFail(w, err)
 		return
 	}
 	w.WriteHeader(http.StatusNoContent)
 }
 
-// ---- cohorts ----
+// ---- cohorts (viewers read, editors change) ----
 
 type cohortBody struct {
 	Name       string           `json:"name"`
@@ -226,9 +356,13 @@ func (b *cohortBody) parse(w http.ResponseWriter, r *http.Request, create bool) 
 }
 
 func (h *Handler) handleListCohorts(w http.ResponseWriter, r *http.Request) {
+	id := r.PathValue("id")
+	if _, ok := h.can(w, r, id, meta.ProjectViewer); !ok {
+		return
+	}
 	ctx, cancel := h.adminCtx(r)
 	defer cancel()
-	cs, err := h.meta.Cohorts(ctx, r.PathValue("id"))
+	cs, err := h.meta.Cohorts(ctx, id)
 	if err != nil {
 		h.adminFail(w, err)
 		return
@@ -237,6 +371,10 @@ func (h *Handler) handleListCohorts(w http.ResponseWriter, r *http.Request) {
 }
 
 func (h *Handler) handleCreateCohort(w http.ResponseWriter, r *http.Request) {
+	id := r.PathValue("id")
+	if _, ok := h.can(w, r, id, meta.ProjectEditor); !ok {
+		return
+	}
 	var b cohortBody
 	def, ok := b.parse(w, r, true)
 	if !ok {
@@ -244,16 +382,36 @@ func (h *Handler) handleCreateCohort(w http.ResponseWriter, r *http.Request) {
 	}
 	ctx, cancel := h.adminCtx(r)
 	defer cancel()
-	c, err := h.meta.CreateCohort(ctx, r.PathValue("id"), b.Name, def)
+	c, err := h.meta.CreateCohort(ctx, id, b.Name, def)
 	if err != nil {
 		h.adminFail(w, err)
 		return
 	}
+	w.Header().Set("Content-Type", "application/json")
 	w.WriteHeader(http.StatusCreated)
-	writeJSON(w, c)
+	_ = json.NewEncoder(w).Encode(c)
+}
+
+func (h *Handler) cohortFor(w http.ResponseWriter, r *http.Request) (meta.Cohort, bool) {
+	if !h.usersOnly(w, r) {
+		return meta.Cohort{}, false
+	}
+	ctx, cancel := h.adminCtx(r)
+	defer cancel()
+	c, err := h.meta.Cohort(ctx, "", r.PathValue("id"))
+	if err != nil {
+		h.adminFail(w, err)
+		return c, false
+	}
+	_, ok := h.can(w, r, c.ProjectID, meta.ProjectEditor)
+	return c, ok
 }
 
 func (h *Handler) handleUpdateCohort(w http.ResponseWriter, r *http.Request) {
+	c, ok := h.cohortFor(w, r)
+	if !ok {
+		return
+	}
 	var b cohortBody
 	def, ok := b.parse(w, r, false)
 	if !ok {
@@ -261,38 +419,31 @@ func (h *Handler) handleUpdateCohort(w http.ResponseWriter, r *http.Request) {
 	}
 	ctx, cancel := h.adminCtx(r)
 	defer cancel()
-	c, err := h.meta.UpdateCohort(ctx, r.PathValue("id"), b.Name, def)
+	nc, err := h.meta.UpdateCohort(ctx, c.ID, b.Name, def)
 	if err != nil {
 		h.adminFail(w, err)
 		return
 	}
-	writeJSON(w, c)
+	writeJSON(w, nc)
 }
 
 func (h *Handler) handleDeleteCohort(w http.ResponseWriter, r *http.Request) {
+	c, ok := h.cohortFor(w, r)
+	if !ok {
+		return
+	}
 	ctx, cancel := h.adminCtx(r)
 	defer cancel()
-	if err := h.meta.DeleteCohort(ctx, r.PathValue("id")); err != nil {
+	if err := h.meta.DeleteCohort(ctx, c.ID); err != nil {
 		h.adminFail(w, err)
 		return
 	}
 	w.WriteHeader(http.StatusNoContent)
 }
 
-// ---- projects and the built-in demo ----
+// ---- the built-in demo (owners and admins) ----
 
-func (h *Handler) handleDeleteProject(w http.ResponseWriter, r *http.Request) {
-	// Deleting events is a ClickHouse mutation and can take a while on big projects.
-	ctx, cancel := context.WithTimeout(r.Context(), 2*time.Minute)
-	defer cancel()
-	if err := h.meta.DeleteProject(ctx, r.PathValue("id")); err != nil {
-		h.adminFail(w, err)
-		return
-	}
-	w.WriteHeader(http.StatusNoContent)
-}
-
-func (h *Handler) handleDemoStatus(w http.ResponseWriter, _ *http.Request) {
+func (h *Handler) handleDemoStatus(w http.ResponseWriter, _ *http.Request, _ *principal) {
 	if h.seeder == nil {
 		http.Error(w, "demo seeding is not available", http.StatusNotFound)
 		return
@@ -301,7 +452,7 @@ func (h *Handler) handleDemoStatus(w http.ResponseWriter, _ *http.Request) {
 }
 
 // handleDemoCreate (re)builds the Demo project in the background; poll GET /v1/admin/demo for progress.
-func (h *Handler) handleDemoCreate(w http.ResponseWriter, r *http.Request) {
+func (h *Handler) handleDemoCreate(w http.ResponseWriter, r *http.Request, p *principal) {
 	if h.seeder == nil {
 		http.Error(w, "demo seeding is not available", http.StatusNotFound)
 		return
@@ -320,6 +471,8 @@ func (h *Handler) handleDemoCreate(w http.ResponseWriter, r *http.Request) {
 		http.Error(w, "the demo is already being built", http.StatusConflict)
 		return
 	}
+	h.audit(r.Context(), p, "demo.rebuilt", demo.ProjectID, map[string]any{"days": body.Days})
+	w.Header().Set("Content-Type", "application/json")
 	w.WriteHeader(http.StatusAccepted)
-	writeJSON(w, map[string]any{"project_id": demo.ProjectID, "status": h.seeder.Status()})
+	_ = json.NewEncoder(w).Encode(map[string]any{"project_id": demo.ProjectID, "status": h.seeder.Status()})
 }

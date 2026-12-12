@@ -15,9 +15,16 @@ type Config struct {
 	// ReadKeys maps read key → project id. Nil when QUERY_READ_KEYS is unset (dev mode).
 	ReadKeys    map[string]string
 	CORSOrigins []string
-	// AdminPassword protects the dashboard login. AdminSecret optionally overrides the token signing secret.
+	// PostgresURL is the app database (users, projects, keys, dashboards, cohorts).
+	PostgresURL string
+	// AdminPassword is the setup code that unlocks creating the first owner account. With AdminEmail also set,
+	// that owner is created automatically on first start (for unattended installs).
 	AdminPassword string
-	AdminSecret   string
+	AdminEmail    string
+	// AdminSecret signs the demo's read-only tokens (derived from AdminPassword when empty).
+	AdminSecret string
+	// CookieSecure: "" = Secure flag on HTTPS only, "1" = always, "0" = never.
+	CookieSecure string
 	// DemoProject, when set, enables the public read-only demo ("View live demo" on the login page) for that project id.
 	DemoProject string
 }
@@ -30,7 +37,10 @@ func Load() (Config, error) {
 		ClickHouseUser:     getenv("CLICKHOUSE_USER", "default"),
 		ClickHousePassword: getenv("CLICKHOUSE_PASSWORD", "dev"),
 		CORSOrigins:        splitList(getenv("QUERY_CORS_ORIGINS", "*")),
+		PostgresURL:        getenv("POSTGRES_URL", "postgres://infooverload:dev@localhost:5433/infooverload?sslmode=disable"),
 		AdminPassword:      os.Getenv("ADMIN_PASSWORD"),
+		AdminEmail:         strings.TrimSpace(os.Getenv("ADMIN_EMAIL")),
+		CookieSecure:       strings.TrimSpace(os.Getenv("COOKIE_SECURE")),
 		AdminSecret:        os.Getenv("ADMIN_SECRET"),
 		DemoProject:        strings.TrimSpace(os.Getenv("DEMO_PROJECT_ID")),
 	}

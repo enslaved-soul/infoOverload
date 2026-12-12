@@ -3,16 +3,18 @@
 Self-hosted product analytics (Mixpanel-style). Send events from your app with an SDK, then explore them in a dashboard: trends, funnels, retention, saved dashboards.
 
 ```
- SDK ──► nginx :8082 ──► ingest-api (xN) ──► Redpanda ──► worker (xN) ──► ClickHouse
-                                                                              ▲
-                          Dashboard :3000 ──► query API :8083 ────────────────┘
+ SDK ──► nginx :8082 ──► ingest-api (xN) ──► Redpanda ──► worker (xN) ──► ClickHouse (events)
+                              │ write keys                                    ▲
+                              ▼                                               │
+                          Postgres (accounts, projects, keys, dashboards) ◄── query API :8083 ◄── Dashboard :3000
 ```
 
 | Service | Dir | Role |
 |---|---|---|
 | `ingest-api` | `ingestor/` | Validates the write key, stamps `project_id`, publishes to Redpanda. Stateless, scale it out. |
 | `worker` | `ingestor/cmd/worker` | Consumer group: batches events (1000 / 5s), inserts into ClickHouse, then commits offsets. |
-| `query` | `querying-engine/` | Query API (`/v1/query`), plus admin API for projects, keys and saved dashboards. |
+| `query` | `querying-engine/` | Query API (`/v1/query`), sign-in, and the API for accounts, projects, keys, dashboards and cohorts. |
+| `postgres` | | App data: users, sessions, roles, invites, audit log, projects, API keys, dashboards, cohorts. Events never go here. |
 | `dashboard` | `dashboard/` | React SPA (served by nginx, which proxies `/api` to `query`). |
 | Web SDK | `sdk-web/` | Browser SDK: `init`, `track`, `page`, `identify`, `reset`. |
 | React Native SDK | `sdk-react-native/` | iOS + Android: adds `screen`, app lifecycle events, offline queue ([docs](sdk-react-native/README.md)). |
@@ -37,7 +39,7 @@ docker compose up -d --build
 docker compose up -d --scale ingest-api=2 --scale worker=2
 ```
 
-1. Open <http://localhost:3000> and sign in with `ADMIN_PASSWORD` (default `admin` — **change it**: `ADMIN_PASSWORD=... docker compose up -d`).
+1. Open <http://localhost:3000> and create the owner account. The setup code it asks for is `ADMIN_PASSWORD` (default `admin` locally; **change it** for anything shared: `ADMIN_PASSWORD=... docker compose up -d`). Then invite the rest of the team from **Team**.
 2. **Settings → API keys** has the write key for the SDK. A `Default` project and keys are created on first start.
 3. Send events with the SDK (`endpoint` = the nginx gateway, `http://<host>:8082`):
    ```ts
@@ -56,7 +58,7 @@ docker compose up -d --scale ingest-api=2 --scale worker=2
 
 ## Query API
 
-`POST /v1/query` with either `X-Read-Key: rk_...` or the dashboard's admin token + `X-Project-Id`. `from`/`to` are RFC 3339 or `YYYY-MM-DD` (UTC). Five report types:
+`POST /v1/query` with `X-Read-Key: rk_...` (scripts), or from the dashboard with its session cookie + `X-Project-Id`. `from`/`to` are RFC 3339 or `YYYY-MM-DD` (UTC). Five report types:
 
 ```jsonc
 // Trends: up to 5 metrics (A..E), an optional formula over them, a breakdown and a previous-period comparison.
@@ -105,14 +107,39 @@ The dashboard's **Overview** page is a starter board built on these: active-user
 
 Helper endpoints: `GET /v1/meta/events`, `/v1/meta/properties?event=`, `/v1/meta/values?event=&field=`, and `GET /v1/meta/schema?days=30` (per-event counts, users, first/last seen, platforms, and property types/coverage/examples; properties are sampled from each event's latest 1000 occurrences).
 
-Tests: unit tests run with `go test ./...`; the query engine also has integration tests that load hand-built people into a real ClickHouse and check every KPI against numbers worked out by hand (`CLICKHOUSE_ADDR=localhost:9001 CLICKHOUSE_PASSWORD=dev go test -tags integration ./internal/query/` with the dev stack running).
+Tests: unit tests run with `go test ./...`; the query engine also has integration tests that load hand-built people into a real ClickHouse and check every KPI against numbers worked out by hand (`CLICKHOUSE_ADDR=localhost:9001 CLICKHOUSE_PASSWORD=dev go test -tags integration ./internal/query/` with the dev stack running), and the account store has integration tests against a throwaway Postgres database (`go test -tags integration ./internal/meta/`).
+
+## Accounts and roles
+
+People sign in with an email and password. The first account (the owner) is created in the dashboard with the setup code, `ADMIN_PASSWORD`; set `ADMIN_EMAIL` as well to create it at start instead. After that, owners and admins invite people from **Team**: an invite is a one-time link (7 days) the inviter passes on, and the invited person chooses their own password. There is no email sending.
+
+| Role | Can |
+|---|---|
+| Owner | Everything, in every project, including managing other owners. There is always at least one. |
+| Admin | Everything in every project, and the team, except changing owners. |
+| Member | Only the projects they are added to, with a role in each: |
+| · project viewer | Read reports, dashboards, cohorts and people |
+| · project editor | Also save and change dashboards and cohorts |
+| · project admin | Also manage the project's API keys and rename it |
+
+How it is protected:
+- Passwords are hashed with argon2id (19 MiB, 2 passes). Sign-in answers in the same time whether or not the email exists, waits after a wrong password, and nginx allows 10 attempts per minute per IP.
+- A session is a random token in an `HttpOnly`, `SameSite=Lax` cookie (`Secure` on HTTPS); only its SHA-256 is stored, so the database holds nothing usable. Sessions last 14 days and can be ended: sign out, **Sign out everywhere**, a password change or reset, or an admin disabling the account all take effect immediately.
+- Every state-changing request from the dashboard must carry `X-Requested-With` (CSRF protection); read-key scripts are unaffected.
+- Forgotten passwords: an admin creates a one-time reset link (24 hours) from **Team**; using it signs out the person's other sessions.
+- **Team** shows an activity log: sign-ins and failed attempts, invites, role and access changes, key and project changes.
+- The public demo is a separate, signed, read-only pass for one project (below); it can never act as an account.
 
 ## Configuration
 
 | Env | Service | Default | |
 |---|---|---|---|
-| `ADMIN_PASSWORD` | query | `admin` (compose) | Dashboard login. If unset outside compose, a random one is logged at startup. |
-| `ADMIN_SECRET` | query | derived from password | Token signing secret. |
+| `ADMIN_PASSWORD` | query | `admin` (compose) | Setup code for creating the owner account. If unset outside compose, a random one is logged at startup. |
+| `ADMIN_EMAIL` | query | – | Creates the owner at start (first password = `ADMIN_PASSWORD`) instead of the setup screen. |
+| `ADMIN_SECRET` | query | derived from `ADMIN_PASSWORD` | Signs the public demo's read-only passes. |
+| `POSTGRES_URL` | query, ingest-api | the compose `postgres` service | App data and write keys. Migrations run when the query service starts. |
+| `POSTGRES_PASSWORD` | compose | `dev` | |
+| `COOKIE_SECURE` | query | auto (HTTPS) | `1` always sets the `Secure` flag (the prod stack does), `0` never. |
 | `RATE_LIMIT_*`, `TRUSTED_PROXIES` | nginx | see above | Gateway rate limits. |
 | `QUERY_READ_KEYS` / `INGESTOR_WRITE_KEYS` | query / ingest-api | – | Optional static `key:project_id,…` lists, in addition to keys created in the dashboard. |
 | `KAFKA_PARTITIONS` | compose | 6 | Partitions of the `events` topic (max parallel workers). |
@@ -142,20 +169,20 @@ TLS is on when `deploy/certs/fullchain.pem` and `privkey.pem` exist (TLS 1.2/1.3
 docker compose up -d --force-recreate nginx dashboard
 ```
 
-For production use the prod stack below, which publishes only the HTTPS ports. The dashboard sends the admin password, so don't expose `:3000` publicly without TLS.
+For production use the prod stack below, which publishes only the HTTPS ports. Passwords travel to the dashboard on sign-in, so don't expose `:3000` publicly without TLS.
 
 ## Production deployment (single host)
 
 `docker-compose.prod.yml` is the same stack hardened for a real server. Compared with the dev compose file:
 
-- `CLICKHOUSE_PASSWORD`, `ADMIN_PASSWORD` and `ADMIN_SECRET` are **required**; there are no `dev`/`admin` defaults.
+- `CLICKHOUSE_PASSWORD`, `POSTGRES_PASSWORD`, `ADMIN_PASSWORD` and `ADMIN_SECRET` are **required**; there are no `dev`/`admin` defaults.
 - Only the two HTTPS ports are published. ClickHouse, Redpanda and the query API stay on the internal network (the dashboard reaches the query API through its `/api` proxy).
 - TLS is mandatory: the gateway and dashboard refuse to start without `fullchain.pem` and `privkey.pem`.
 - Redpanda runs in production mode (the dev stack's `dev-container` mode skips fsync, which is wrong for the durable queue).
 - Logs are rotated; replica counts and capacity come from env.
 
 ```sh
-./deploy/gen-env.sh                                   # writes .env.prod with random secrets, prints the admin password
+./deploy/gen-env.sh                                   # writes .env.prod with random secrets, prints the setup code
 cp /path/to/fullchain.pem /path/to/privkey.pem deploy/certs/   # or set CERTS_DIR in .env.prod
 docker compose --env-file .env.prod -f docker-compose.prod.yml up -d --build
 docker compose --env-file .env.prod -f docker-compose.prod.yml logs query | grep key   # default write/read keys, first start only
@@ -167,7 +194,7 @@ Both services share port 443 and are told apart by hostname: the SDKs send event
 
 | Env | Default | |
 |---|---|---|
-| `CLICKHOUSE_PASSWORD`, `ADMIN_PASSWORD`, `ADMIN_SECRET` | – (required) | Generated by `deploy/gen-env.sh`. |
+| `CLICKHOUSE_PASSWORD`, `POSTGRES_PASSWORD`, `ADMIN_PASSWORD`, `ADMIN_SECRET` | – (required) | Generated by `deploy/gen-env.sh`. `ADMIN_PASSWORD` is the setup code for the owner account. |
 | `DASHBOARD_HOST` | – (required) | Hostname the dashboard is served on. It needs its own DNS record and must be covered by the certificate. |
 | `GATEWAY_PORT`, `GATEWAY_BIND` | 443, `0.0.0.0` | Published HTTPS port and interface. Use `127.0.0.1` behind another reverse proxy on the same host. |
 | `DEMO_PROJECT_ID` | empty | Enables the public read-only demo for that project (see below). |
@@ -182,13 +209,13 @@ Operating notes:
 
 - Renew certificates by replacing the files and running `docker compose ... exec nginx nginx -s reload` (and the same for `dashboard`).
 - Back up the `clickhouse-data` volume. Redpanda is only a buffer: an event is safe once a worker has inserted it.
-- Changing `CLICKHOUSE_PASSWORD` after the first start also needs `ALTER USER` inside ClickHouse; changing `ADMIN_SECRET` logs everyone out.
+- Changing `CLICKHOUSE_PASSWORD` after the first start also needs `ALTER USER` inside ClickHouse; changing `ADMIN_SECRET` ends current demo visits (accounts are not affected).
 - This is still one node of ClickHouse and one of Redpanda (replication factor 1). A host failure means downtime until it is restored, not a replicated cluster.
 - The query API is not published. To use it from another service, call it through the dashboard host (`https://app.example.com/api/v1/query`) with a read key.
 
 ### Public read-only demo
 
-Set `DEMO_PROJECT_ID` to a project id and the login page gets an **Explore the live demo** button. Visitors need no password and get a 4-hour, view-only session pinned to that one project: they can build trends, funnels and retention reports and browse events, but cannot see other projects or API keys, create or delete anything, or save dashboards. This is enforced on the server (viewer tokens are signed, project-bound and rejected by every admin endpoint), not just hidden in the UI. The dashboard's API is rate limited to 10 requests/s per client IP.
+Set `DEMO_PROJECT_ID` to a project id and the login page gets an **Explore the live demo** button. Visitors need no password and get a 4-hour, view-only session pinned to that one project: they can build trends, funnels and retention reports and browse events, but cannot see other projects or API keys, create or delete anything, or save dashboards. This is enforced on the server (the demo pass is a signed, project-bound, read-only cookie that every write and admin endpoint refuses), not just hidden in the UI. The dashboard's API is rate limited to 10 requests/s per client IP.
 
 ### Demo project
 
@@ -220,7 +247,9 @@ npm publish -w @infooverload/react-native
 
 ## Known limits
 
-- One admin password (no per-user accounts). Read keys are stored in plaintext in ClickHouse.
+- API keys are stored as they are (not hashed) in Postgres, so they can be shown again in Settings; treat database backups as secrets.
+- No email sending: invites and password resets are links an admin passes on. No single sign-on or two-factor sign-in yet.
+- Upgrading from a version without Postgres: on first start the query service copies projects, keys, dashboards and cohorts from ClickHouse into Postgres, checks the counts, then drops the old ClickHouse tables.
 - Existing ClickHouse parts predate the `event_id` index (new inserts are indexed); dedup is still correct, just slower on old data. Run `ALTER TABLE events MATERIALIZE INDEX idx_event_id` to backfill.
 - Properties are JSON text in one column; very property-heavy queries will be slower than typed columns.
 - Identity stitching maps each anonymous id to the user it was most recently identified as; a shared device that two people sign in on is attributed to the later one. Merging two different user ids into one person is not supported.
