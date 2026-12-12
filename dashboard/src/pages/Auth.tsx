@@ -53,13 +53,16 @@ export function Login({ onSignedIn }: { onSignedIn: () => void }) {
   const [email, setEmail] = useState("");
   const [pw, setPw] = useState("");
   const [showForm, setShowForm] = useState(false);
+  const [setup, setSetup] = useState(false);
   useEffect(() => {
     api.authConfig().then((c) => { setCfg(c); setShowForm(!c.demo); }).catch(() => { setCfg({ demo: false, setup_required: false }); setShowForm(true); });
   }, []);
   const signIn = useSubmit(async () => { await api.login(email.trim(), pw); onSignedIn(); });
   const demo = useSubmit(async () => { await api.demoLogin(); onSignedIn(); });
 
-  if (cfg?.setup_required) return <Setup onDone={onSignedIn} />;
+  // A fresh install goes straight to creating the owner, unless the public demo is on: then visitors still get the
+  // demo button, and whoever runs the server opens setup from the link below it.
+  if (cfg?.setup_required && (setup || !cfg.demo)) return <Setup onDone={onSignedIn} onBack={cfg.demo ? () => setSetup(false) : undefined} />;
   return (
     <Shell foot={cfg?.demo && <p className="login-foot"><a href="https://infooverload.in/">What is infoOverload?</a> · <a href="https://github.com/enslaved-soul/infoOverload">Source on GitHub</a></p>}>
       <p className="small muted" style={{ margin: "0 0 16px" }}>Self-hosted product analytics: event trends, funnels and retention.</p>
@@ -70,7 +73,12 @@ export function Login({ onSignedIn }: { onSignedIn: () => void }) {
           {demo.err && <p className="error small" style={{ marginTop: 8 }}>{demo.err}</p>}
         </>
       )}
-      {cfg?.demo && !showForm && <button className="btn ghost small" style={{ marginTop: 16 }} onClick={() => setShowForm(true)}>Team sign in</button>}
+      {cfg?.demo && !showForm && (
+        <div className="row wrap" style={{ marginTop: 16 }}>
+          <button className="btn ghost small" onClick={() => setShowForm(true)}>Team sign in</button>
+          {cfg.setup_required && <button className="btn ghost small" onClick={() => setSetup(true)}>Set up this server</button>}
+        </div>
+      )}
       {showForm && (
         <form onSubmit={signIn.submit} style={{ marginTop: cfg?.demo ? 16 : 0, paddingTop: cfg?.demo ? 16 : 0, borderTop: cfg?.demo ? "1px solid var(--border)" : undefined }}>
           <div className="field">
@@ -88,7 +96,7 @@ export function Login({ onSignedIn }: { onSignedIn: () => void }) {
 }
 
 /** First run: whoever runs the server creates the owner account, proving it with the setup code (ADMIN_PASSWORD). */
-function Setup({ onDone }: { onDone: () => void }) {
+function Setup({ onDone, onBack }: { onDone: () => void; onBack?: () => void }) {
   const [code, setCode] = useState("");
   const [name, setName] = useState("");
   const [email, setEmail] = useState("");
@@ -111,6 +119,7 @@ function Setup({ onDone }: { onDone: () => void }) {
         <PasswordField id="pw" label="Password" value={pw} onChange={setPw} />
         <button className="btn primary" style={{ width: "100%" }} disabled={s.busy}>Create account</button>
         {s.err && <p className="error small" style={{ marginTop: 12 }}>{s.err}</p>}
+        {onBack && <button type="button" className="btn ghost small" style={{ marginTop: 12 }} onClick={onBack}>← Back</button>}
       </form>
     </Shell>
   );
