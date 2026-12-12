@@ -4,10 +4,10 @@ import type { Report } from "../types";
 
 export interface ReportState<T = unknown> { loading: boolean; error: string | null; data: T | null }
 
-/** Runs a report against the project; re-runs whenever the report's JSON changes. */
+/** Runs a report against the project; re-runs whenever the query changes (not when only its colours do). */
 export function useReport<T>(project: string, report: Report, run: number = 0): ReportState<T> {
   const [state, setState] = useState<ReportState<T>>({ loading: false, error: null, data: null });
-  const key = JSON.stringify(report);
+  const key = JSON.stringify({ ...report, colors: undefined });
   useEffect(() => {
     if (!isRunnable(report)) { setState({ loading: false, error: null, data: null }); return; }
     let live = true;

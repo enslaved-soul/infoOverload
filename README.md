@@ -18,6 +18,17 @@ Self-hosted product analytics (Mixpanel-style). Send events from your app with a
 | React Native SDK | `sdk-react-native/` | iOS + Android: adds `screen`, app lifecycle events, offline queue ([docs](sdk-react-native/README.md)). |
 | SDK core | `sdk-core/` | Shared queue / retry / session / client logic, bundled into both SDKs (not published on its own). |
 
+## Performance
+
+Measured with k6 against the live deployment: one AWS t3.medium (2 vCPU, 4 GB) running every component. Full results and scripts are in [load-testing/](load-testing/README.md).
+
+- **~20,000 events/s** with the SDKs' default batching (up to 20 events per request), p95 56 ms. Peak about 23,000 events/s.
+- **~10,000 people active at the same moment.** The SDK sends at most one request every 5 seconds per active user, and the server handles about 2,000 requests/s (p95 72 ms), so request rate, not event volume, is the real limit. As a rough rule, that fits an app with 100,000 to 1 million daily active users.
+- **Zero loss:** 5,728,734 events accepted and 5,728,734 stored, including runs past capacity. Overload slows the server and turns some requests away (the SDKs retry); accepted events are never dropped.
+- **Reads under load:** dashboard queries kept working during full ingestion. Report p95 over 357,000 events: trends 87–161 ms, funnel 226 ms, retention 559 ms.
+
+The limit is CPU. These were runs of a few minutes; for sustained traffic at this rate, disk size becomes the next limit.
+
 ## Run it
 
 ```sh

@@ -1,7 +1,8 @@
-import { useCallback, useEffect, useState } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
 import { api } from "../api";
 import { ReportView } from "../components/ReportView";
-import { normalizeReport, type Dashboard, type Report } from "../types";
+import { normalizeReport, withColor, type Dashboard, type Report } from "../types";
+import type { OnColor } from "../theme";
 
 export function Dashboards({ project, openInInsights, readOnly = false }: { project: string; openInInsights: (r: Report) => void; readOnly?: boolean }) {
   const [list, setList] = useState<Dashboard[] | null>(null);
@@ -37,6 +38,22 @@ export function Dashboards({ project, openInInsights, readOnly = false }: { proj
   };
   const removeItem = (id: string) => dash && mutate(() => api.saveDashboard(dash.id, { items: dash.items.filter((i) => i.id !== id) }));
 
+  // Colour picks apply at once; for admins they are saved shortly after the last change (the custom picker fires
+  // continuously while dragging). Demo viewers can recolour too, but nothing is saved.
+  const listRef = useRef(list);
+  listRef.current = list;
+  const saveTimer = useRef<ReturnType<typeof setTimeout>>(undefined);
+  useEffect(() => () => clearTimeout(saveTimer.current), []);
+  const recolor = (dashId: string, itemId: string): OnColor => (key, color) => {
+    setList((ls) => ls?.map((d) => d.id !== dashId ? d : { ...d, items: d.items.map((i) => (i.id === itemId ? { ...i, report: withColor(i.report, key, color) } : i)) }) ?? ls);
+    if (readOnly) return;
+    clearTimeout(saveTimer.current);
+    saveTimer.current = setTimeout(() => {
+      const d = listRef.current?.find((x) => x.id === dashId);
+      if (d) api.saveDashboard(d.id, { items: d.items }).catch((e: Error) => setErr(e.message));
+    }, 600);
+  };
+
   return (
     <>
       <div className="page-head">
@@ -67,7 +84,7 @@ export function Dashboards({ project, openInInsights, readOnly = false }: { proj
                   {!readOnly && <button className="btn ghost small danger" aria-label={`Remove ${item.title}`} onClick={() => removeItem(item.id)}>✕</button>}
                 </div>
               </div>
-              <ReportView project={project} report={item.report} run={run} compact={item.report.type === "trends"} />
+              <ReportView project={project} report={item.report} run={run} compact={item.report.type === "trends"} onColor={recolor(dash.id, item.id)} />
             </div>
           ))}
         </div>

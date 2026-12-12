@@ -2,7 +2,7 @@ import { useEffect, useState } from "react";
 import { api } from "../api";
 import { Builder } from "../components/Builder";
 import { ReportView, reportTitle } from "../components/ReportView";
-import type { Dashboard, Report } from "../types";
+import { withColor, type Dashboard, type Report } from "../types";
 
 function SaveModal({ project, report, onClose, onSaved }: { project: string; report: Report; onClose: () => void; onSaved: (msg: string) => void }) {
   const [dashboards, setDashboards] = useState<Dashboard[] | null>(null);
@@ -68,8 +68,8 @@ export function Insights({ project, report, setReport, toast, readOnly = false }
       </div>
       <div className="builder">
         <Builder project={project} report={report} onChange={setReport} />
-        <div className="card" style={{ minHeight: 420 }}>
-          <ReportView project={project} report={report} run={run} />
+        <div className="card report-pane">
+          <ReportView project={project} report={report} run={run} onColor={(k, c) => setReport(withColor(report, k, c))} />
         </div>
       </div>
       {saving && <SaveModal project={project} report={report} onClose={() => setSaving(false)} onSaved={(m) => { setSaving(false); toast(m); }} />}

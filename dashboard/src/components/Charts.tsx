@@ -1,7 +1,8 @@
 import { useMemo, useState } from "react";
 import { Bar, BarChart, CartesianGrid, Line, LineChart, ResponsiveContainer, Tooltip, XAxis, YAxis } from "recharts";
 import type { ActiveResult, ActiveSummary, FunnelResult, FunnelStep, Granularity, RetentionCohort, Series, TrendsResult } from "../types";
-import { FUNNEL_DARK, FUNNEL_LIGHT, useDark, useSeriesColors } from "../theme";
+import { FUNNEL_SLOT, RETENTION_SLOT, inkOn, mixWithSurface, useColorFor, useDark, type ColorMap, type OnColor } from "../theme";
+import { ColorPick } from "./ColorPick";
 
 /** Integers with separators; fractions with up to 2 decimals (averages, ratios, formulas). */
 export const fmt = (n: number) => (Number.isInteger(n) ? n.toLocaleString() : n.toLocaleString(undefined, { maximumFractionDigits: 2 }));
@@ -26,10 +27,10 @@ export function Delta({ now, prev, invert = false }: { now: number; prev?: numbe
   return <span className={`delta ${cls}`} title={`previous period: ${fmt(prev)}`}>{change > 0 ? "▲" : change < 0 ? "▼" : "■"} {Math.abs(change * 100).toFixed(1)}%</span>;
 }
 
-export function Tile({ label, value, prev, hint, format = fmt }: { label: string; value: number; prev?: number | null; hint?: string; format?: (n: number) => string }) {
+export function Tile({ label, value, prev, hint, format = fmt, color }: { label: string; value: number; prev?: number | null; hint?: string; format?: (n: number) => string; color?: string }) {
   return (
     <div className="tile">
-      <div className="tile-label" title={hint ?? label}>{label}</div>
+      <div className="tile-label" title={hint ?? label}>{color && <i className="dot" style={{ background: color }} />}{label}</div>
       <div className="tile-value">{format(value)}</div>
       <Delta now={value} prev={prev} />
     </div>
@@ -55,8 +56,23 @@ function Tip({ active, label, payload }: TipProps) {
 
 const PREV = " (previous)";
 
-export function TrendChart({ data, granularity, compact }: { data: TrendsResult; granularity: Granularity; compact?: boolean }) {
-  const colors = useSeriesColors();
+/** Which colour a trends series keeps: metrics by letter, breakdown values by name (so colour follows the value). */
+export const seriesColorKey = (s: Series) => (s.group ? s.name : s.key);
+
+/** One legend entry; with `onColor` its swatch opens the colour picker. */
+function Key({ name, k, color, colors, onColor, children }: { name: string; k: string; color: string; colors?: ColorMap; onColor?: OnColor; children?: React.ReactNode }) {
+  return (
+    <li>
+      {onColor ? <ColorPick label={name} value={colors?.[k]} current={color} onPick={(c) => onColor(k, c)} /> : <i style={{ background: color }} />}
+      {children ?? name}
+    </li>
+  );
+}
+
+interface Paint { colors?: ColorMap; onColor?: OnColor }
+
+export function TrendChart({ data, granularity, compact, colors: picks, onColor }: { data: TrendsResult; granularity: Granularity; compact?: boolean } & Paint) {
+  const colorFor = useColorFor(picks);
   const [view, setView] = useState<"line" | "bar" | "table">("line");
 
   // With a formula, the formula is the answer: chart it alone; the metrics behind it stay in the tiles.
@@ -66,6 +82,8 @@ export function TrendChart({ data, granularity, compact }: { data: TrendsResult;
   const hidden = charted.length - series.length + (data.truncated ? 1 : 0);
   const withPrev = series.length <= 3 && series.some((s) => s.prev_points);
   const names = series.map((s) => s.name || "Events");
+  const colors = series.map((s, i) => colorFor(seriesColorKey(s), i));
+  const tileColor = (s: Series) => { const i = series.indexOf(s); return i >= 0 && series.length > 1 ? colors[i] : undefined; };
 
   const rows = useMemo(
     () => (series[0]?.points ?? []).map((p, i) => {
@@ -87,7 +105,7 @@ export function TrendChart({ data, granularity, compact }: { data: TrendsResult;
     <div>
       {!compact && tiles.length > 0 && (
         <div className="tiles">
-          {tiles.map((s) => <Tile key={s.key + s.name} label={s.key === "formula" ? s.label : `${s.key} · ${s.label}`} value={s.total} prev={s.prev_total} />)}
+          {tiles.map((s) => <Tile key={s.key + s.name} label={s.key === "formula" ? s.label : `${s.key} · ${s.label}`} value={s.total} prev={s.prev_total} color={tileColor(s)} />)}
         </div>
       )}
       {!compact && (
@@ -151,9 +169,9 @@ export function TrendChart({ data, granularity, compact }: { data: TrendsResult;
           </ResponsiveContainer>
         </div>
       )}
-      {(names.length > 1 || withPrev) && view !== "table" && (
+      {(names.length > 1 || withPrev || onColor) && view !== "table" && (
         <ul className="legend">
-          {names.map((n, i) => <li key={n}><i style={{ background: colors[i] }} />{n}</li>)}
+          {names.map((n, i) => <Key key={n} name={n} k={seriesColorKey(series[i])} color={colors[i]} colors={picks} onColor={onColor} />)}
           {withPrev && <li><i className="dashed" />previous period</li>}
           {hidden > 0 && <li>+ more values not shown (top {MAX_SHOWN} by volume)</li>}
         </ul>
@@ -162,17 +180,22 @@ export function TrendChart({ data, granularity, compact }: { data: TrendsResult;
   );
 }
 
-function FunnelBars({ steps, ramp }: { steps: FunnelStep[]; ramp: string[] }) {
+function FunnelBars({ steps, colors: picks, onColor }: { steps: FunnelStep[] } & Paint) {
+  const colorFor = useColorFor(picks);
   return (
     <div className="funnel">
       {steps.map((s, i) => {
         const prev = i > 0 ? steps[i - 1].users : 0;
         const drop = i > 0 && prev > 0 ? 1 - s.users / prev : 0;
+        const k = `step${i + 1}`, color = colorFor(k, FUNNEL_SLOT);
         return (
           <div className="step" key={i}>
-            <div className="name" title={s.event_name}>{i + 1}. {s.event_name}</div>
+            <div className="name" title={s.event_name}>
+              {onColor && <ColorPick label={`step ${i + 1}`} value={picks?.[k]} current={color} onPick={(c) => onColor(k, c)} />}
+              {i + 1}. {s.event_name}
+            </div>
             <div className="bar" title={`${fmt(s.users)} users`}>
-              <div style={{ width: `${Math.max(s.rate * 100, 0.5)}%`, background: ramp[Math.min(i, ramp.length - 1)] }} />
+              <div style={{ width: `${Math.max(s.rate * 100, 0.5)}%`, background: color }} />
             </div>
             <div className="num">
               <b>{fmt(s.users)}</b> <span className="muted">· {pct(s.rate)}</span>
@@ -185,16 +208,14 @@ function FunnelBars({ steps, ramp }: { steps: FunnelStep[]; ramp: string[] }) {
   );
 }
 
-export function FunnelChart({ data }: { data: FunnelResult }) {
-  const dark = useDark();
-  const ramp = dark ? FUNNEL_DARK : FUNNEL_LIGHT;
+export function FunnelChart({ data, colors, onColor }: { data: FunnelResult } & Paint) {
   const steps = data.steps;
   if (steps.every((s) => s.users === 0)) return <div className="empty">No users completed the first step in this range.</div>;
   const overall = steps.length ? steps[steps.length - 1].rate : 0;
   return (
     <div>
       <div className="toolbar"><div><div className="big">{pct(overall)}</div><div className="muted small">overall conversion · {fmt(steps[0].users)} people started</div></div></div>
-      <FunnelBars steps={steps} ramp={ramp} />
+      <FunnelBars steps={steps} colors={colors} onColor={onColor} />
       {data.breakdown && data.breakdown.length > 0 && (
         <div className="scroll-x" style={{ marginTop: 18 }}>
           <table className="data">
@@ -228,8 +249,12 @@ export function ActiveTiles({ s, prev }: { s: ActiveSummary; prev?: ActiveSummar
   );
 }
 
-export function ActiveChart({ data, compact, show = "active" }: { data: ActiveResult; compact?: boolean; show?: "active" | "stickiness" | "new" }) {
-  const colors = useSeriesColors();
+const ACTIVE_SLOTS: Record<string, number> = { DAU: 0, WAU: 1, MAU: 2, Stickiness: 3, "New users": 2 };
+const ACTIVE_NOTES: Record<string, string> = { DAU: " (daily)", WAU: " (rolling 7 days)", MAU: " (rolling 30 days)" };
+
+export function ActiveChart({ data, compact, show = "active", colors: picks, onColor }: { data: ActiveResult; compact?: boolean; show?: "active" | "stickiness" | "new" } & Paint) {
+  const colorFor = useColorFor(picks);
+  const color = (n: string) => colorFor(n, ACTIVE_SLOTS[n]);
   const rows = data.points.map((p) => ({ label: bucketLabel(p.day, "day"), DAU: p.dau, WAU: p.wau, MAU: p.mau, Stickiness: Math.round(p.stickiness * 1000) / 10, "New users": p.new_users }));
   const lines = show === "active" ? ["DAU", "WAU", "MAU"] : show === "stickiness" ? ["Stickiness"] : [];
   return (
@@ -243,7 +268,7 @@ export function ActiveChart({ data, compact, show = "active" }: { data: ActiveRe
               <XAxis dataKey="label" tickLine={false} axisLine={false} tick={{ fill: "var(--text-2)", fontSize: 11 }} minTickGap={24} />
               <YAxis tickLine={false} axisLine={false} tick={{ fill: "var(--text-2)", fontSize: 11 }} allowDecimals={false} />
               <Tooltip content={<Tip />} cursor={{ fill: "var(--surface-2)" }} />
-              <Bar dataKey="New users" fill={colors[2]} radius={[4, 4, 0, 0]} maxBarSize={28} isAnimationActive={false} />
+              <Bar dataKey="New users" fill={color("New users")} radius={[4, 4, 0, 0]} maxBarSize={28} isAnimationActive={false} />
             </BarChart>
           ) : (
             <LineChart data={rows} margin={{ top: 8, right: 8, bottom: 0, left: -8 }}>
@@ -251,22 +276,26 @@ export function ActiveChart({ data, compact, show = "active" }: { data: ActiveRe
               <XAxis dataKey="label" tickLine={false} axisLine={false} tick={{ fill: "var(--text-2)", fontSize: 11 }} minTickGap={24} />
               <YAxis tickLine={false} axisLine={false} tick={{ fill: "var(--text-2)", fontSize: 11 }} unit={show === "stickiness" ? "%" : undefined} />
               <Tooltip content={<Tip />} cursor={{ stroke: "var(--text-3)", strokeDasharray: "3 3" }} />
-              {lines.map((n, i) => (
-                <Line key={n} type="linear" dataKey={n} stroke={colors[show === "stickiness" ? 3 : i]} strokeWidth={2} dot={false}
+              {lines.map((n) => (
+                <Line key={n} type="linear" dataKey={n} stroke={color(n)} strokeWidth={2} dot={false}
                   activeDot={{ r: 5, stroke: "var(--surface)", strokeWidth: 2 }} isAnimationActive={false} />
               ))}
             </LineChart>
           )}
         </ResponsiveContainer>
       </div>
-      {lines.length > 1 && (
-        <ul className="legend">{lines.map((n, i) => <li key={n}><i style={{ background: colors[i] }} />{n}{n === "DAU" ? " (daily)" : n === "WAU" ? " (rolling 7 days)" : " (rolling 30 days)"}</li>)}</ul>
+      {(lines.length > 1 || onColor) && (
+        <ul className="legend">
+          {(show === "new" ? ["New users"] : lines).map((n) => <Key key={n} name={n} k={n} color={color(n)} colors={picks} onColor={onColor}>{n}{ACTIVE_NOTES[n] ?? ""}</Key>)}
+        </ul>
       )}
     </div>
   );
 }
 
-export function RetentionGrid({ cohorts, period }: { cohorts: RetentionCohort[]; period: "day" | "week" | "month" }) {
+export function RetentionGrid({ cohorts, period, colors: picks, onColor }: { cohorts: RetentionCohort[]; period: "day" | "week" | "month" } & Paint) {
+  const dark = useDark();
+  const base = useColorFor(picks)("retention", RETENTION_SLOT);
   if (!cohorts.length) return <div className="empty">No users started a cohort in this range.</div>;
   const n = cohorts[0].retained.length;
   const unit = period[0].toUpperCase() + period.slice(1);
@@ -277,10 +306,17 @@ export function RetentionGrid({ cohorts, period }: { cohorts: RetentionCohort[];
     return size ? kept / size : null;
   });
   const total = cohorts.reduce((a, c) => a + c.size, 0);
-  const cell = (rate: number | null, title: string, key: number) => rate === null
-    ? <td key={key} className="na">–</td>
-    : <td key={key} title={title} style={{ background: `color-mix(in srgb, var(--accent) ${Math.round(rate * 100)}%, var(--surface))`, color: rate > 0.5 ? "#fff" : "var(--text)" }}>{pct(rate, 0)}</td>;
+  const cell = (rate: number | null, title: string, key: number) => {
+    if (rate === null) return <td key={key} className="na">–</td>;
+    const bg = mixWithSurface(base, Math.min(Math.max(rate, 0), 1), dark);
+    return <td key={key} title={title} style={{ background: bg, color: inkOn(bg) }}>{pct(rate, 0)}</td>;
+  };
   return (
+    <div>
+    <div className="ret-scale">
+      {onColor && <ColorPick label="the retention heatmap" value={picks?.retention} current={base} onPick={(c) => onColor("retention", c)} />}
+      <span>0%</span><i style={{ background: `linear-gradient(90deg, ${mixWithSurface(base, 0, dark)}, ${base})` }} /><span>100% retained</span>
+    </div>
     <div className="scroll-x">
       <table className="data ret">
         <thead>
@@ -300,6 +336,7 @@ export function RetentionGrid({ cohorts, period }: { cohorts: RetentionCohort[];
           ))}
         </tbody>
       </table>
+    </div>
     </div>
   );
 }

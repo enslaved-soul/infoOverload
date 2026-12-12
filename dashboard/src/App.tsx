@@ -50,6 +50,7 @@ function Login({ onLogin }: { onLogin: () => void }) {
           </form>
         )}
         {err && <p className="error small" style={{ marginTop: 12 }}>{err}</p>}
+        <p className="desktop-note">Best viewed on a desktop or laptop. It works on a phone, but charts and tables have more room on a bigger screen.</p>
         {demo && <p className="login-foot"><a href="https://infooverload.in/">What is infoOverload?</a> · <a href="https://github.com/enslaved-soul/infoOverload">Source on GitHub</a></p>}
       </div>
     </div>
@@ -58,10 +59,23 @@ function Login({ onLogin }: { onLogin: () => void }) {
 
 const Mark = () => (
   <svg viewBox="0 0 32 32" aria-hidden="true" className="mark">
-    <rect width="32" height="32" rx="8" fill="#257de0" />
-    <path d="M7 22l6-8 5 5 7-10" stroke="#fff" strokeWidth="3" fill="none" strokeLinecap="round" strokeLinejoin="round" />
+    <rect x="4" y="15" width="6.5" height="13" rx="3.25" fill="#00b894"/><rect x="12.75" y="9" width="6.5" height="19" rx="3.25" fill="#f47230"/><rect x="21.5" y="3" width="6.5" height="25" rx="3.25" fill="#257de0"/>
   </svg>
 );
+
+/** Phones only (CSS shows it under 760px); dismissing it is remembered in this browser. */
+function DesktopHint() {
+  const KEY = "io.desktopHintDismissed";
+  const [hidden, setHidden] = useState(() => { try { return localStorage.getItem(KEY) === "1"; } catch { return false; } });
+  if (hidden) return null;
+  const dismiss = () => { setHidden(true); try { localStorage.setItem(KEY, "1"); } catch { /* private mode */ } };
+  return (
+    <div className="desktop-hint" role="note">
+      <span>Best viewed on a desktop. Charts are scaled down here and wide tables scroll sideways.</span>
+      <button className="btn ghost small" aria-label="Dismiss" onClick={dismiss}>✕</button>
+    </div>
+  );
+}
 
 const PAGE_TITLES: Record<string, string> = {
   overview: "Overview", insights: "Insights", events: "Events", cohorts: "Cohorts", dashboards: "Dashboards", settings: "Settings",
@@ -169,6 +183,7 @@ export default function App() {
         <button className="btn ghost side-foot" onClick={logout}>{readOnly ? "Exit demo" : "Sign out"}</button>
       </aside>
       <main className="main">
+        <DesktopHint />
         {readOnly && <div className="demo-banner" role="note"><b>Live demo</b>: read-only, with generated sample data. Build any chart you like; nothing you do here is saved.</div>}
         {loaded && projects.length === 0 && !readOnly ? <NoProjects onCreated={loadProjects} /> : !project ? <div className="empty">Loading projects…</div> : (
           <PageBoundary resetKey={`${page}:${project.id}`}>

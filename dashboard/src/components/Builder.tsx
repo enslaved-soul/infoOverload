@@ -1,6 +1,8 @@
 import { useEffect, useState } from "react";
 import { api } from "../api";
-import { PROPERTY_MEASURES, newMetric, type Cohort, type EventInfo, type Filter, type Measure, type Metric, type Op, type Report, type ReportType } from "../types";
+import { useColorFor } from "../theme";
+import { ColorPick } from "./ColorPick";
+import { PROPERTY_MEASURES, newMetric, withColor, type Cohort, type EventInfo, type Filter, type Measure, type Metric, type Op, type Report, type ReportType } from "../types";
 
 export const COLUMNS = ["platform", "app_version", "os_version", "device_model", "event_type", "user_id"];
 const OPS: [Op, string][] = [
@@ -136,8 +138,10 @@ function BreakdownSelect({ project, event, value, onChange, withEventName }: { p
   );
 }
 
-function MetricCard({ project, events, m, letter, onChange, onRemove }: {
+function MetricCard({ project, events, m, letter, color, onChange, onRemove }: {
   project: string; events: EventInfo[]; m: Metric; letter: string; onChange: (m: Metric) => void; onRemove?: () => void;
+  /** The metric's line colour, with a picker, when the chart draws one line per metric. */
+  color?: { current: string; value?: string; pick: (c: string | null) => void };
 }) {
   const props = useProps(project, m.event);
   const needsProp = PROPERTY_MEASURES.includes(m.measure);
@@ -145,7 +149,11 @@ function MetricCard({ project, events, m, letter, onChange, onRemove }: {
   return (
     <div className="metric">
       <div className="metric-head">
-        <span className="letter" aria-hidden>{letter}</span>
+        {color
+          ? <ColorPick className="letter pick" label={`metric ${letter}`} value={color.value} current={color.current} onPick={color.pick}>
+              <i style={{ background: color.current }} />{letter}
+            </ColorPick>
+          : <span className="letter" aria-hidden>{letter}</span>}
         <div style={{ flex: 1 }}><EventSelect events={events} value={m.event} onChange={(v) => onChange({ ...m, event: v })} allLabel="All events" label={`Metric ${letter} event`} /></div>
         {onRemove && <button className="btn ghost danger" aria-label={`Remove metric ${letter}`} onClick={onRemove}>✕</button>}
       </div>
@@ -177,6 +185,10 @@ export function Builder({ project, report, onChange }: { project: string; report
   const setR = (p: Partial<typeof rt>) => set({ retention: { ...rt, ...p } });
   const setA = (p: Partial<typeof ac>) => set({ active: { ...ac, ...p } });
   const firstEvent = t.series[0]?.event ?? "";
+  const colorFor = useColorFor(report.colors);
+  // One line per metric only without a breakdown or formula; then each metric's letter doubles as its colour picker.
+  const perMetric = !t.group_by && !t.formula.trim();
+  const pick = (k: string) => (c: string | null) => onChange(withColor(report, k, c));
 
   return (
     <div className="card">
@@ -193,6 +205,7 @@ export function Builder({ project, report, onChange }: { project: string; report
             <label>Metrics</label>
             {t.series.map((m, i) => (
               <MetricCard key={i} project={project} events={events} m={m} letter={LETTERS[i]}
+                color={perMetric ? { current: colorFor(LETTERS[i], i), value: report.colors[LETTERS[i]], pick: pick(LETTERS[i]) } : undefined}
                 onChange={(nm) => setT({ series: t.series.map((x, j) => (j === i ? nm : x)) })}
                 onRemove={t.series.length > 1 ? () => setT({ series: t.series.filter((_, j) => j !== i), formula: "" }) : undefined} />
             ))}

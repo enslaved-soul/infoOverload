@@ -1,19 +1,22 @@
 import type { ActiveResult, FunnelResult, Report, RetentionCohort, TrendsResult } from "../types";
+import type { OnColor } from "../theme";
 import { isRunnable } from "../api";
 import { ActiveChart, FunnelChart, RetentionGrid, TrendChart } from "./Charts";
 import { useReport } from "./useReport";
 
-export function ReportView({ project, report, run, compact }: { project: string; report: Report; run?: number; compact?: boolean }) {
+/** Runs and draws a report. With `onColor`, legend swatches open a colour picker that reports each pick. */
+export function ReportView({ project, report, run, compact, onColor }: { project: string; report: Report; run?: number; compact?: boolean; onColor?: OnColor }) {
+  const paint = { colors: report.colors, onColor };
   const s = useReport<unknown>(project, report, run);
   if (!isRunnable(report)) return <div className="empty">{report.type === "funnel" ? "Choose an event for every step." : "Pick a property for the value measure."}</div>;
   if (s.error) return <div className="empty error">{s.error}</div>;
   if (!s.data) return <div className="empty">{s.loading ? "Loading…" : ""}</div>;
   return (
     <div style={{ opacity: s.loading ? 0.55 : 1, transition: "opacity .15s" }}>
-      {report.type === "trends" && <TrendChart data={s.data as TrendsResult} granularity={report.trends.granularity} compact={compact} />}
-      {report.type === "funnel" && <FunnelChart data={s.data as FunnelResult} />}
-      {report.type === "retention" && <RetentionGrid cohorts={s.data as RetentionCohort[]} period={report.retention.period} />}
-      {report.type === "active" && <ActiveChart data={s.data as ActiveResult} compact={compact} />}
+      {report.type === "trends" && <TrendChart data={s.data as TrendsResult} granularity={report.trends.granularity} compact={compact} {...paint} />}
+      {report.type === "funnel" && <FunnelChart data={s.data as FunnelResult} {...paint} />}
+      {report.type === "retention" && <RetentionGrid cohorts={s.data as RetentionCohort[]} period={report.retention.period} {...paint} />}
+      {report.type === "active" && <ActiveChart data={s.data as ActiveResult} compact={compact} {...paint} />}
     </div>
   );
 }

@@ -32,6 +32,8 @@ export interface Report {
   funnel: FunnelSpec;
   retention: RetentionSpec;
   active: ActiveSpec;
+  /** Colours picked for this report's series, keyed by metric letter, breakdown value, funnel step… (display only). */
+  colors: Record<string, string>;
 }
 
 export interface DashboardItem { id: string; title: string; report: Report }
@@ -70,6 +72,7 @@ export const defaultReport = (): Report => ({
   funnel: { steps: ["", ""], window_days: 7, filters: [], group_by: "" },
   retention: { start_event: "", return_event: "", period: "day", periods: 7, mode: "first_time", filters: [] },
   active: { events: [], filters: [], compare: true },
+  colors: {},
 });
 
 /**
@@ -91,7 +94,16 @@ export function normalizeReport(raw: any): Report {
     funnel: { ...d.funnel, ...(raw.funnel ?? {}), filters: raw.funnel?.filters ?? [], group_by: raw.funnel?.group_by ?? "" },
     retention: { ...d.retention, ...(raw.retention ?? {}), filters: raw.retention?.filters ?? [] },
     active: { ...d.active, ...(raw.active ?? {}) },
+    colors: Object.fromEntries(Object.entries(raw.colors && typeof raw.colors === "object" ? raw.colors : {})
+      .filter(([, v]) => typeof v === "string" && /^#[0-9a-f]{6}$/i.test(v))) as Record<string, string>,
   };
+}
+
+/** The report with one series' colour set (or cleared with null). */
+export function withColor(r: Report, key: string, color: string | null): Report {
+  const colors = { ...r.colors };
+  if (color) colors[key] = color; else delete colors[key];
+  return { ...r, colors };
 }
 
 export interface PropertyInfo { key: string; types: string[]; count: number; coverage: number; samples: string[] }
