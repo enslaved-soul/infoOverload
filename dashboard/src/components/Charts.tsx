@@ -20,6 +20,7 @@ const MAX_SHOWN = 8;
 export function bucketLabel(iso: string, g: Granularity | "day" | "week" | "month", long = false): string {
   const d = new Date(iso);
   const o: Intl.DateTimeFormatOptions = { timeZone: "UTC" };
+  if (g === "minute") return d.toLocaleString(undefined, { ...o, month: long ? "short" : undefined, day: long ? "numeric" : undefined, hour: "2-digit", minute: "2-digit", hourCycle: "h23" });
   if (g === "hour") return d.toLocaleString(undefined, { ...o, month: "short", day: "numeric", hour: "numeric" });
   if (g === "month") return d.toLocaleDateString(undefined, { ...o, month: "short", year: long ? "numeric" : undefined });
   return d.toLocaleDateString(undefined, { ...o, month: "short", day: "numeric", year: long ? "numeric" : undefined });
@@ -279,7 +280,7 @@ function FunnelOverTime({ data, color }: { data: FunnelResult; color: string }) 
   const rows = pts.map((p) => ({ label: bucketLabel(p.bucket, g), "Conversion (%)": p.started ? Math.round(p.rate * 1000) / 10 : null, started: p.started, converted: p.converted }));
   return (
     <div style={{ marginTop: 20 }}>
-      <div className="label" style={{ marginBottom: 6 }}>Conversion by {g === "week" ? "week" : "day"} people started</div>
+      <div className="label" style={{ marginBottom: 6 }}>Conversion by the {g} people started</div>
       <div className="chart-wrap sm">
         <ResponsiveContainer width="100%" height="100%">
           <LineChart data={rows} margin={{ top: 8, right: 8, bottom: 0, left: -8 }}>

@@ -61,3 +61,24 @@ func TestBucketsFillRangeWithoutGaps(t *testing.T) {
 		t.Fatalf("expected range-too-large error, got %v", err)
 	}
 }
+
+func TestMinuteBucketsAndPointCap(t *testing.T) {
+	from := time.Date(2026, 12, 12, 0, 0, 30, 0, time.UTC)
+	b, err := buckets(from, from.Add(24*time.Hour), "minute")
+	if err != nil {
+		t.Fatal(err)
+	}
+	// 00:00 through 00:00 the next day: the partial first minute and the last half minute both count.
+	if len(b) != 1441 || !b[0].Equal(from.Truncate(time.Minute)) || !b[1].Equal(b[0].Add(time.Minute)) {
+		t.Fatalf("minute buckets over a day = %d, first %v", len(b), b[0])
+	}
+	if _, err := buckets(from, from.Add(48*time.Hour), "minute"); err == nil {
+		t.Error("two days by the minute is over the point cap and should be refused")
+	}
+	if _, err := buckets(from, from.AddDate(0, 6, 0), "day"); err != nil {
+		t.Errorf("six months by day: %v", err)
+	}
+	if s, _ := bucketSQL("minute"); s != "toStartOfMinute(ts)" {
+		t.Errorf("minute bucket SQL = %q", s)
+	}
+}

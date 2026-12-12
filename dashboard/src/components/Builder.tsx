@@ -2,6 +2,11 @@ import { useEffect, useState } from "react";
 import { api } from "../api";
 import { useColorFor } from "../theme";
 import { ColorPick } from "./ColorPick";
+import { allowedGranularities, granularityFor, GRANULARITIES, type Granularity, type TimeRange } from "../range";
+
+/** The report over a new range, with the trends interval adjusted to suit it. */
+export const withRange = (r: Report, range: TimeRange): Report =>
+  ({ ...r, range, trends: { ...r.trends, granularity: granularityFor(r.trends.granularity, range) } });
 import { PROPERTY_MEASURES, newMetric, withColor, type Cohort, type EventInfo, type Filter, type Measure, type Metric, type Op, type Report, type ReportType } from "../types";
 
 export const COLUMNS = ["platform", "app_version", "os_version", "device_model", "event_type", "user_id"];
@@ -15,7 +20,6 @@ const MEASURES: { group: string; items: [Measure, string][] }[] = [
 ];
 const LETTERS = "ABCDE";
 
-export const PRESETS: [Report["range"], string][] = [["24h", "Last 24 hours"], ["7d", "Last 7 days"], ["14d", "Last 14 days"], ["30d", "Last 30 days"], ["90d", "Last 90 days"]];
 const TYPES: [ReportType, string][] = [["trends", "Trends"], ["funnel", "Funnels"], ["retention", "Retention"], ["flows", "Flows"], ["active", "Active users"]];
 
 /** Event names and saved cohorts for a project, loaded once per builder. */
@@ -251,8 +255,8 @@ export function Builder({ project, report, onChange }: { project: string; report
           <BreakdownSelect project={project} event={firstEvent} value={t.group_by} withEventName onChange={(v) => setT({ group_by: v })} />
           <div className="field">
             <label>Interval</label>
-            <select value={t.granularity} onChange={(e) => setT({ granularity: e.target.value as typeof t.granularity })}>
-              <option value="hour">Hour</option><option value="day">Day</option><option value="week">Week</option><option value="month">Month</option>
+            <select value={t.granularity} onChange={(e) => setT({ granularity: e.target.value as Granularity })}>
+              {GRANULARITIES.map(([g, l]) => <option key={g} value={g} disabled={!allowedGranularities(report.range).includes(g)}>{l}</option>)}
             </select>
           </div>
           <label className="check"><input type="checkbox" checked={t.compare} onChange={(e) => setT({ compare: e.target.checked })} /> Compare to previous period</label>
@@ -386,12 +390,6 @@ export function Builder({ project, report, onChange }: { project: string; report
         </>
       )}
 
-      <div className="field" style={{ marginBottom: 0, marginTop: 14 }}>
-        <label>Date range</label>
-        <select value={report.range} onChange={(e) => set({ range: e.target.value as Report["range"] })}>
-          {PRESETS.map(([k, l]) => <option key={k} value={k}>{l}</option>)}
-        </select>
-      </div>
     </div>
   );
 }

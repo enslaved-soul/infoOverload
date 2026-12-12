@@ -1,18 +1,26 @@
 import { useMemo, useState } from "react";
 import { ActiveChart, ActiveTiles, Delta, RetentionGrid, fmt, pct } from "../components/Charts";
+import { RangePicker } from "../components/RangePicker";
 import { ReportView } from "../components/ReportView";
+import { spanDays } from "../range";
 import { useReport } from "../components/useReport";
 import { defaultReport, newMetric, type ActiveResult, type Preset, type Report, type RetentionCohort, type TrendsResult } from "../types";
 
 // The starter board: the KPIs every product team tracks, built from reports that need no setup (any event counts
 // as activity), so a fresh project shows something useful immediately. Each card opens in Insights to customise.
 function boards(range: Preset) {
+  // Retention needs room to show anything: short ranges look at the last 14 days by day, longer ones by week or month.
+  const days = spanDays(range);
+  const ret = days <= 14 ? { range: "14d", period: "day" as const, periods: 7 }
+    : days <= 45 ? { range, period: "week" as const, periods: 4 }
+    : days <= 120 ? { range, period: "week" as const, periods: 8 }
+    : { range, period: "month" as const, periods: 6 };
   const active: Report = { ...defaultReport(), type: "active", range, active: { events: [], filters: [], compare: true } };
   const topEvents: Report = { ...defaultReport(), type: "trends", range, trends: { ...defaultReport().trends, series: [newMetric()], group_by: "event_name", compare: true } };
   const platforms: Report = { ...defaultReport(), type: "trends", range, trends: { ...defaultReport().trends, series: [{ ...newMetric(), measure: "unique_users" }], group_by: "platform" } };
   const retention: Report = {
-    ...defaultReport(), type: "retention", range: range === "7d" ? "14d" : range,
-    retention: { start_event: "", return_event: "", period: range === "7d" ? "day" : "week", periods: range === "90d" ? 8 : range === "30d" ? 4 : 7, mode: "first_time", filters: [] },
+    ...defaultReport(), type: "retention", range: ret.range,
+    retention: { start_event: "", return_event: "", period: ret.period, periods: ret.periods, mode: "first_time", filters: [] },
   };
   return { active, topEvents, platforms, retention };
 }
@@ -66,9 +74,7 @@ export function Overview({ project, explore }: { project: string; explore: (r: R
           <h1>Overview</h1>
           <div className="muted small" style={{ marginTop: 4 }}>The core product KPIs. People are identity-stitched: anonymous activity counts toward the user it later signs in as.</div>
         </div>
-        <div className="seg" role="group" aria-label="Date range">
-          {(["7d", "30d", "90d"] as Preset[]).map((r) => <button key={r} aria-pressed={range === r} onClick={() => setRange(r)}>Last {r.replace("d", " days")}</button>)}
-        </div>
+        <RangePicker value={range} onChange={setRange} align="right" />
       </div>
 
       {active.error && <div className="card empty error">{active.error}</div>}

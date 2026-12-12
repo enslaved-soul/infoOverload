@@ -2,6 +2,7 @@ import {
   PROPERTY_MEASURES, type ApiKey, type Cohort, type CohortDef, type CohortPreview, type Dashboard, type DashboardItem, type EventInfo,
   type EventSchema, type Filter, type PeopleQuery, type PeopleResult, type Person, type PersonEvent, type PersonProperty, type Project, type Report,
 } from "./types";
+import { resolveISO } from "./range";
 
 const TOKEN_KEY = "io:token";
 const PROJECT_KEY = "io:project";
@@ -95,14 +96,8 @@ export const api = {
       .then((r) => r.events),
 };
 
-const PRESET_MS: Record<string, number> = { "24h": 864e5, "7d": 7 * 864e5, "14d": 14 * 864e5, "30d": 30 * 864e5, "90d": 90 * 864e5 };
-
-/** Resolves the relative range to absolute times. Day+ ranges start at UTC midnight so the first bucket is complete. */
-export function resolveRange(preset: Report["range"], now = new Date()): { from: string; to: string } {
-  let from = new Date(now.getTime() - PRESET_MS[preset]);
-  if (preset !== "24h") from = new Date(Date.UTC(from.getUTCFullYear(), from.getUTCMonth(), from.getUTCDate()));
-  return { from: from.toISOString(), to: now.toISOString() };
-}
+/** Resolves a report's range to absolute times (see range.ts). */
+export const resolveRange = (r: Report["range"], now = new Date()) => resolveISO(r, now);
 
 export function toQueryBody(r: Report) {
   const { from, to } = resolveRange(r.range);

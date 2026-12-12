@@ -44,7 +44,7 @@ type FunnelPoint struct {
 type FunnelResult struct {
 	Steps     []FunnelStep  `json:"steps"`
 	Breakdown []FunnelGroup `json:"breakdown,omitempty"`
-	// Conversion by when people started (day, or week for ranges over 35 days).
+	// Conversion by when people started (hour up to 3 days, day up to 35 days, then week).
 	OverTime    []FunnelPoint `json:"over_time"`
 	Granularity string        `json:"granularity"`
 	// Time from step 1 to the last step, for people who converted.
@@ -172,13 +172,13 @@ func (q *Q) Funnel(ctx context.Context, s FunnelSpec, from, to time.Time) (*Funn
 	if err != nil {
 		return nil, err
 	}
-	g := "day"
-	if to.Sub(from) > 35*24*time.Hour {
-		g = "week"
-	}
-	bucket := "toStartOfDay(fromUnixTimestamp64Milli(t_start, 'UTC'))"
-	if g == "week" {
-		bucket = "toStartOfWeek(fromUnixTimestamp64Milli(t_start, 'UTC'), 1)"
+	// Conversion over time: by hour for ranges up to 3 days, by day up to 35 days, then by week.
+	g, bucket := "day", "toStartOfDay(fromUnixTimestamp64Milli(t_start, 'UTC'))"
+	switch span := to.Sub(from); {
+	case span <= 72*time.Hour:
+		g, bucket = "hour", "toStartOfHour(fromUnixTimestamp64Milli(t_start, 'UTC'))"
+	case span > 35*24*time.Hour:
+		g, bucket = "week", "toStartOfWeek(fromUnixTimestamp64Milli(t_start, 'UTC'), 1)"
 	}
 	n := len(s.Steps)
 	// Time to convert (median and 90th percentile per step and overall) runs alongside the counts.

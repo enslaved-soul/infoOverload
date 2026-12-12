@@ -8,8 +8,11 @@ export type Op = "eq" | "neq" | "contains" | "not_contains" | "gt" | "gte" | "lt
  */
 export interface Filter { field: string; op: Op; value: string }
 
-export type Granularity = "hour" | "day" | "week" | "month";
-export type Preset = "24h" | "7d" | "14d" | "30d" | "90d";
+import { spanDays, validRange, type Granularity, type TimeRange } from "./range";
+
+export type { Granularity };
+/** A report's time range: a preset ("7d"), a relative range ("last:12:hour") or dates ("2026-11-01..2026-11-30"). See range.ts. */
+export type Preset = TimeRange;
 
 export type Measure = "total" | "unique_users" | "per_user" | "sessions" | "sum" | "avg" | "min" | "max" | "median" | "p90" | "p99";
 export const PROPERTY_MEASURES: Measure[] = ["sum", "avg", "min", "max", "median", "p90", "p99"];
@@ -56,7 +59,7 @@ export interface FunnelStep { event_name: string; users: number; rate: number; m
 export interface FunnelPoint { bucket: string; started: number; converted: number; rate: number }
 export interface FunnelResult {
   steps: FunnelStep[]; breakdown?: { group: string; steps: FunnelStep[] }[];
-  over_time?: FunnelPoint[]; granularity?: "day" | "week"; median_seconds?: number; p90_seconds?: number;
+  over_time?: FunnelPoint[]; granularity?: "hour" | "day" | "week"; median_seconds?: number; p90_seconds?: number;
 }
 
 /** People picked out of a funnel: who reached a step, or who reached it and went no further. */
@@ -113,7 +116,7 @@ export function normalizeReport(raw: any): Report {
     : [{ ...newMetric(t.event ?? ""), measure: (t.measure as Measure) ?? "total" }]; // legacy single-event trends
   return {
     type: raw.type ?? d.type,
-    range: raw.range ?? d.range,
+    range: validRange(raw.range) ? raw.range : d.range,
     trends: { ...d.trends, ...t, series, filters: t.filters ?? [], formula: t.formula ?? "", compare: !!t.compare },
     funnel: { ...d.funnel, ...(raw.funnel ?? {}), filters: raw.funnel?.filters ?? [], group_by: raw.funnel?.group_by ?? "", exclude: raw.funnel?.exclude ?? [] },
     retention: { ...d.retention, ...(raw.retention ?? {}), filters: raw.retention?.filters ?? [] },
@@ -154,8 +157,6 @@ export interface PeopleQuery {
   cohort?: { name: string; def: CohortDef };
 }
 
-const PRESET_DAYS: Record<Preset, number> = { "24h": 1, "7d": 7, "14d": 14, "30d": 30, "90d": 90 };
-
 /** The People page query for people picked out of a funnel report, with a matching cohort to save. */
 export function funnelPeopleQuery(r: Report, sel: FunnelSelection, title: string): PeopleQuery {
   return {
@@ -165,7 +166,7 @@ export function funnelPeopleQuery(r: Report, sel: FunnelSelection, title: string
       def: {
         match: "all",
         conditions: [{
-          type: "funnel", event: "", op: "gte", count: 1, days: PRESET_DAYS[r.range],
+          type: "funnel", event: "", op: "gte", count: 1, days: Math.min(spanDays(r.range), 365),
           filters: sel.filters.filter((f) => f.field !== "cohort"), steps: sel.steps, window_days: Math.round(sel.window_seconds / 86400),
           step: sel.step, mode: sel.mode, exclude: sel.exclude,
         }],

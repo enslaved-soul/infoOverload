@@ -2,9 +2,8 @@ import { useEffect, useMemo, useState } from "react";
 import { api } from "../api";
 import { FilterList, useProjectMeta } from "../components/Builder";
 import { duration, fmt } from "../components/Charts";
-import type { PeopleQuery, PeopleResult, Person, PersonEvent, Preset } from "../types";
-
-const RANGES: [Preset, string][] = [["7d", "Last 7 days"], ["30d", "Last 30 days"], ["90d", "Last 90 days"]];
+import { RangePicker } from "../components/RangePicker";
+import type { PeopleQuery, PeopleResult, Person, PersonEvent } from "../types";
 
 const when = (iso: string) => new Date(iso).toLocaleString(undefined, { month: "short", day: "numeric", hour: "numeric", minute: "2-digit" });
 const day = (iso: string) => new Date(iso).toLocaleDateString(undefined, { weekday: "short", month: "short", day: "numeric", year: "numeric" });
@@ -76,9 +75,7 @@ export function People({ project, query, setQuery, readOnly, toast }: {
           <h1>People</h1>
           <div className="muted small" style={{ marginTop: 4 }}>Everyone active in the range, identity-stitched. Properties are what your app sends with <code>identify()</code>.</div>
         </div>
-        <div className="seg" role="group" aria-label="Date range">
-          {RANGES.map(([r, l]) => <button key={r} aria-pressed={query.range === r} onClick={() => setQuery({ ...query, range: r })}>{l}</button>)}
-        </div>
+        <RangePicker value={query.range} onChange={(r) => setQuery({ ...query, range: r })} align="right" />
       </div>
 
       {query.title && (

@@ -1,6 +1,7 @@
 import { useEffect, useState } from "react";
 import { api } from "../api";
-import { Builder } from "../components/Builder";
+import { Builder, withRange } from "../components/Builder";
+import { RangePicker } from "../components/RangePicker";
 import { ReportView, reportTitle } from "../components/ReportView";
 import { funnelPeopleQuery, withColor, type Dashboard, type PeopleQuery, type Report } from "../types";
 
@@ -63,7 +64,8 @@ export function Insights({ project, report, setReport, toast, readOnly = false, 
     <>
       <div className="page-head">
         <h1>Insights</h1>
-        <div className="row">
+        <div className="row wrap">
+          <RangePicker value={report.range} onChange={(r) => setReport(withRange(report, r))} align="right" />
           <button className="btn" onClick={() => setRun((n) => n + 1)}>Refresh</button>
           {!readOnly && <button className="btn primary" onClick={() => setSaving(true)}>Save to dashboard</button>}
         </div>

@@ -89,6 +89,8 @@ docker compose up -d --scale ingest-api=2 --scale worker=2
 { "type": "retention", "start_event": "", "return_event": "", "period": "week", "periods": 8, "mode": "first_time", "from": "...", "to": "..." }
 ```
 
+Granularity: `minute`, `hour`, `day`, `week` or `month`, up to 1,500 points per series (a day by the minute, two months by the hour, four years by the day). Events are stored to the millisecond; the minute is the smallest interval a chart groups by. In the dashboard, ranges are presets (today, yesterday, last 7 days, 30 days, 3 months, 6 months) or custom: the last N hours/days/weeks/months, between two dates, or since a date (UTC, up to two years).
+
 Measures: `total`, `unique_users`, `per_user` (events per person), `sessions`, and over a numeric property `sum avg min max median p90 p99`. Every series has a `total` for the whole range computed the way the measure needs (distinct people across the range, not a sum of daily uniques), plus `prev_total`/`prev_points` when comparing. The single-metric form (`"event"` + `"measure"` at the top level) still works.
 
 **People, not ids.** Events are attributed to a person with identity stitching: an anonymous id is linked to the user it was later identified as (a ClickHouse materialized view keeps an `identities` table up to date on every insert), so a visitor who browses anonymously and then signs in counts once, and funnels across sign-up work. Unique users, funnels, retention, active users and cohorts all use it.

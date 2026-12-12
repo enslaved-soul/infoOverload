@@ -125,6 +125,8 @@ func bucketSQL(granularity string) (string, error) {
 	switch granularity {
 	case "", "day":
 		return "toStartOfDay(ts)", nil
+	case "minute":
+		return "toStartOfMinute(ts)", nil
 	case "hour":
 		return "toStartOfHour(ts)", nil
 	case "week":
@@ -132,13 +134,15 @@ func bucketSQL(granularity string) (string, error) {
 	case "month":
 		return "toStartOfMonth(ts)", nil
 	default:
-		return "", invalid("granularity must be hour, day, week or month")
+		return "", invalid("granularity must be minute, hour, day, week or month")
 	}
 }
 
 func bucketStart(t time.Time, g string) time.Time {
 	t = t.UTC()
 	switch g {
+	case "minute":
+		return t.Truncate(time.Minute)
 	case "hour":
 		return t.Truncate(time.Hour)
 	case "week":
@@ -153,6 +157,8 @@ func bucketStart(t time.Time, g string) time.Time {
 
 func bucketNext(t time.Time, g string) time.Time {
 	switch g {
+	case "minute":
+		return t.Add(time.Minute)
 	case "hour":
 		return t.Add(time.Hour)
 	case "week":
@@ -164,13 +170,16 @@ func bucketNext(t time.Time, g string) time.Time {
 	}
 }
 
+// maxBuckets bounds the points per series: a day by the minute (1,440), two months by the hour, four years by the day.
+const maxBuckets = 1500
+
 // buckets lists every bucket start in [from, to) so charts have no gaps.
 func buckets(from, to time.Time, g string) ([]time.Time, error) {
 	var out []time.Time
 	for t := bucketStart(from, g); t.Before(to); t = bucketNext(t, g) {
 		out = append(out, t)
-		if len(out) > 1000 {
-			return nil, invalid("time range too large for %s granularity", g)
+		if len(out) > maxBuckets {
+			return nil, invalid("the range is too long to show by %s (at most %d points): pick a coarser interval", g, maxBuckets)
 		}
 	}
 	return out, nil

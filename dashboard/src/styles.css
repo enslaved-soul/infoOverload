@@ -303,3 +303,19 @@ table.kv td:last-child { text-align: right; font-variant-numeric: tabular-nums; 
 .flow-label, .flow-num { paint-order: stroke; stroke: var(--surface); stroke-width: 3px; stroke-linejoin: round; }
 .flow-label { font-size: 12px; fill: var(--text); font-weight: 550; }
 .flow-num { font-size: 11px; fill: var(--text-2); font-weight: 400; }
+
+/* date range picker */
+.range-btn { display: inline-flex; align-items: center; gap: 8px; background: var(--surface); border: 1px solid var(--border); border-radius: 7px; padding: 6px 10px; min-height: 32px; cursor: pointer; white-space: nowrap; }
+.range-btn:hover { background: var(--surface-2); }
+.range-btn svg { width: 15px; height: 15px; color: var(--text-2); flex: none; }
+.range-btn .caret { color: var(--text-3); font-size: 11px; }
+.range-pop { position: fixed; z-index: 30; background: var(--surface); border: 1px solid var(--border); border-radius: 10px; box-shadow: 0 8px 28px rgba(0,0,0,.18); overflow: hidden; }
+.range-presets { display: grid; grid-template-columns: 1fr 1fr; gap: 4px; padding: 8px; border-bottom: 1px solid var(--border); }
+.range-presets button { border: 0; background: transparent; text-align: left; padding: 7px 10px; border-radius: 6px; cursor: pointer; color: var(--text); }
+.range-presets button:hover { background: var(--surface-2); }
+.range-presets button[aria-pressed="true"] { background: var(--accent-soft); color: var(--accent); font-weight: 550; }
+.range-custom { padding: 10px 12px 12px; display: flex; flex-direction: column; gap: 8px; }
+.range-custom .seg { width: 100%; }
+.range-custom .seg button { flex: 1; }
+.range-custom input[type="date"] { min-width: 0; }
+.range-window { min-height: 18px; }
