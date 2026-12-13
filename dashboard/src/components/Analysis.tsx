@@ -2,6 +2,7 @@ import { useMemo, useState } from "react";
 import { Bar, BarChart, CartesianGrid, Line, LineChart, ReferenceLine, ResponsiveContainer, Tooltip, XAxis, YAxis } from "recharts";
 import type { ExperimentResult, FrequencyResult, Granularity, LeaderRow, LifecycleResult, SessionsResult } from "../types";
 import { useColorFor } from "../theme";
+import { noteLines, noteMarks, useNotes } from "./Notes";
 import { Delta, Key, Tile, Tip, bucketLabel, duration, fmt, pct, type Paint } from "./Charts";
 
 const axis = { tickLine: false, axisLine: false, tick: { fill: "var(--text-2)", fontSize: 11 } } as const;
@@ -109,6 +110,7 @@ export function LifecycleChart({ data, compact, colors: picks, onColor }: { data
   const rows = data.points.map((p) => ({
     label: bucketLabel(p.bucket, data.period), New: p.new, Returning: p.returning, Resurrected: p.resurrected, Dormant: -p.dormant,
   }));
+  const marks = noteMarks(useNotes(), data.points.map((p) => p.bucket), rows.map((r) => r.label));
   const sum = (k: "new" | "returning" | "resurrected" | "dormant") => data.points.reduce((a, p) => a + p[k], 0);
   const empty = data.points.every((p) => !p.new && !p.returning && !p.resurrected && !p.dormant);
   return (
@@ -129,6 +131,7 @@ export function LifecycleChart({ data, compact, colors: picks, onColor }: { data
             <YAxis {...axis} allowDecimals={false} tickFormatter={(v: number) => fmt(Math.abs(v))} />
             <ReferenceLine y={0} stroke="var(--text-3)" />
             <Tooltip content={<AbsTip />} cursor={{ fill: "var(--surface-2)" }} />
+            {noteLines(marks)}
             {LIFECYCLE.map((l) => (
               <Bar key={l.key} dataKey={l.label} stackId="a" fill={colorFor(l.key, l.slot)} stroke="var(--surface)" strokeWidth={1} maxBarSize={36} isAnimationActive={false} />
             ))}
@@ -190,6 +193,7 @@ export function SessionsView({ data, granularity, entryLabel, compact, colors: p
   const s = data.summary, p = data.previous;
   const color = colorFor("sessions", 0);
   const rows = data.points.map((x) => ({ label: bucketLabel(x.bucket, granularity), Sessions: x.sessions }));
+  const marks = noteMarks(useNotes(), data.points.map((x) => x.bucket), rows.map((r) => r.label));
   const ends = (title: string, list: SessionsResult["entries"]) => (
     <div className="card flat" style={{ minWidth: 0 }}>
       <h3 style={{ marginBottom: 6 }}>{title}</h3>
@@ -232,6 +236,7 @@ export function SessionsView({ data, granularity, entryLabel, compact, colors: p
             <XAxis dataKey="label" {...axis} minTickGap={24} />
             <YAxis {...axis} allowDecimals={false} />
             <Tooltip content={<Tip />} cursor={{ stroke: "var(--text-3)", strokeDasharray: "3 3" }} />
+            {noteLines(marks)}
             <Line type="linear" dataKey="Sessions" stroke={color} strokeWidth={2} dot={rows.length <= 14 ? { r: 3, strokeWidth: 0, fill: color } : false} isAnimationActive={false} />
           </LineChart>
         </ResponsiveContainer>

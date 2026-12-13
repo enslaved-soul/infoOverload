@@ -172,13 +172,14 @@ func (q *Q) Funnel(ctx context.Context, s FunnelSpec, from, to time.Time) (*Funn
 		return nil, err
 	}
 	// Conversion over time: by hour for ranges up to 3 days, by day up to 35 days, then by week.
-	g, bucket := "day", "toStartOfDay(fromUnixTimestamp64Milli(t_start, 'UTC'))"
+	g := "day"
 	switch span := to.Sub(from); {
 	case span <= 72*time.Hour:
-		g, bucket = "hour", "toStartOfHour(fromUnixTimestamp64Milli(t_start, 'UTC'))"
+		g = "hour"
 	case span > 35*24*time.Hour:
-		g, bucket = "week", "toStartOfWeek(fromUnixTimestamp64Milli(t_start, 'UTC'), 1)"
+		g = "week"
 	}
+	bucket, _ := q.bucketOf("fromUnixTimestamp64Milli(t_start, 'UTC')", g)
 	n := len(s.Steps)
 	// Time to convert (median and 90th percentile per step and overall) runs alongside the counts.
 	qs := make([]string, 0, n)
@@ -194,7 +195,7 @@ func (q *Q) Funnel(ctx context.Context, s FunnelSpec, from, to time.Time) (*Funn
 
 	// Over time and overall: bounded by buckets x steps, however many breakdown values there are.
 	rows, err := q.Conn.Query(ctx, fmt.Sprintf(`
-		SELECT toDateTime(%s, 'UTC') AS b, level, count() AS people FROM %s GROUP BY b, level`, bucket, people), args...)
+		SELECT %s AS b, level, count() AS people FROM %s GROUP BY b, level`, bucket, people), args...)
 	if err != nil {
 		<-timesDone
 		return nil, err
@@ -225,7 +226,7 @@ func (q *Q) Funnel(ctx context.Context, s FunnelSpec, from, to time.Time) (*Funn
 	}
 
 	res := &FunnelResult{Steps: funnelSteps(s.Steps, overall), Granularity: g, OverTime: []FunnelPoint{}}
-	all, err := buckets(from, to, g)
+	all, err := q.buckets(from, to, g)
 	if err != nil {
 		<-timesDone
 		return nil, err

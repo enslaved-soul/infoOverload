@@ -46,25 +46,25 @@ func TestWhereClauseRejectsBadInput(t *testing.T) {
 func TestBucketsFillRangeWithoutGaps(t *testing.T) {
 	from := time.Date(2026, 11, 25, 13, 0, 0, 0, time.UTC) // mid-day start still includes that day
 	to := time.Date(2026, 12, 2, 0, 0, 0, 0, time.UTC)
-	got, err := buckets(from, to, "day")
+	got, err := (&Q{}).buckets(from, to, "day")
 	if err != nil || len(got) != 7 || !got[0].Equal(time.Date(2026, 11, 25, 0, 0, 0, 0, time.UTC)) {
 		t.Fatalf("day buckets: %v %v", got, err)
 	}
 	// Weeks start on Monday (matches ClickHouse toStartOfWeek(ts, 1)). 2026-12-02 is a Wednesday.
-	if w := bucketStart(time.Date(2026, 12, 2, 10, 0, 0, 0, time.UTC), "week"); w.Weekday() != time.Monday || w.Day() != 30 {
+	if w := bucketStart(time.Date(2026, 12, 2, 10, 0, 0, 0, time.UTC), "week", time.UTC); w.Weekday() != time.Monday || w.Day() != 30 {
 		t.Fatalf("week start: %v", w)
 	}
-	if m := bucketStart(time.Date(2026, 12, 17, 0, 0, 0, 0, time.UTC), "month"); m.Day() != 1 || m.Month() != 12 {
+	if m := bucketStart(time.Date(2026, 12, 17, 0, 0, 0, 0, time.UTC), "month", time.UTC); m.Day() != 1 || m.Month() != 12 {
 		t.Fatalf("month start: %v", m)
 	}
-	if _, err := buckets(from, from.AddDate(5, 0, 0), "hour"); !errors.Is(err, ErrInvalid) {
+	if _, err := (&Q{}).buckets(from, from.AddDate(5, 0, 0), "hour"); !errors.Is(err, ErrInvalid) {
 		t.Fatalf("expected range-too-large error, got %v", err)
 	}
 }
 
 func TestMinuteBucketsAndPointCap(t *testing.T) {
 	from := time.Date(2026, 12, 12, 0, 0, 30, 0, time.UTC)
-	b, err := buckets(from, from.Add(24*time.Hour), "minute")
+	b, err := (&Q{}).buckets(from, from.Add(24*time.Hour), "minute")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -72,13 +72,39 @@ func TestMinuteBucketsAndPointCap(t *testing.T) {
 	if len(b) != 1441 || !b[0].Equal(from.Truncate(time.Minute)) || !b[1].Equal(b[0].Add(time.Minute)) {
 		t.Fatalf("minute buckets over a day = %d, first %v", len(b), b[0])
 	}
-	if _, err := buckets(from, from.Add(48*time.Hour), "minute"); err == nil {
+	if _, err := (&Q{}).buckets(from, from.Add(48*time.Hour), "minute"); err == nil {
 		t.Error("two days by the minute is over the point cap and should be refused")
 	}
-	if _, err := buckets(from, from.AddDate(0, 6, 0), "day"); err != nil {
+	if _, err := (&Q{}).buckets(from, from.AddDate(0, 6, 0), "day"); err != nil {
 		t.Errorf("six months by day: %v", err)
 	}
-	if s, _ := bucketSQL("minute"); s != "toStartOfMinute(ts)" {
+	if s, _ := (&Q{}).bucketSQL("minute"); s != "toStartOfMinute(ts, 'UTC')" {
 		t.Errorf("minute bucket SQL = %q", s)
+	}
+}
+
+func TestBucketsInProjectTimeZone(t *testing.T) {
+	ist, err := time.LoadLocation("Asia/Kolkata")
+	if err != nil {
+		t.Skip("no tzdata")
+	}
+	q := &Q{Loc: ist}
+	// 2026-12-10 20:00 UTC is 11 Dec 01:30 in India: its day starts at 10 Dec 18:30 UTC.
+	from := time.Date(2026, 12, 10, 20, 0, 0, 0, time.UTC)
+	b, err := q.buckets(from, from.Add(48*time.Hour), "day")
+	if err != nil || len(b) != 3 || !b[0].Equal(time.Date(2026, 12, 10, 18, 30, 0, 0, time.UTC)) {
+		t.Errorf("day buckets = %v, %v", b, err)
+	}
+	// Hours follow the local clock (half-hour offset).
+	h, _ := q.buckets(from, from.Add(2*time.Hour), "hour")
+	if len(h) != 3 || !h[0].Equal(time.Date(2026, 12, 10, 19, 30, 0, 0, time.UTC)) {
+		t.Errorf("hour buckets = %v", h)
+	}
+	w := bucketStart(from, "week", ist)
+	if w.Weekday() != time.Monday || w.Format("2006-01-02 15:04") != "2026-12-07 00:00" {
+		t.Errorf("week start = %v", w)
+	}
+	if s, _ := q.bucketSQL("week"); s != "toDateTime(toStartOfWeek(ts, 1, 'Asia/Kolkata'), 'Asia/Kolkata')" {
+		t.Errorf("week SQL = %s", s)
 	}
 }

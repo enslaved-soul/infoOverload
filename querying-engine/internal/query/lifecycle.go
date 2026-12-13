@@ -34,10 +34,11 @@ type LifecycleResult struct {
 // before a period value (x, p).
 type lifecycleSQL struct{ bucket, first, next, prev string }
 
+// Periods are calendar dates in the project's time zone (%[1]s is the zone literal).
 var lifecyclePeriods = map[string]lifecycleSQL{
-	"day":   {"toDate(ts)", "toDate(min(ts))", "x + 1", "p - 1"},
-	"week":  {"toMonday(ts)", "toMonday(min(ts))", "x + 7", "p - 7"},
-	"month": {"toStartOfMonth(ts)", "toStartOfMonth(min(ts))", "addMonths(x, 1)", "addMonths(p, -1)"},
+	"day":   {"toDate(ts, %[1]s)", "toDate(min(ts), %[1]s)", "x + 1", "p - 1"},
+	"week":  {"toMonday(ts, %[1]s)", "toMonday(min(ts), %[1]s)", "x + 7", "p - 7"},
+	"month": {"toStartOfMonth(ts, %[1]s)", "toStartOfMonth(min(ts), %[1]s)", "addMonths(x, 1)", "addMonths(p, -1)"},
 }
 
 func (q *Q) Lifecycle(ctx context.Context, s LifecycleSpec, from, to time.Time) (*LifecycleResult, error) {
@@ -48,7 +49,8 @@ func (q *Q) Lifecycle(ctx context.Context, s LifecycleSpec, from, to time.Time) 
 	if !ok {
 		return nil, invalid("period must be day, week or month")
 	}
-	all, err := buckets(from, to, s.Period)
+	ps.bucket, ps.first = fmt.Sprintf(ps.bucket, q.tzSQL()), fmt.Sprintf(ps.first, q.tzSQL())
+	all, err := q.buckets(from, to, s.Period)
 	if err != nil {
 		return nil, err
 	}
@@ -83,10 +85,10 @@ func (q *Q) Lifecycle(ctx context.Context, s LifecycleSpec, from, to time.Time) 
 			)
 			ARRAY JOIN arrayDistinct(arrayConcat(ps, arrayMap(x -> %[6]s, ps))) AS p
 		)
-		WHERE p >= ? AND p <= ?
+		WHERE p >= toDate(?) AND p <= toDate(?)
 		GROUP BY p ORDER BY p`,
 		ps.prev, ps.bucket, rng, ps.first, hist, ps.next)
-	args := append(append(append([]any{}, rargs...), hargs...), first, all[len(all)-1])
+	args := append(append(append([]any{}, rargs...), hargs...), first.Format("2006-01-02"), all[len(all)-1].Format("2006-01-02"))
 	rows, err := q.Conn.Query(ctx, sql, args...)
 	if err != nil {
 		return nil, err

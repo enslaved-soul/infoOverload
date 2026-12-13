@@ -2,6 +2,8 @@ import { useMemo, useState } from "react";
 import { Bar, BarChart, CartesianGrid, Line, LineChart, ResponsiveContainer, Tooltip, XAxis, YAxis } from "recharts";
 import type { ActiveResult, ActiveSummary, FunnelResult, FunnelStep, Granularity, RetentionCohort, Series, TrendsResult, TrendsView } from "../types";
 import { Leaderboard } from "./Analysis";
+import { getZone } from "../zone";
+import { noteLines, noteMarks, useNotes } from "./Notes";
 import { FUNNEL_SLOT, RETENTION_SLOT, inkOn, mixWithSurface, useColorFor, useDark, type ColorMap, type OnColor } from "../theme";
 import { ColorPick } from "./ColorPick";
 
@@ -20,7 +22,7 @@ const MAX_SHOWN = 8;
 
 export function bucketLabel(iso: string, g: Granularity | "day" | "week" | "month", long = false): string {
   const d = new Date(iso);
-  const o: Intl.DateTimeFormatOptions = { timeZone: "UTC" };
+  const o: Intl.DateTimeFormatOptions = { timeZone: getZone() };
   if (g === "minute") return d.toLocaleString(undefined, { ...o, month: long ? "short" : undefined, day: long ? "numeric" : undefined, hour: "2-digit", minute: "2-digit", hourCycle: "h23" });
   if (g === "hour") return d.toLocaleString(undefined, { ...o, month: "short", day: "numeric", hour: "numeric" });
   if (g === "month") return d.toLocaleDateString(undefined, { ...o, month: "short", year: long ? "numeric" : undefined });
@@ -114,6 +116,8 @@ export function TrendChart({ data, granularity, compact, colors: picks, onColor,
     }),
     [series, names, granularity, withPrev],
   );
+  const notes = useNotes();
+  const marks = noteMarks(notes, rows.map((r) => String(r.iso)), rows.map((r) => String(r.label)));
   const allZero = series.every((s) => s.total === 0 && s.points.every((p) => p.value === 0));
   // One tile per metric (no breakdown), so a multi-metric report reads like a KPI row.
   const tiles: Series[] = data.series.filter((s) => !s.group).slice(0, 6);
@@ -177,6 +181,8 @@ export function TrendChart({ data, granularity, compact, colors: picks, onColor,
                 <XAxis dataKey="label" tickLine={false} axisLine={false} tick={{ fill: "var(--text-2)", fontSize: 11 }} minTickGap={24} />
                 <YAxis tickLine={false} axisLine={false} tick={{ fill: "var(--text-2)", fontSize: 11 }} />
                 <Tooltip content={<Tip />} cursor={{ fill: "var(--surface-2)" }} />
+              {noteLines(marks)}
+                {noteLines(marks)}
                 {names.map((n, i) => (
                   <Bar key={n} dataKey={n} stackId={hasFormula || series.some((s) => s.key !== series[0].key) ? undefined : "a"} fill={colors[i]} stroke="var(--surface)" strokeWidth={1}
                     radius={[4, 4, 0, 0]} maxBarSize={36} isAnimationActive={false} />
@@ -188,6 +194,8 @@ export function TrendChart({ data, granularity, compact, colors: picks, onColor,
                 <XAxis dataKey="label" tickLine={false} axisLine={false} tick={{ fill: "var(--text-2)", fontSize: 11 }} minTickGap={24} />
                 <YAxis tickLine={false} axisLine={false} tick={{ fill: "var(--text-2)", fontSize: 11 }} />
                 <Tooltip content={<Tip />} cursor={{ stroke: "var(--text-3)", strokeDasharray: "3 3" }} />
+              {noteLines(marks)}
+                {noteLines(marks)}
                 {withPrev && names.map((n, i) => (
                   <Line key={n + PREV} type="linear" dataKey={n + PREV} stroke={colors[i]} strokeOpacity={0.45} strokeWidth={1.5} strokeDasharray="4 4" dot={false} isAnimationActive={false} />
                 ))}
@@ -297,9 +305,11 @@ export function FunnelChart({ data, colors, onColor, onPeople, compact }: { data
 /** Conversion rate of the people who started in each day or week. */
 function FunnelOverTime({ data, color }: { data: FunnelResult; color: string }) {
   const pts = data.over_time ?? [];
+  const notes = useNotes();
   if (pts.filter((p) => p.started > 0).length < 2) return null;
   const g = data.granularity ?? "day";
   const rows = pts.map((p) => ({ label: bucketLabel(p.bucket, g), "Conversion (%)": p.started ? Math.round(p.rate * 1000) / 10 : null, started: p.started, converted: p.converted }));
+  const marks = noteMarks(notes, pts.map((p) => p.bucket), rows.map((r) => r.label));
   return (
     <div style={{ marginTop: 20 }}>
       <div className="label" style={{ marginBottom: 6 }}>Conversion by the {g} people started</div>
@@ -310,6 +320,7 @@ function FunnelOverTime({ data, color }: { data: FunnelResult; color: string }) 
             <XAxis dataKey="label" tickLine={false} axisLine={false} tick={{ fill: "var(--text-2)", fontSize: 11 }} minTickGap={24} />
             <YAxis tickLine={false} axisLine={false} tick={{ fill: "var(--text-2)", fontSize: 11 }} unit="%" />
             <Tooltip content={<FunnelTip />} cursor={{ stroke: "var(--text-3)", strokeDasharray: "3 3" }} />
+            {noteLines(marks)}
             <Line type="linear" dataKey="Conversion (%)" stroke={color} strokeWidth={2} dot={rows.length <= 14 ? { r: 3, strokeWidth: 0, fill: color } : false}
               connectNulls activeDot={{ r: 5, stroke: "var(--surface)", strokeWidth: 2 }} isAnimationActive={false} />
           </LineChart>
@@ -352,6 +363,7 @@ export function ActiveChart({ data, compact, show = "active", colors: picks, onC
   const colorFor = useColorFor(picks);
   const color = (n: string) => colorFor(n, ACTIVE_SLOTS[n]);
   const rows = data.points.map((p) => ({ label: bucketLabel(p.day, "day"), DAU: p.dau, WAU: p.wau, MAU: p.mau, Stickiness: Math.round(p.stickiness * 1000) / 10, "New users": p.new_users }));
+  const marks = noteMarks(useNotes(), data.points.map((p) => p.day), rows.map((r) => r.label));
   const lines = show === "active" ? ["DAU", "WAU", "MAU"] : show === "stickiness" ? ["Stickiness"] : [];
   return (
     <div>
@@ -364,6 +376,7 @@ export function ActiveChart({ data, compact, show = "active", colors: picks, onC
               <XAxis dataKey="label" tickLine={false} axisLine={false} tick={{ fill: "var(--text-2)", fontSize: 11 }} minTickGap={24} />
               <YAxis tickLine={false} axisLine={false} tick={{ fill: "var(--text-2)", fontSize: 11 }} allowDecimals={false} />
               <Tooltip content={<Tip />} cursor={{ fill: "var(--surface-2)" }} />
+              {noteLines(marks)}
               <Bar dataKey="New users" fill={color("New users")} radius={[4, 4, 0, 0]} maxBarSize={28} isAnimationActive={false} />
             </BarChart>
           ) : (
@@ -372,6 +385,7 @@ export function ActiveChart({ data, compact, show = "active", colors: picks, onC
               <XAxis dataKey="label" tickLine={false} axisLine={false} tick={{ fill: "var(--text-2)", fontSize: 11 }} minTickGap={24} />
               <YAxis tickLine={false} axisLine={false} tick={{ fill: "var(--text-2)", fontSize: 11 }} unit={show === "stickiness" ? "%" : undefined} />
               <Tooltip content={<Tip />} cursor={{ stroke: "var(--text-3)", strokeDasharray: "3 3" }} />
+              {noteLines(marks)}
               {lines.map((n) => (
                 <Line key={n} type="linear" dataKey={n} stroke={color(n)} strokeWidth={2} dot={false}
                   activeDot={{ r: 5, stroke: "var(--surface)", strokeWidth: 2 }} isAnimationActive={false} />

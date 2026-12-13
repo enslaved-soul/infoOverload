@@ -3,10 +3,14 @@ import { api } from "../api";
 import { ReportView } from "../components/ReportView";
 import { funnelPeopleQuery, normalizeReport, withColor, type Dashboard, type PeopleQuery, type Report } from "../types";
 import type { OnColor } from "../theme";
+import { SharePanel } from "./SharePanel";
 
-export function Dashboards({ project, openInInsights, openPeople, readOnly = false }: {
+export function Dashboards({ project, openInInsights, openPeople, readOnly = false, canAdmin = false, toast }: {
   project: string; openInInsights: (r: Report) => void; openPeople: (q: PeopleQuery) => void; readOnly?: boolean;
+  /** Project admins also schedule digests. */
+  canAdmin?: boolean; toast: (m: string) => void;
 }) {
+  const [sharing, setSharing] = useState(false);
   const [list, setList] = useState<Dashboard[] | null>(null);
   const [active, setActive] = useState<string>("");
   const [err, setErr] = useState<string | null>(null);
@@ -62,12 +66,14 @@ export function Dashboards({ project, openInInsights, openPeople, readOnly = fal
         <h1>Dashboards</h1>
         <div className="row">
           {dash && <button className="btn" onClick={() => setRun((n) => n + 1)}>Refresh</button>}
+          {dash && !readOnly && <button className="btn" onClick={() => setSharing(!sharing)} aria-expanded={sharing}>Share</button>}
           {dash && !readOnly && <button className="btn" onClick={rename}>Rename</button>}
           {dash && !readOnly && <button className="btn danger" onClick={remove}>Delete</button>}
           {!readOnly && <button className="btn primary" onClick={create}>+ New dashboard</button>}
         </div>
       </div>
       {err && <p className="error">{err}</p>}
+      {sharing && dash && !readOnly && <SharePanel key={dash.id} dash={dash} canAdmin={canAdmin} onClose={() => setSharing(false)} toast={toast} />}
       {list && list.length > 0 && (
         <div className="tabs">
           {list.map((d) => <button key={d.id} aria-pressed={d.id === active} onClick={() => setActive(d.id)}>{d.name}</button>)}

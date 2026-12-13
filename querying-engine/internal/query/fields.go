@@ -127,37 +127,45 @@ func whereClause(filters []Filter) (string, []any, error) {
 
 // ---- time buckets ----
 
-func bucketSQL(granularity string) (string, error) {
+// bucketSQL is the start of the bucket holding ts, in the project's time zone, always as a DateTime (an instant),
+// so it lines up with the buckets listed in Go.
+func (q *Q) bucketSQL(granularity string) (string, error) { return q.bucketOf("ts", granularity) }
+
+func (q *Q) bucketOf(expr, granularity string) (string, error) {
+	z := q.tzSQL()
 	switch granularity {
 	case "", "day":
-		return "toStartOfDay(ts)", nil
+		return fmt.Sprintf("toStartOfDay(%s, %s)", expr, z), nil
 	case "minute":
-		return "toStartOfMinute(ts)", nil
+		return fmt.Sprintf("toStartOfMinute(%s, %s)", expr, z), nil
 	case "hour":
-		return "toStartOfHour(ts)", nil
+		return fmt.Sprintf("toStartOfHour(%s, %s)", expr, z), nil
 	case "week":
-		return "toStartOfWeek(ts, 1)", nil // Monday
+		return fmt.Sprintf("toDateTime(toStartOfWeek(%s, 1, %s), %s)", expr, z, z), nil // Monday
 	case "month":
-		return "toStartOfMonth(ts)", nil
+		return fmt.Sprintf("toDateTime(toStartOfMonth(%s, %s), %s)", expr, z, z), nil
 	default:
 		return "", invalid("granularity must be minute, hour, day, week or month")
 	}
 }
 
-func bucketStart(t time.Time, g string) time.Time {
-	t = t.UTC()
+// dateSQL is the project-local calendar date of expr.
+func (q *Q) dateSQL(expr string) string { return fmt.Sprintf("toDate(%s, %s)", expr, q.tzSQL()) }
+
+func bucketStart(t time.Time, g string, loc *time.Location) time.Time {
+	t = t.In(loc)
 	switch g {
 	case "minute":
 		return t.Truncate(time.Minute)
 	case "hour":
-		return t.Truncate(time.Hour)
+		return time.Date(t.Year(), t.Month(), t.Day(), t.Hour(), 0, 0, 0, loc)
 	case "week":
-		d := t.Truncate(24 * time.Hour)
+		d := time.Date(t.Year(), t.Month(), t.Day(), 0, 0, 0, 0, loc)
 		return d.AddDate(0, 0, -((int(d.Weekday()) + 6) % 7))
 	case "month":
-		return time.Date(t.Year(), t.Month(), 1, 0, 0, 0, 0, time.UTC)
+		return time.Date(t.Year(), t.Month(), 1, 0, 0, 0, 0, loc)
 	default:
-		return t.Truncate(24 * time.Hour)
+		return time.Date(t.Year(), t.Month(), t.Day(), 0, 0, 0, 0, loc)
 	}
 }
 
@@ -180,9 +188,9 @@ func bucketNext(t time.Time, g string) time.Time {
 const maxBuckets = 1500
 
 // buckets lists every bucket start in [from, to) so charts have no gaps.
-func buckets(from, to time.Time, g string) ([]time.Time, error) {
+func (q *Q) buckets(from, to time.Time, g string) ([]time.Time, error) {
 	var out []time.Time
-	for t := bucketStart(from, g); t.Before(to); t = bucketNext(t, g) {
+	for t := bucketStart(from, g, q.loc()); t.Before(to); t = bucketNext(t, g) {
 		out = append(out, t)
 		if len(out) > maxBuckets {
 			return nil, invalid("the range is too long to show by %s (at most %d points): pick a coarser interval", g, maxBuckets)

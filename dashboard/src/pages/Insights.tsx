@@ -75,7 +75,7 @@ export function Insights({ project, report, setReport, toast, readOnly = false, 
         <div className="card report-pane">
           <ReportView project={project} report={report} run={run} onColor={(k, c) => setReport(withColor(report, k, c))}
             onPeople={(sel, title) => openPeople(funnelPeopleQuery(report, sel, title))}
-            onView={(v) => setReport({ ...report, trends: { ...report.trends, view: v } })} />
+            onView={(v) => setReport({ ...report, trends: { ...report.trends, view: v } })} notesEditable={!readOnly} />
         </div>
       </div>
       {saving && <SaveModal project={project} report={report} onClose={() => setSaving(false)} onSaved={(m) => { setSaving(false); toast(m); }} />}

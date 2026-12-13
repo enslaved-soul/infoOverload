@@ -116,7 +116,7 @@ func (s *TrendsSpec) normalize() error {
 	if s.Granularity == "" {
 		s.Granularity = "day"
 	}
-	if _, err := bucketSQL(s.Granularity); err != nil {
+	if _, err := (&Q{}).bucketSQL(s.Granularity); err != nil {
 		return err
 	}
 	if s.Formula != "" {
@@ -162,7 +162,7 @@ func (q *Q) runMetric(ctx context.Context, s TrendsSpec, m Metric, from, to time
 	if err != nil {
 		return nil, err
 	}
-	bucket, _ := bucketSQL(s.Granularity)
+	bucket, _ := q.bucketSQL(s.Granularity)
 	groupExpr, gargs := "''", []any(nil)
 	if s.GroupBy != "" {
 		if groupExpr, gargs, err = stringExpr(s.GroupBy); err != nil {
@@ -249,7 +249,7 @@ func (q *Q) Trends(ctx context.Context, s TrendsSpec, from, to time.Time) (*Tren
 	if err := s.normalize(); err != nil {
 		return nil, err
 	}
-	all, err := buckets(from, to, s.Granularity)
+	all, err := q.buckets(from, to, s.Granularity)
 	if err != nil {
 		return nil, err
 	}
@@ -261,7 +261,7 @@ func (q *Q) Trends(ctx context.Context, s TrendsSpec, from, to time.Time) (*Tren
 	var prevBuckets []time.Time
 	if s.Compare {
 		span := to.Sub(from)
-		if prevBuckets, err = buckets(from.Add(-span), from, s.Granularity); err != nil {
+		if prevBuckets, err = q.buckets(from.Add(-span), from, s.Granularity); err != nil {
 			return nil, err
 		}
 		if prev, err = q.runMetrics(ctx, s, from.Add(-span), from); err != nil {

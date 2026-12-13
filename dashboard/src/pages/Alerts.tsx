@@ -54,7 +54,7 @@ function AlertForm({ project, alert, onSaved, onCancel }: { project: string; ale
         <div className="field" style={{ flex: 1, minWidth: 140 }}>
           <label htmlFor="al-window">Each</label>
           <select id="al-window" value={def.window} onChange={(e) => set({ window: e.target.value as AlertDefinition["window"] })}>
-            <option value="hour">Hour</option><option value="day">Day (UTC)</option>
+            <option value="hour">Hour</option><option value="day">Day</option>
           </select>
         </div>
       </div>

@@ -20,7 +20,20 @@ type Q struct {
 	// Merges maps a misspelled or old event name to the one it was merged into ("Sign Up" -> "signup").
 	// Every report then sees only the merged name, and picking it also reads the old one.
 	Merges map[string]string
+	// Loc is the project's time zone: days, weeks and hours start at its midnight and on its hours. Nil = UTC.
+	Loc *time.Location
 }
+
+func (q *Q) loc() *time.Location {
+	if q.Loc == nil {
+		return time.UTC
+	}
+	return q.Loc
+}
+
+// tzSQL is the project's time zone as a ClickHouse string literal. Zone names come from time.LoadLocation
+// (letters, digits, / _ + -), so quoting is enough.
+func (q *Q) tzSQL() string { return "'" + strings.ReplaceAll(q.loc().String(), "'", "") + "'" }
 
 // expandEvents adds every name merged into one of events, so the primary-key filter still finds them.
 func (q *Q) expandEvents(events []string) []string {

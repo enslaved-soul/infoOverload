@@ -1,16 +1,13 @@
 import { useCallback, useEffect, useState } from "react";
 import { api } from "../api";
 import { EventChips } from "../components/Builder";
+import { dateStart, getZone } from "../zone";
 import type { DataDeletion, DataScope, DeletionPreview, EventInfo, Project } from "../types";
 
-const day = (iso: string | null) => (iso ? new Date(iso).toLocaleDateString(undefined, { year: "numeric", month: "short", day: "numeric" }) : "");
+const day = (iso: string | null) => (iso ? new Date(iso).toLocaleDateString(undefined, { timeZone: getZone(), year: "numeric", month: "short", day: "numeric" }) : "");
 const stamp = (iso: string | null) => (iso ? new Date(iso).toLocaleString(undefined, { month: "short", day: "numeric", hour: "numeric", minute: "2-digit" }) : "");
-/** Midnight at the start of a yyyy-mm-dd date in the browser's time zone, as ISO. */
-const startOf = (d: string, plusDays = 0) => {
-  const [y, m, dd] = d.split("-").map(Number);
-  return new Date(y, m - 1, dd + plusDays).toISOString();
-};
-const tz = Intl.DateTimeFormat().resolvedOptions().timeZone;
+/** Midnight at the start of a yyyy-mm-dd date in the project's time zone, as ISO. */
+const startOf = (d: string, plusDays = 0) => new Date(dateStart(d, plusDays)).toISOString();
 
 /** The scope in words, e.g. "page_view, signup from 1 Jan 2026 to 31 Jan 2026". */
 export function describeScope(s: { from: string | null; to: string | null; events: string[] }): string {
@@ -106,7 +103,7 @@ export function DeleteData({ project, canDelete, toast }: { project: Project; ca
               <div className="row wrap" style={{ marginTop: 6 }}>
                 <label className="small">From <input type="date" value={from} onChange={(e) => setFrom(e.target.value)} aria-label="From date" /></label>
                 <label className="small">To <input type="date" value={to} onChange={(e) => setTo(e.target.value)} aria-label="To date" /></label>
-                <span className="muted small">Whole days in your time zone ({tz}); leave one empty for “since” or “until”.</span>
+                <span className="muted small">Whole days in the project's time zone ({getZone()}); leave one empty for “since” or “until”.</span>
               </div>
             )}
           </div>

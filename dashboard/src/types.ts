@@ -1,5 +1,14 @@
 /** role: what the signed-in person may do in this project. */
-export interface Project { id: string; name: string; created_at: string; role?: ProjectRole }
+export interface Project {
+  id: string; name: string; created_at: string; role?: ProjectRole;
+  /** IANA zone the project's days, weeks and hours are counted in. */
+  timezone: string;
+  /** Events older than this many days are deleted every day; null keeps everything. */
+  retention_days: number | null;
+  /** Ingestion rules: drop everything sent, or these event names. */
+  ingest_paused: boolean; blocked_events: string[];
+}
+export interface ProjectSettings { name?: string; timezone?: string; retention_days?: number; ingest_paused?: boolean; blocked_events?: string[] }
 
 // ---- accounts ----
 
@@ -23,6 +32,41 @@ export interface DataDeletion {
   id: string; project_id: string; from: string | null; to: string | null; events: string[]; estimated: number;
   status: "running" | "done" | "failed"; error: string; requester: string; created_at: string; finished_at: string | null;
 }
+export interface CorrelationRow {
+  event?: string; property?: string; value?: string; people: number; converted: number;
+  rate_with: number; rate_without: number; ratio: number; p_value: number; significant: boolean;
+}
+export interface CorrelationResult { from: number; to: number; reached: number; converted: number; events: CorrelationRow[]; properties: CorrelationRow[] }
+export interface Share { id: string; dashboard_id: string; project_id: string; created_at: string; last_viewed_at: string | null }
+export interface Digest {
+  id: string; dashboard_id: string; project_id: string; webhook: string; frequency: "daily" | "weekly"; hour: number; weekday: number;
+  enabled: boolean; next_run_at: string; last_run_at: string | null; last_error: string; created_at: string;
+}
+export interface DigestInput { webhook_url: string; frequency: "daily" | "weekly"; hour: number; weekday: number; enabled: boolean }
+export interface SharedDashboard { name: string; items: DashboardItem[]; annotations: Annotation[]; project: { name: string; timezone: string } }
+export interface ImportReport {
+  format: "json" | "csv"; dry_run: boolean; read: number; imported: number; duplicates: number; blocked: number; invalid: number;
+  errors: { line: number; error: string }[]; first: string | null; last: string | null; stopped?: string;
+}
+export interface Tuning {
+  query_memory_mb: number; query_timeout_seconds: number; ingest_max_event_age_days: number;
+  demo_enabled: boolean; alerts_enabled: boolean; digests_enabled: boolean;
+}
+interface Section<T> { data: T; error?: string }
+export interface SystemInfo {
+  at: string;
+  clickhouse: Section<{ version: string; uptime_seconds: number }>;
+  postgres: Section<{ version: string; bytes: number }>;
+  tables: Section<{ table: string; rows: number; bytes: number; parts: number }[]>;
+  disks: Section<{ name: string; free: number; total: number }[]>;
+  projects: Section<{ id: string; name: string; events: number; last_24h: number; last_event: string | null; bytes: number; timezone: string; retention_days: number | null; ingest_paused: boolean; blocked_events: number }[]>;
+  hourly: Section<{ hour: string; events: number }[]>;
+  mutations: Section<{ table: string; id: string; command: string; created: string; parts_to_do: number; fail_reason: string }[]>;
+  queries: Section<{ count: number; failed: number; p50_ms: number; p95_ms: number; slowest: { at: string; duration_ms: number; read_rows: number; memory: number; query: string; error: string }[] }>;
+  jobs: Section<{ users: number; active_sessions: number; alerts: number; alerts_firing: number; alerts_failing: number; digests: number; digests_failing: number; shares: number; deletions_running: number; deletions_failed_7d: number }>;
+  tuning: Tuning; defaults: Tuning; limits: Record<string, [number, number]>; demo_configured: boolean;
+}
+export interface Annotation { id: string; project_id: string; at: string; text: string; author: string; created_at: string }
 export interface ApiKey { key: string; project_id: string; kind: "write" | "read"; name: string; created_at: string }
 
 export type Op = "eq" | "neq" | "contains" | "not_contains" | "gt" | "gte" | "lt" | "lte" | "set" | "not_set" | "in" | "not_in";

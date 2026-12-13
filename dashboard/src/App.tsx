@@ -10,14 +10,16 @@ import { Insights } from "./pages/Insights";
 import { Overview } from "./pages/Overview";
 import { People } from "./pages/People";
 import { Settings } from "./pages/Settings";
+import { ControlPanel } from "./pages/ControlPanel";
 import { Team } from "./pages/Team";
+import { setZone } from "./zone";
 import { defaultReport, normalizeReport, type PeopleQuery, type Project, type Report } from "./types";
 
-type Page = "overview" | "insights" | "people" | "events" | "cohorts" | "dashboards" | "alerts" | "settings" | "team" | "account";
+type Page = "overview" | "insights" | "people" | "events" | "cohorts" | "dashboards" | "alerts" | "settings" | "team" | "control" | "account";
 
 const PAGE_TITLES: Record<Page, string> = {
   overview: "Overview", insights: "Insights", people: "People", events: "Events", cohorts: "Cohorts", dashboards: "Dashboards", alerts: "Alerts",
-  settings: "Settings", team: "Team", account: "Account",
+  settings: "Settings", team: "Team", control: "Control panel", account: "Account",
 };
 
 /** Phones only (CSS shows it under 760px); dismissing it is remembered in this browser. */
@@ -131,6 +133,7 @@ export default function App() {
   const isDemo = !user;
   const instanceAdmin = user?.role === "owner" || user?.role === "admin";
   const project = projects.find((p) => p.id === projectId);
+  setZone(project?.timezone); // before any report or range below is computed
   const role = project?.role ?? "viewer";
   const readOnly = role === "viewer";
 
@@ -140,6 +143,7 @@ export default function App() {
     ...(role === "admin" && !isDemo ? [["alerts", "Alerts"] as [Page, string]] : []),
     ...(role === "admin" ? [["settings", "Settings"] as [Page, string]] : []),
     ...(instanceAdmin ? [["team", "Team"] as [Page, string]] : []),
+    ...(instanceAdmin ? [["control", "Control panel"] as [Page, string]] : []),
   ];
   const current: Page = navItems.some(([k]) => k === page) || (page === "account" && user) ? page : "overview";
   const explore = (r: Report) => { setReport(normalizeReport(r)); setPage("insights"); };
@@ -178,6 +182,7 @@ export default function App() {
         )}
         {current === "account" && user ? <Account me={user} projects={projects} onSignedOut={signedOut} toast={toast} />
           : current === "team" && user && instanceAdmin ? <Team me={user} projects={projects} toast={toast} />
+          : current === "control" && user && instanceAdmin ? <ControlPanel isOwner={user.role === "owner"} toast={toast} />
           : loaded && projects.length === 0 && !isDemo ? <NoProjects canCreate={instanceAdmin} onCreated={loadProjects} />
           : !project ? <div className="empty">Loading projects…</div> : (
             <PageBoundary resetKey={`${current}:${project.id}`}>
@@ -186,7 +191,7 @@ export default function App() {
               {current === "insights" && <Insights key={project.id} project={project.id} report={report} setReport={setReport} toast={toast} readOnly={readOnly} openPeople={openPeople} />}
               {current === "people" && <People key={project.id} project={project.id} query={peopleQuery} setQuery={setPeopleQuery} readOnly={readOnly} toast={toast} canDelete={role === "admin" && !isDemo} />}
               {current === "events" && <Events project={project.id} explore={explore} canEdit={!readOnly} toast={toast} />}
-              {current === "dashboards" && <Dashboards project={project.id} readOnly={readOnly} openInInsights={explore} openPeople={openPeople} />}
+              {current === "dashboards" && <Dashboards project={project.id} readOnly={readOnly} openInInsights={explore} openPeople={openPeople} canAdmin={role === "admin" && !isDemo} toast={toast} />}
               {current === "alerts" && role === "admin" && <Alerts key={project.id} project={project.id} toast={toast} />}
               {current === "settings" && role === "admin" && (
                 <Settings project={project} projects={projects} instanceAdmin={instanceAdmin} canDeleteData={!!user?.can_delete_data} toast={toast} onChanged={loadProjects}

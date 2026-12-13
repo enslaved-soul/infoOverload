@@ -105,29 +105,85 @@ func (h *Handler) handleCreateProject(w http.ResponseWriter, r *http.Request, p 
 	writeJSON(w, pr)
 }
 
-func (h *Handler) handleRenameProject(w http.ResponseWriter, r *http.Request) {
+// handleUpdateProject changes a project's name, time zone, ingestion rules (project admins) or automatic
+// retention (which deletes data, so it also needs the permission to delete data).
+func (h *Handler) handleUpdateProject(w http.ResponseWriter, r *http.Request) {
 	id := r.PathValue("id")
 	p, ok := h.can(w, r, id, meta.ProjectAdmin)
 	if !ok {
 		return
 	}
-	var body struct {
-		Name string `json:"name"`
-	}
-	if !decode(w, r, &body) {
+	var b meta.ProjectSettings
+	if !decode(w, r, &b) {
 		return
 	}
-	name, ok := validName(w, body.Name)
-	if !ok {
+	detail := map[string]any{}
+	if b.Name != nil {
+		name, ok := validName(w, *b.Name)
+		if !ok {
+			return
+		}
+		b.Name, detail["name"] = &name, name
+	}
+	if b.Timezone != nil {
+		if !meta.ValidTimezone(*b.Timezone) {
+			http.Error(w, "unknown time zone; use an IANA name such as Asia/Kolkata or Europe/London", http.StatusBadRequest)
+			return
+		}
+		detail["timezone"] = *b.Timezone
+	}
+	if b.RetentionDays != nil {
+		if _, ok := h.deleter(w, r, id); !ok {
+			return
+		}
+		if d := *b.RetentionDays; d != 0 && (d < 30 || d > 3650) {
+			http.Error(w, "keep data for 30 to 3650 days, or 0 to keep everything", http.StatusBadRequest)
+			return
+		}
+		detail["retention_days"] = *b.RetentionDays
+	}
+	if b.IngestPaused != nil {
+		detail["ingest_paused"] = *b.IngestPaused
+	}
+	if b.BlockedEvents != nil {
+		ev := []string{}
+		seen := map[string]bool{}
+		for _, e := range *b.BlockedEvents {
+			e = strings.TrimSpace(e)
+			if e == "" || seen[e] {
+				continue
+			}
+			if len(e) > 256 {
+				http.Error(w, "event names are at most 256 characters", http.StatusBadRequest)
+				return
+			}
+			seen[e] = true
+			ev = append(ev, e)
+		}
+		if len(ev) > 200 {
+			http.Error(w, "block at most 200 event names", http.StatusBadRequest)
+			return
+		}
+		b.BlockedEvents, detail["blocked_events"] = &ev, ev
+	}
+	if len(detail) == 0 {
+		http.Error(w, "nothing to change", http.StatusBadRequest)
 		return
 	}
 	ctx, cancel := h.adminCtx(r)
 	defer cancel()
-	if err := h.meta.RenameProject(ctx, id, name); err != nil {
+	if err := h.meta.UpdateProject(ctx, id, b); err != nil {
 		h.adminFail(w, err)
 		return
 	}
-	h.audit(ctx, p, "project.renamed", id, map[string]any{"name": name})
+	if b.RetentionDays != nil && *b.RetentionDays > 0 {
+		go h.meta.RetentionPass(context.Background()) // apply the new limit now rather than at the next pass
+	}
+	action := "project.updated"
+	if len(detail) == 1 && b.Name != nil {
+		action = "project.renamed"
+	}
+	h.audit(ctx, p, action, id, detail)
 	w.WriteHeader(http.StatusNoContent)
 }
 

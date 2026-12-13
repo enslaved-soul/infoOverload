@@ -46,8 +46,8 @@ func (q *Q) Retention(ctx context.Context, s RetentionSpec, from, to time.Time) 
 	if s.Mode != "first_time" && s.Mode != "recurring" {
 		return nil, invalid("mode must be first_time or recurring")
 	}
-	bucket, _ := bucketSQL(s.Period)
-	if _, err := buckets(from, to, s.Period); err != nil {
+	bucket, _ := q.bucketSQL(s.Period)
+	if _, err := q.buckets(from, to, s.Period); err != nil {
 		return nil, err
 	}
 

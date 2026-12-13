@@ -99,8 +99,8 @@ func (h *Handler) identify(r *http.Request) *principal {
 			return &principal{user: &u, roles: roles, session: hash}
 		}
 	}
-	if c, err := r.Cookie(demoCookie); err == nil && h.demoProject != "" {
-		if p, ok := h.signer.Viewer(c.Value); ok && p == h.demoProject {
+	if c, err := r.Cookie(demoCookie); err == nil && h.demo() != "" {
+		if p, ok := h.signer.Viewer(c.Value); ok && p == h.demo() {
 			return &principal{demo: p}
 		}
 	}

@@ -19,6 +19,8 @@ type Runner struct {
 	QueryCtx func(ctx context.Context) context.Context
 	AppURL   string // link in messages, e.g. https://app.example.com
 	Now      func() time.Time
+	// Enabled, when set, can switch checking off (the control panel); alerts stay saved and resume later.
+	Enabled func() bool
 }
 
 const (
@@ -44,6 +46,9 @@ func (r *Runner) Run(ctx context.Context) {
 
 // Tick checks every alert that is due.
 func (r *Runner) Tick(ctx context.Context) error {
+	if r.Enabled != nil && !r.Enabled() {
+		return nil
+	}
 	for {
 		due, err := r.Store.ClaimDueAlerts(ctx, 20, claimLease)
 		if err != nil {

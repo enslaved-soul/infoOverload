@@ -1,6 +1,6 @@
 import {
-  PROPERTY_MEASURES, type Alert, type AlertDefinition, type AlertEvent, type DataDeletion, type DataScope, type DeletionPreview, type Definition, type ApiKey, type AuditEntry, type InstanceRole, type Invite, type Membership, type ProjectRole, type User, type Cohort, type CohortDef, type CohortPreview, type Dashboard, type DashboardItem, type EventInfo,
-  type EventSchema, type Filter, type PeopleQuery, type PeopleResult, type Person, type PersonEvent, type PersonProperty, type Project, type Report,
+  PROPERTY_MEASURES, type Alert, type AlertDefinition, type Annotation, type SystemInfo, type Tuning, type ImportReport, type Digest, type DigestInput, type Share, type SharedDashboard, type CorrelationResult, type AlertEvent, type DataDeletion, type DataScope, type DeletionPreview, type Definition, type ApiKey, type AuditEntry, type InstanceRole, type Invite, type Membership, type ProjectRole, type User, type Cohort, type CohortDef, type CohortPreview, type Dashboard, type DashboardItem, type EventInfo,
+  type EventSchema, type Filter, type PeopleQuery, type PeopleResult, type Person, type PersonEvent, type PersonProperty, type Project, type ProjectSettings, type Report,
 } from "./types";
 import { resolveISO } from "./range";
 
@@ -35,6 +35,21 @@ async function call<T>(method: string, path: string, body?: unknown, project?: s
 
 export interface Me { user: User | null; demo_project?: string }
 
+/** Uploads a file of past events (Settings → Import); a dry run only checks it. */
+async function importEvents(project: string, file: Blob, dryRun: boolean, format = ""): Promise<ImportReport> {
+  const q = new URLSearchParams();
+  if (dryRun) q.set("dry_run", "1");
+  if (format) q.set("format", format);
+  const res = await fetch(`/api/v1/admin/projects/${project}/import?${q}`, {
+    method: "POST", credentials: "same-origin", body: file,
+    headers: { "X-Requested-With": "infooverload", "Content-Type": "application/octet-stream" },
+  });
+  if (res.status === 401) onUnauthorized();
+  if (res.status === 413) throw new ApiError(413, "The file is too large: import at most 200 MB at a time (split bigger files).");
+  if (!res.ok) throw new ApiError(res.status, (await res.text()).trim() || res.statusText);
+  return res.json();
+}
+
 export const api = {
   authConfig: () => call<{ demo: boolean; setup_required: boolean }>("GET", "/v1/auth/config"),
   me: () => call<Me>("GET", "/v1/auth/me"),
@@ -56,6 +71,7 @@ export const api = {
   resetLink: (id: string) => call<{ token: string; expires_at: string }>("POST", `/v1/admin/users/${id}/reset`),
   audit: (limit = 100) => call<{ entries: AuditEntry[] }>("GET", `/v1/admin/audit?limit=${limit}`).then((r) => r.entries),
   renameProject: (id: string, name: string) => call<void>("PATCH", `/v1/admin/projects/${id}`, { name }),
+  updateProject: (id: string, patch: ProjectSettings) => call<void>("PATCH", `/v1/admin/projects/${id}`, patch),
 
   projects: () => call<{ projects: Project[] }>("GET", "/v1/admin/projects").then((r) => r.projects),
   createProject: (name: string) => call<Project>("POST", "/v1/admin/projects", { name }),
@@ -109,6 +125,28 @@ export const api = {
   deletePerson: (project: string, id: string) =>
     call<{ devices: number }>("DELETE", `/v1/admin/projects/${project}/people/${encodeURIComponent(id)}`),
 
+  /** The funnel's "what converters do differently" comparison between two steps. */
+  funnelCorrelation: (project: string, report: Report, from: number, to: number) =>
+    call<{ result: CorrelationResult }>("POST", "/v1/query", { ...toQueryBody(report), type: "funnel_correlation", group_by: "", correlate_from: from, correlate_to: to }, project)
+      .then((r) => r.result),
+  importEvents,
+  system: () => call<SystemInfo>("GET", "/v1/admin/system"),
+  updateTuning: (patch: Record<string, unknown>) => call<Tuning>("PUT", "/v1/admin/system/settings", patch),
+  systemAction: (body: Record<string, string>) => call<void>("POST", "/v1/admin/system/actions", body),
+  shares: (dashboard: string) => call<{ shares: Share[] }>("GET", `/v1/admin/dashboards/${dashboard}/shares`).then((r) => r.shares),
+  createShare: (dashboard: string) => call<{ share: Share; token: string }>("POST", `/v1/admin/dashboards/${dashboard}/shares`),
+  deleteShare: (id: string) => call<void>("DELETE", `/v1/admin/shares/${id}`),
+  digests: (dashboard: string) => call<{ digests: Digest[] }>("GET", `/v1/admin/dashboards/${dashboard}/digests`).then((r) => r.digests),
+  createDigest: (dashboard: string, d: DigestInput) => call<Digest>("POST", `/v1/admin/dashboards/${dashboard}/digests`, d),
+  updateDigest: (id: string, d: DigestInput) => call<Digest>("PUT", `/v1/admin/digests/${id}`, d),
+  deleteDigest: (id: string) => call<void>("DELETE", `/v1/admin/digests/${id}`),
+  sendDigest: (id: string) => call<{ delivered: boolean; error?: string }>("POST", `/v1/admin/digests/${id}/send`),
+  sharedDashboard: (token: string) => call<SharedDashboard>("GET", `/v1/shared/${encodeURIComponent(token)}`),
+  sharedQuery: <T>(token: string, item: string, range?: string) =>
+    call<{ result: T }>("POST", `/v1/shared/${encodeURIComponent(token)}/items/${encodeURIComponent(item)}`, range ? { range } : {}).then((r) => r.result),
+  annotations: (project: string) => call<{ annotations: Annotation[] }>("GET", `/v1/admin/projects/${project}/annotations`).then((r) => r.annotations),
+  createAnnotation: (project: string, at: string, text: string) => call<Annotation>("POST", `/v1/admin/projects/${project}/annotations`, { at, text }),
+  deleteAnnotation: (id: string) => call<void>("DELETE", `/v1/admin/annotations/${id}`),
   deletions: (project: string) => call<{ deletions: DataDeletion[] }>("GET", `/v1/admin/projects/${project}/deletions`).then((r) => r.deletions),
   previewDeletion: (project: string, scope: DataScope) => call<DeletionPreview>("POST", `/v1/admin/projects/${project}/deletions/preview`, scope),
   deleteData: (project: string, scope: DataScope, confirm: string) =>

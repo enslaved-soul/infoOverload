@@ -51,3 +51,23 @@ describe("time ranges", () => {
     expect(granularityFor("minute", "180d")).toBe("day"); // a month is coarser than the whole range: the coarsest that fits
   });
 });
+
+describe("time ranges in the project's time zone", () => {
+  it("starts days at the zone's midnight", async () => {
+    const { setZone } = await import("./zone");
+    setZone("Asia/Kolkata");
+    try {
+      // 13 Dec 2026, 20:00 UTC is 14 Dec 01:30 in India: "today" began 13 Dec 18:30 UTC.
+      const now = new Date("2026-12-13T20:00:00Z");
+      expect(resolve("today", now).from.toISOString()).toBe("2026-12-13T18:30:00.000Z");
+      expect(resolve("yesterday", now).to.toISOString()).toBe("2026-12-13T18:30:00.000Z");
+      expect(resolve("7d", now).from.toISOString()).toBe("2026-12-06T18:30:00.000Z");
+      expect(resolve("2026-12-01..2026-12-02", now)).toEqual({ from: new Date("2026-11-30T18:30:00Z"), to: new Date("2026-12-02T18:30:00Z") });
+      expect(resolve("last:1:month", now).from.toISOString()).toBe("2026-11-13T18:30:00.000Z");
+      setZone("America/New_York"); // DST ends 1 Nov 2026: that day is 25 hours long
+      expect(resolve("2026-11-01..2026-11-01", now)).toEqual({ from: new Date("2026-11-01T04:00:00Z"), to: new Date("2026-11-02T05:00:00Z") });
+    } finally {
+      setZone("UTC");
+    }
+  });
+});

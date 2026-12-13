@@ -1,6 +1,6 @@
 # infoOverload
 
-Self-hosted product analytics (Mixpanel-style). Send events from your app with an SDK, then explore them in a dashboard: trends and rankings, funnels, retention, flows, lifecycle, frequency, sessions and traffic sources, A/B test results, saved dashboards, and alerts to Slack.
+Self-hosted product analytics (Mixpanel-style). Send events from your app with an SDK, then explore them in a dashboard: trends and rankings, funnels (with what sets converters apart), retention, flows, lifecycle, frequency, sessions and traffic sources, A/B test results, saved dashboards you can share by link or have posted to Slack, and alerts. A control panel shows how the installation is doing and tunes it.
 
 ```
  SDK ──► nginx :8082 ──► ingest-api (xN) ──► Redpanda ──► worker (xN) ──► ClickHouse (events)
@@ -14,11 +14,13 @@ Self-hosted product analytics (Mixpanel-style). Send events from your app with a
 | `ingest-api` | `ingestor/` | Validates the write key, stamps `project_id`, publishes to Redpanda. Stateless, scale it out. |
 | `worker` | `ingestor/cmd/worker` | Consumer group: batches events (1000 / 5s), inserts into ClickHouse, then commits offsets. |
 | `query` | `querying-engine/` | Query API (`/v1/query`), sign-in, and the API for accounts, projects, keys, dashboards and cohorts. |
-| `postgres` | | App data: users, sessions, roles, invites, audit log, projects, API keys, dashboards, cohorts, event definitions, alerts, data deletions. Events never go here. |
+| `postgres` | | App data: users, sessions, roles, invites, audit log, projects and their settings, API keys, dashboards, share links, digests, cohorts, event definitions, chart notes, alerts, data deletions, instance settings. Events never go here. |
 | `dashboard` | `dashboard/` | React SPA (served by nginx, which proxies `/api` to `query`). |
 | Web SDK | `sdk-web/` | Browser SDK: `init`, `track`, `page`, `identify`, `reset`; adds each visit's source (utm tags, referring site) to its events. |
 | React Native SDK | `sdk-react-native/` | iOS + Android: adds `screen`, app lifecycle events, deep links (with their utm tags as the session's source), offline queue ([docs](sdk-react-native/README.md)). |
-| SDK core | `sdk-core/` | Shared queue / retry / session / client logic, bundled into both SDKs (not published on its own). |
+| Node SDK | `sdk-node/` | Server-side Node.js (18+): `track`, `identify` with the user's id on each call, explicit timestamps for backfills, `flush` for serverless ([docs](sdk-node/README.md)). |
+| Python SDK | `sdk-python/` | Server-side Python (3.9+, standard library only): the same API from a thread-safe background sender ([docs](sdk-python/README.md)). |
+| SDK core | `sdk-core/` | Shared queue / retry / session / client logic, bundled into the web and React Native SDKs (not published on its own). |
 
 ## Performance
 
@@ -54,7 +56,8 @@ docker compose up -d --scale ingest-api=2 --scale worker=2
 - **Projects & keys.** A project is an isolated dataset. *Write keys* (SDK, send-only) and *read keys* (scripts, query-only) are managed in the dashboard and stored in Postgres; revocation takes effect within ~10s.
 - **Events.** `track(name, props)`; `props` is free-form JSON. Every event also carries `anon_id`, `user_id` (after `identify`), `session_id`, platform/app version/OS/device. A "user" is `user_id` if set, else `anon_id`.
 - **People and their properties.** `identify(userId, traits)` says who someone is, using whatever id your system has, and `traits` describe them with keys you choose (`{ plan: "pro", company: "Acme", seats: 12 }`); `setUserProperties(props)` updates them later (e.g. after an upgrade; `null` clears a key). The latest value of each key is kept per person and every report can filter or break down by it as `user.<key>`. Nothing is predefined: the dashboard lists whatever keys your app has sent.
-- **Reports.** Trends (with a ranking of every breakdown value), funnels, retention, flows, active users, lifecycle, frequency, sessions and A/B tests (below). Every report exports to CSV. Time is UTC.
+- **Reports.** Trends (with a ranking of every breakdown value), funnels, retention, flows, active users, lifecycle, frequency, sessions and A/B tests (below). Every report exports to CSV.
+- **Time zones.** Each project has one (Settings → Project settings, UTC by default). Days, weeks and hours in every report, alert, digest and date picker start at its midnight and on its hours, whatever the viewer's own computer is set to; India's half-hour offset included.
 - **Where visits come from.** The web SDK adds the `utm_source/medium/campaign/term/content` tags and `referring_domain` of the page each session started on to that session's events, and `initial_utm_source/medium/campaign` and `initial_referring_domain` (the first visit ever, kept on the device) to every event. Break any report down by them, or see sessions by source. `init({ attribution: false })` turns this off. The React Native SDK does the same from deep links: a `deep_link_opened` event for each link that opens the app, the link's `utm_*` tags on the rest of that session, and `initial_utm_*` from a link in the device's first session (see [its docs](sdk-react-native/README.md#deep-links-and-traffic-sources)).
 
 ## Query API
@@ -133,11 +136,23 @@ The dashboard's **Overview** page is a starter board built on these: active-user
 
 **Data hygiene** (Events page; editors and above). Give events and properties descriptions, hide test or junk events from the pickers (their data stays), and merge a misspelled or renamed event into another (`Sign Up` into `signup`): every report then reads the old name as the new one, past events included, and unmerging restores it. `GET /v1/meta/definitions`; `PUT /v1/admin/projects/{id}/definitions` with `{ "kind": "event" | "property", "name", "description", "hidden", "merged_into" }` (sending just kind and name clears it). Merges can't chain or loop. Project admins can also erase one person's data for a privacy request: **Delete this person's data** on their profile, or `DELETE /v1/admin/projects/{id}/people/{person}`, removes their events, linked device ids and properties (recorded in the activity log).
 
+**What converters do differently** (funnels, in Insights). Pick two steps and **Compare**: people who went on from the first to the second are set against those who didn't, by the other events they did in between (until converting, or the end of the window) and by the properties of the step they started from (plus platform and app version). Each row shows the conversion rate with and without it, how many times more (or less) likely converting was, and whether the difference is more than chance (two-proportion test, p < 0.05). Only values at least 10 people (and 1%) had are compared. It shows what goes with converting, not what causes it. API: `POST /v1/query` with `"type": "funnel_correlation"`, the funnel's fields, and `correlate_from` / `correlate_to`.
+
+**Chart notes.** Mark a date on a project's charts ("v2.3 shipped", "spring campaign"): **+ Add note** under any time chart in Insights (editors). Notes show as a dashed line on every trends, funnel, active-users, lifecycle and sessions chart of the project, on dashboards and share links too. `GET/POST /v1/admin/projects/{id}/annotations` (`{ "at", "text" }`), `DELETE /v1/admin/annotations/{id}`.
+
+**Sharing dashboards** (Dashboards → **Share**). A read-only link (editors) shows one dashboard to anyone who has it, without signing in: they see its cards and can change the time range, but can only run that dashboard's own saved reports (the server runs each card by its id, so a link can't be turned into other queries), and see nothing else in the project. Only a hash of the link is stored; it is shown once, works until turned off, and records when it was last opened. A **digest** (project admins) posts every card's headline number, with the change against the previous period, to Slack or any webhook every day or every week at an hour in the project's time zone; webhook addresses get the same checks as alerts. `POST /v1/admin/dashboards/{id}/shares`, `DELETE /v1/admin/shares/{id}`; `GET /v1/shared/{token}` and `POST /v1/shared/{token}/items/{card}` (optionally `{ "range": "7d" }`); `/v1/admin/dashboards/{id}/digests`, `/v1/admin/digests/{id}` (`PUT`, `DELETE`, `POST …/send` to try one).
+
+**Importing history** (Settings → **Import past events**, project admins). Upload a file of past events, with no age limit: newline-delimited JSON in the SDKs' own format or a Mixpanel export (`{"event", "properties": {"time", "distinct_id", "$insert_id", …}}`), a JSON array, or CSV with `event` and `time` columns plus `user_id` and/or `anon_id` (other columns become properties; numbers and true/false are typed, values with leading zeros stay text). **Check file** reads it without storing anything and lists the rows it can't use; **Import** stores it. Events whose id is already stored are skipped, and rows without an id get one from their content, so importing the same file twice adds nothing. Up to 200 MB per upload. `POST /v1/admin/projects/{id}/import[?dry_run=1]` with the file as the body.
+
+**Project settings** (Settings, project admins): the time zone; **Keep data for** N days (events older than that are deleted once a day, listed under Delete data; it deletes data, so it needs the permission to delete data); **Pause** ingestion (the gateway still answers 202, so SDKs don't pile events up to resend, but drops them); and **blocked events**, names dropped on arrival (`X-Events-Blocked` in the response). Ingestion rules reach the gateway within about 10 seconds. `PATCH /v1/admin/projects/{id}` with any of `name`, `timezone`, `retention_days` (0 = off), `ingest_paused`, `blocked_events`.
+
+**Control panel** (owners and admins). How the installation is doing: events stored and in the last 24 hours (with an hourly chart), disk free, ClickHouse and Postgres status, table sizes, usage per project (events, last event, estimated storage, time zone, retention, ingestion), alerts, digests, share links and deletions, and the day's reports (count, failures, median and 95th-percentile time, the 10 slowest with their SQL). Settings that apply without a restart, defaulting to the environment: memory per report, report time limit (5–110 s), the oldest event the SDKs may send, and on/off switches for checking alerts, sending digests and the public demo. Maintenance: compact people data (`OPTIMIZE … FINAL` on identity links and person properties), build the event-id index for older data, and (owners) stop a running ClickHouse deletion. Every change is in the activity log. `GET /v1/admin/system`, `PUT /v1/admin/system/settings`, `POST /v1/admin/system/actions`.
+
 **Alerts** (project admins, **Alerts** page). An alert measures an event's count or distinct people each hour or day and fires when it goes above or below a number, or drops or rises by a percentage against the usual value (the same hour on each of the previous 7 days, or the previous 7 days' average). It is checked once each window has closed (plus 5 minutes for late events), and a webhook is called when it starts firing and when it resolves, not on every check. A Slack incoming webhook works as is (`{"text": ...}`, also Mattermost and Google Chat); anything else gets the same JSON with an `alert` object. Webhook URLs must be public `https` addresses: the server refuses loopback, private, link-local (cloud metadata) and other internal addresses, checked on the address actually dialled, and doesn't follow redirects (`ALERT_WEBHOOK_ALLOW_PRIVATE=1` lifts this for a receiver on your own network). URLs are stored as secrets and shown only by host. Each alert keeps its last 100 messages; **Send test** posts one now. Several query replicas share the work without double-sending.
 
 Helper endpoints: `GET /v1/meta/events`, `/v1/meta/properties?event=`, `/v1/meta/values?event=&field=`, and `GET /v1/meta/schema?days=30` (per-event counts, users, first/last seen, platforms, and property types/coverage/examples; properties are sampled from each event's latest 1000 occurrences).
 
-Tests: unit tests run with `go test ./...`; the query engine also has integration tests that load hand-built people into a real ClickHouse and check every KPI against numbers worked out by hand (`CLICKHOUSE_ADDR=localhost:9001 CLICKHOUSE_PASSWORD=dev go test -tags integration ./internal/query/` with the dev stack running), the account store has integration tests against a throwaway Postgres database (`go test -tags integration ./internal/meta/`), and alerts are tested end to end, firing and resolving against Postgres, ClickHouse and a local webhook receiver (`go test -tags integration ./internal/alerts/`).
+Tests: unit tests run with `go test ./...`; the query engine also has integration tests that load hand-built people into a real ClickHouse and check every KPI against numbers worked out by hand (`CLICKHOUSE_ADDR=localhost:9001 CLICKHOUSE_PASSWORD=dev go test -tags integration ./internal/query/` with the dev stack running), the account store has integration tests against a throwaway Postgres database (`go test -tags integration ./internal/meta/`), alerts are tested end to end, firing and resolving against Postgres, ClickHouse and a local webhook receiver (`go test -tags integration ./internal/alerts/`), and bulk deletion, retention, the funnel comparison and digest headlines have integration tests of their own. The server's reading of saved report ranges is tested against the same cases as the dashboard's, time zones and daylight-saving days included.
 
 ## Accounts and roles
 
@@ -176,9 +191,9 @@ How it is protected:
 | `QUERY_READ_KEYS` / `INGESTOR_WRITE_KEYS` | query / ingest-api | – | Optional static `key:project_id,…` lists, in addition to keys created in the dashboard. |
 | `KAFKA_PARTITIONS` | compose | 6 | Partitions of the `events` topic (max parallel workers). |
 | `INGESTOR_BATCH_SIZE`, `INGESTOR_FLUSH_INTERVAL` | worker | 1000, 5s | |
-| `INGEST_MAX_EVENT_AGE` | ingest-api | `720h` (30 days) | Events with an older `time_stamp` are dropped (the response says how many in `X-Events-Dropped`); timestamps more than 5 minutes ahead are set to the arrival time. |
-| `QUERY_MAX_MEMORY` | query | 1 GiB | ClickHouse memory cap per report query, in bytes. Reports run read-only and cover at most 2 years. |
-| `APP_URL` | query | – (prod: `https://DASHBOARD_HOST`) | The dashboard's address, linked from alert messages. |
+| `INGEST_MAX_EVENT_AGE` | ingest-api | `720h` (30 days) | Events with an older `time_stamp` are dropped (the response says how many in `X-Events-Dropped`); timestamps more than 5 minutes ahead are set to the arrival time. The control panel can override it. Import has no age limit. |
+| `QUERY_MAX_MEMORY` | query | 1 GiB | ClickHouse memory cap per report query, in bytes (the control panel can override it). Reports run read-only and cover at most 2 years. |
+| `APP_URL` | query | – (prod: `https://DASHBOARD_HOST`) | The dashboard's address, linked from alert and digest messages. |
 | `ALERT_WEBHOOK_ALLOW_PRIVATE` | query | – | `1` lets alert webhooks use plain HTTP and internal addresses. |
 | `DEV_BIND` | compose | `127.0.0.1` | Interface the local stack's ports listen on. `0.0.0.0` opens them to your network: set your own passwords first. |
 | `*_CORS_ORIGINS` | both APIs | `*` | |
@@ -267,7 +282,7 @@ Running it again replaces the demo. The simulation is deterministic (every user 
 
 ## Publishing the SDKs to npm
 
-`@infooverload/web` and `@infooverload/react-native` are published; `@infooverload/core` is private and bundled into both. You need an npm account that owns the `@infooverload` scope (create an org with that name, or rename the scope everywhere) and 2FA enabled.
+`@infooverload/web` and `@infooverload/react-native` are published; `@infooverload/core` is private and bundled into both. `@infooverload/node` (`sdk-node/`) publishes the same way (`npm publish -w @infooverload/node`); the Python SDK goes to PyPI from `sdk-python/` (`python -m build && twine upload dist/*`). You need an npm account that owns the `@infooverload` scope (create an org with that name, or rename the scope everywhere) and 2FA enabled.
 
 ```sh
 npm login
@@ -290,10 +305,11 @@ npm publish -w @infooverload/react-native
 - Existing ClickHouse parts predate the `event_id` index (new inserts are indexed); dedup is still correct, just slower on old data. Run `ALTER TABLE events MATERIALIZE INDEX idx_event_id` to backfill.
 - Properties are JSON text in one column; very property-heavy queries will be slower than typed columns.
 - Identity stitching maps each anonymous id to the user it was most recently identified as; a shared device that two people sign in on is attributed to the later one. Merging two different user ids into one person is not supported.
-- Days and weeks are UTC.
 - Alerts send to webhooks only (no email). A/B results are a fixed-horizon test: checking repeatedly while a test runs makes a false "win" more likely.
 - On React Native, attribution comes from deep links only: there is no referrer, and installs from an app store link need your deferred-link provider (or the Play Install Referrer) passed to `trackDeepLink`.
-- Events can be sent up to 30 days after they happened (`INGEST_MAX_EVENT_AGE`); there is no bulk import of older history yet.
+- The SDKs can send events up to 30 days after they happened (`INGEST_MAX_EVENT_AGE`); older history goes in through import, up to 200 MB per file.
+- Bulk deletion and retention rewrite ClickHouse parts; on a very large project a range deletion can take a while, and while identity links are rebuilt, people whose only links were in the deleted range briefly count as separate devices.
+- The funnel comparison looks at single events and single property values, not combinations, and shows association, not cause.
 - Breakdowns load the 200 largest values per metric (10 are shown); a formula or the previous period can read 0 for a value that ranks outside one metric's top 200. Flows read the 5,000 most common paths.
 
 ## Develop

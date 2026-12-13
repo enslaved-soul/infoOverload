@@ -2,6 +2,8 @@ import { useCallback, useEffect, useState } from "react";
 import { api, type DemoStatus } from "../api";
 import type { ApiKey, Project } from "../types";
 import { DeleteData } from "./DeleteData";
+import { ProjectSettingsCard } from "./ProjectSettings";
+import { ImportCard } from "./ImportCard";
 
 function DemoCard({ projects, onChanged, toast }: { projects: Project[]; onChanged: (select?: string) => void; toast: (m: string) => void }) {
   const [st, setSt] = useState<DemoStatus | null>(null);
@@ -128,11 +130,14 @@ track("app_opened", { plan: "pro" });`;
           <button className="btn" onClick={() => addKey("read")}>+ Read key</button>
         </div>
       </div>
+      <ProjectSettingsCard key={project.id + JSON.stringify([project.timezone, project.retention_days, project.ingest_paused, project.blocked_events])}
+        project={project} canDeleteData={canDeleteData} onSaved={() => onChanged(project.id)} toast={toast} />
       <div className="card">
         <h3 style={{ marginBottom: 8 }}>Send your first event</h3>
         <pre className="mono small" style={{ margin: 0, overflowX: "auto", background: "var(--surface-2)", padding: 12, borderRadius: 8 }}>{snippet}</pre>
         <button className="btn" style={{ marginTop: 10 }} onClick={() => copy(snippet)}>Copy snippet</button>
       </div>
+      <ImportCard key={"imp" + project.id} project={project} toast={toast} />
       {instanceAdmin && <DemoCard projects={projects} onChanged={onChanged} toast={toast} />}
       <DeleteData key={project.id} project={project} canDelete={canDeleteData} toast={toast} />
       {instanceAdmin && (

@@ -12,6 +12,7 @@ import (
 	"github.com/google/uuid"
 
 	"github.com/enslaved-soul/infoOverload/ingestor/internal/event"
+	"github.com/enslaved-soul/infoOverload/ingestor/internal/keys"
 )
 
 const (
@@ -36,6 +37,12 @@ type Publisher interface {
 // KeyResolver maps a write key to its project id.
 type KeyResolver interface {
 	Lookup(key string) (projectID string, ok bool)
+}
+
+// RuleSource is implemented by resolvers that also know the projects' ingestion rules (keys.Resolver).
+type RuleSource interface {
+	Rule(projectID string) keys.Rule
+	MaxAge() time.Duration
 }
 
 type Handler struct {
@@ -104,9 +111,24 @@ func (h *Handler) HandleBatch(w http.ResponseWriter, r *http.Request) {
 
 func (h *Handler) accept(w http.ResponseWriter, projectID string, evs []event.Event) {
 	now := h.now().UTC()
-	oldest := now.Add(-h.maxAge)
+	maxAge := h.maxAge
+	var rule keys.Rule
+	if rs, ok := h.keys.(RuleSource); ok {
+		rule = rs.Rule(projectID)
+		if a := rs.MaxAge(); a > 0 {
+			maxAge = a
+		}
+	}
+	// A paused project answers as if all went well, so SDKs don't pile events up to resend later.
+	if rule.Paused {
+		w.Header().Set("X-Events-Dropped", strconv.Itoa(len(evs)))
+		w.Header().Set("X-Ingest-Paused", "1")
+		w.WriteHeader(http.StatusAccepted)
+		return
+	}
+	oldest := now.Add(-maxAge)
 	kept := evs[:0]
-	tooOld := 0
+	tooOld, blocked := 0, 0
 	for i := range evs {
 		if evs[i].EventName == "" {
 			http.Error(w, fmt.Sprintf("event %d: event_name is required", i), http.StatusBadRequest)
@@ -130,11 +152,18 @@ func (h *Handler) accept(w http.ResponseWriter, projectID string, evs []event.Ev
 			tooOld++
 			continue
 		}
+		if rule.Blocked[evs[i].EventName] {
+			blocked++
+			continue
+		}
 		evs[i].ProjectID = projectID
 		kept = append(kept, evs[i])
 	}
-	if tooOld > 0 {
-		w.Header().Set("X-Events-Dropped", strconv.Itoa(tooOld))
+	if tooOld+blocked > 0 {
+		w.Header().Set("X-Events-Dropped", strconv.Itoa(tooOld+blocked))
+	}
+	if blocked > 0 {
+		w.Header().Set("X-Events-Blocked", strconv.Itoa(blocked))
 	}
 	if len(kept) == 0 {
 		w.WriteHeader(http.StatusAccepted)

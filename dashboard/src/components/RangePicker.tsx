@@ -1,14 +1,15 @@
 import { useEffect, useLayoutEffect, useRef, useState } from "react";
+import { zonedDate, zonedMidnight } from "../zone";
 import { MAX_DAYS, PRESETS, parseRange, rangeLabel, validRange, windowLabel, type TimeRange, type Unit } from "../range";
 
 const PANEL_W = 300;
 type Mode = "last" | "between" | "since";
-const today = () => new Date().toISOString().slice(0, 10);
-const daysAgo = (n: number) => new Date(Date.now() - n * 86_400_000).toISOString().slice(0, 10);
+const today = () => zonedDate(Date.now());
+const daysAgo = (n: number) => zonedDate(zonedMidnight(Date.now(), -n));
 
 /**
  * Date range control: the common presets in one click, or a custom range (the last N hours/days/weeks/months,
- * between two dates, or since a date). Shows the exact UTC window the choice resolves to before applying it.
+ * between two dates, or since a date). Shows the exact window (in the project time zone) the choice resolves to before applying it.
  */
 export function RangePicker({ value, onChange, align = "left" }: { value: TimeRange; onChange: (r: TimeRange) => void; align?: "left" | "right" }) {
   const [open, setOpen] = useState(false);

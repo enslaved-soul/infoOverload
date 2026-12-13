@@ -55,6 +55,9 @@ func TestDemoVisitorCannotChangeAnything(t *testing.T) {
 		{"GET", "/v1/admin/users", 401},
 		{"POST", "/v1/admin/invites", 401},
 		{"GET", "/v1/admin/audit", 401},
+		{"GET", "/v1/admin/system", 401}, // control panel: owners and admins
+		{"PUT", "/v1/admin/system/settings", 401},
+		{"POST", "/v1/admin/system/actions", 401},
 		{"POST", "/v1/admin/demo", 401},
 		{"POST", "/v1/auth/password", 401},
 		{"GET", "/v1/admin/projects/p_other/dashboards", 403},      // another project
@@ -66,6 +69,14 @@ func TestDemoVisitorCannotChangeAnything(t *testing.T) {
 		{"DELETE", "/v1/admin/alerts/al_1", 403},
 		{"POST", "/v1/admin/alerts/al_1/test", 403},
 		{"GET", "/v1/admin/alerts/al_1/events", 403},
+		{"POST", "/v1/admin/projects/p_demo/annotations", 403}, // notes: editors
+		{"POST", "/v1/admin/dashboards/d1/shares", 403},        // share links: editors
+		{"POST", "/v1/admin/projects/p_demo/import", 403},      // import: project admins
+		{"DELETE", "/v1/admin/shares/sh_1", 403},
+		{"POST", "/v1/admin/dashboards/d1/digests", 403}, // digests: project admins
+		{"PUT", "/v1/admin/digests/dg_1", 403},
+		{"POST", "/v1/admin/digests/dg_1/send", 403},
+		{"DELETE", "/v1/admin/annotations/an_1", 403},
 		{"GET", "/v1/admin/projects/p_demo/deletions", 403}, // bulk deletion: signed-in people only
 		{"POST", "/v1/admin/projects/p_demo/deletions/preview", 403},
 		{"POST", "/v1/admin/projects/p_demo/deletions", 403},

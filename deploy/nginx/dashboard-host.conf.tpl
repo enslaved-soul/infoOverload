@@ -14,6 +14,23 @@ server {
     add_header X-Content-Type-Options "nosniff" always;
     add_header Referrer-Policy "strict-origin-when-cross-origin" always;
 
+    # Importing history: large uploads that take minutes (the dashboard container applies the same limits).
+    location ~ ^/api/v1/admin/projects/[^/]+/import$ {
+        client_max_body_size 200m;
+        proxy_request_buffering off;
+        resolver 127.0.0.11 ipv6=off valid=5s;
+        set $dashboard http://dashboard:80;
+        proxy_pass $dashboard;
+        proxy_http_version 1.1;
+        proxy_set_header Host $host;
+        proxy_set_header X-Forwarded-For $remote_addr;
+        proxy_set_header X-Forwarded-Proto https;
+        proxy_hide_header X-Content-Type-Options;
+        proxy_hide_header Referrer-Policy;
+        proxy_read_timeout 900s;
+        proxy_send_timeout 900s;
+    }
+
     location / {
         resolver 127.0.0.11 ipv6=off valid=5s;
         set $dashboard http://dashboard:80;
@@ -26,6 +43,6 @@ server {
         # The dashboard container sends these too (for installs without the gateway); keep one copy, this server's.
         proxy_hide_header X-Content-Type-Options;
         proxy_hide_header Referrer-Policy;
-        proxy_read_timeout 30s;
+        proxy_read_timeout 120s;
     }
 }

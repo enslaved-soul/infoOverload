@@ -114,6 +114,11 @@ type Payload struct {
 
 // Send posts a message; any 2xx answer is success.
 func (n *Notifier) Send(ctx context.Context, webhook string, m Message) error {
+	return n.SendJSON(ctx, webhook, m)
+}
+
+// SendJSON posts any JSON body (digests use their own shape) with the same address checks.
+func (n *Notifier) SendJSON(ctx context.Context, webhook string, m any) error {
 	if err := n.CheckURL(webhook); err != nil {
 		return err
 	}

@@ -1,7 +1,7 @@
 {
   "name": "infooverload-sdks",
   "private": true,
-  "workspaces": ["sdk-core", "sdk-web", "sdk-react-native"],
+  "workspaces": ["sdk-core", "sdk-web", "sdk-react-native", "sdk-node"],
   "scripts": {
     "build": "npm run build --workspaces --if-present",
     "test": "npm test --workspaces --if-present",

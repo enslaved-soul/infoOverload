@@ -9,6 +9,9 @@ import { download, fileName, reportRows, toCSV } from "../csv";
 import { ExperimentView, FrequencyChart, LifecycleChart, SessionsView } from "./Analysis";
 import { ActiveChart, FunnelChart, RetentionGrid, TrendChart, type Ranking } from "./Charts";
 import { useReport } from "./useReport";
+import { FunnelCorrelation } from "./Correlation";
+import { NotesBar, NotesContext, useProjectNotes } from "./Notes";
+import { resolveRange } from "../api";
 
 const strip = (field: string) => field.replace(/^(props|user)\./, "");
 
@@ -23,8 +26,10 @@ function ranking(r: Report): Ranking | undefined {
 }
 
 /** Runs and draws a report. With `onColor`, legend swatches open a colour picker that reports each pick. */
-export function ReportView({ project, report, run, compact, onColor, onPeople, onView }: {
+export function ReportView({ project, report, run, compact, onColor, onPeople, onView, notesEditable }: {
   project: string; report: Report; run?: number; compact?: boolean; onColor?: OnColor;
+  /** Show the notes in range under the chart, with a form to add one. */
+  notesEditable?: boolean;
   /** Opens the People page for people picked out of this report (funnel steps). */
   onPeople?: (sel: FunnelSelection, title: string) => void;
   /** Switches the trends view (line, bar, table, ranking); it is saved with the report. */
@@ -40,6 +45,7 @@ export function ReportView({ project, report, run, compact, onColor, onPeople, o
     );
   });
   const s = useReport<unknown>(project, report, run);
+  const notes = useProjectNotes(project);
   if (!isRunnable(report)) {
     const hint = report.type === "funnel" ? "Choose an event for every step."
       : report.type === "flows" ? "Choose the event to start from."
@@ -50,13 +56,18 @@ export function ReportView({ project, report, run, compact, onColor, onPeople, o
   if (s.error) return <div className="empty error">{s.error}</div>;
   if (!s.data) return <div className="empty">{s.loading ? "Loading…" : ""}</div>;
   const entryLabel = report.sessions.entry_by ? strip(report.sessions.entry_by) : "Event";
+  const timeChart = ["trends", "funnel", "active", "lifecycle", "sessions"].includes(report.type) && !(report.type === "trends" && report.trends.view === "ranking");
+  const range = resolveRange(report.range);
   return (
+    <NotesContext.Provider value={notes}>
     <div style={{ opacity: s.loading ? 0.55 : 1, transition: "opacity .15s" }}>
       {report.type === "trends" && (
         <TrendChart data={s.data as TrendsResult} granularity={report.trends.granularity} compact={compact} {...paint}
           view={report.trends.view} onView={onView} ranking={ranking(report)} />
       )}
       {report.type === "funnel" && <FunnelChart data={s.data as FunnelResult} onPeople={funnelPeople} compact={compact} {...paint} />}
+      {/* Insights only (it sets notesEditable): the comparison runs on demand, not on dashboards. */}
+      {report.type === "funnel" && !compact && notesEditable !== undefined && <FunnelCorrelation project={project} report={report} />}
       {report.type === "retention" && <RetentionGrid cohorts={s.data as RetentionCohort[]} period={report.retention.period} {...paint} />}
       {report.type === "flows" && <FlowChart data={s.data as FlowsResult} compact={compact} colors={report.colors} onColor={onColor} within={report.flows.within} />}
       {report.type === "active" && <ActiveChart data={s.data as ActiveResult} compact={compact} {...paint} />}
@@ -66,6 +77,7 @@ export function ReportView({ project, report, run, compact, onColor, onPeople, o
         <SessionsView data={s.data as SessionsResult} granularity={report.sessions.granularity} entryLabel={entryLabel} compact={compact} {...paint} />
       )}
       {report.type === "experiment" && <ExperimentView data={s.data as ExperimentResult} conversion={report.experiment.conversion_event} compact={compact} />}
+      {!compact && timeChart && <NotesBar from={range.from} to={range.to} editable={!!notesEditable} />}
       {!compact && (
         <div className="row" style={{ justifyContent: "flex-end", marginTop: 10 }}>
           <button className="btn ghost small" onClick={() => download(fileName(reportTitle(report)), toCSV(reportRows(report, s.data)))}
@@ -73,6 +85,7 @@ export function ReportView({ project, report, run, compact, onColor, onPeople, o
         </div>
       )}
     </div>
+    </NotesContext.Provider>
   );
 }
 

@@ -52,11 +52,11 @@ func (q *Q) Sessions(ctx context.Context, s SessionsSpec, from, to time.Time) (*
 	if s.Granularity == "" {
 		s.Granularity = "day"
 	}
-	bucket, err := bucketSQL(s.Granularity)
+	bucket, err := q.bucketSQL(s.Granularity)
 	if err != nil {
 		return nil, err
 	}
-	all, err := buckets(from, to, s.Granularity)
+	all, err := q.buckets(from, to, s.Granularity)
 	if err != nil {
 		return nil, err
 	}

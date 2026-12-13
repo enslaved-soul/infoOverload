@@ -9,6 +9,7 @@ import (
 	"encoding/hex"
 	"encoding/json"
 	"errors"
+	"strings"
 	"sync"
 	"time"
 
@@ -27,6 +28,13 @@ type Project struct {
 	ID        string    `json:"id"`
 	Name      string    `json:"name"`
 	CreatedAt time.Time `json:"created_at"`
+	// Timezone (IANA name) is where the project's days, weeks and hours start.
+	Timezone string `json:"timezone"`
+	// RetentionDays, when set, deletes events older than that every day.
+	RetentionDays *int `json:"retention_days"`
+	// IngestPaused drops everything sent; BlockedEvents drops those event names.
+	IngestPaused  bool     `json:"ingest_paused"`
+	BlockedEvents []string `json:"blocked_events"`
 	// Role is what the caller may do in this project (admin | editor | viewer); set by the API, not stored here.
 	Role string `json:"role,omitempty"`
 }
@@ -63,6 +71,7 @@ type Store struct {
 	mu     sync.Mutex
 	cache  map[string]cachedKey
 	merges map[string]cachedMerges // project -> merged event names
+	zones  map[string]cachedZone   // project -> time zone
 }
 
 type cachedKey struct {
@@ -72,7 +81,7 @@ type cachedKey struct {
 }
 
 func New(db *pgxpool.Pool, ch driver.Conn) *Store {
-	return &Store{db: db, ch: ch, cache: make(map[string]cachedKey), merges: make(map[string]cachedMerges)}
+	return &Store{db: db, ch: ch, cache: make(map[string]cachedKey), merges: make(map[string]cachedMerges), zones: make(map[string]cachedZone)}
 }
 
 // DB exposes the pool for health checks.
@@ -143,32 +152,106 @@ func exec(ctx context.Context, db *pgxpool.Pool, sql string, args ...any) error 
 
 // ---- projects ----
 
+const projectCols = `id, name, created_at, timezone, retention_days, ingest_paused, blocked_events`
+
+func scanProject(r pgx.Row) (Project, error) {
+	var p Project
+	err := r.Scan(&p.ID, &p.Name, &p.CreatedAt, &p.Timezone, &p.RetentionDays, &p.IngestPaused, &p.BlockedEvents)
+	if p.BlockedEvents == nil {
+		p.BlockedEvents = []string{}
+	}
+	return p, err
+}
+
 func (s *Store) Projects(ctx context.Context) ([]Project, error) {
-	rows, err := s.db.Query(ctx, `SELECT id, name, created_at FROM projects ORDER BY created_at, id`)
+	rows, err := s.db.Query(ctx, `SELECT `+projectCols+` FROM projects ORDER BY created_at, id`)
 	if err != nil {
 		return nil, err
 	}
-	return pgx.CollectRows(rows, func(r pgx.CollectableRow) (Project, error) {
-		var p Project
-		err := r.Scan(&p.ID, &p.Name, &p.CreatedAt)
-		return p, err
-	})
+	return pgx.CollectRows(rows, func(r pgx.CollectableRow) (Project, error) { return scanProject(r) })
 }
 
 func (s *Store) Project(ctx context.Context, id string) (Project, error) {
-	var p Project
-	err := s.db.QueryRow(ctx, `SELECT id, name, created_at FROM projects WHERE id = $1`, id).Scan(&p.ID, &p.Name, &p.CreatedAt)
+	p, err := scanProject(s.db.QueryRow(ctx, `SELECT `+projectCols+` FROM projects WHERE id = $1`, id))
 	return p, notFound(err)
+}
+
+// ProjectSettings changes a project's settings; nil fields stay as they are. RetentionDays 0 turns retention off.
+type ProjectSettings struct {
+	Name          *string   `json:"name"`
+	Timezone      *string   `json:"timezone"`
+	RetentionDays *int      `json:"retention_days"`
+	IngestPaused  *bool     `json:"ingest_paused"`
+	BlockedEvents *[]string `json:"blocked_events"`
+}
+
+// ValidTimezone reports whether name is an IANA time zone both Go and ClickHouse understand.
+func ValidTimezone(name string) bool {
+	if name == "" || len(name) > 64 || strings.ContainsAny(name, "' \\") {
+		return false
+	}
+	_, err := time.LoadLocation(name)
+	return err == nil && name != "Local"
+}
+
+func (s *Store) UpdateProject(ctx context.Context, id string, ps ProjectSettings) error {
+	var retention any // NULL clears it
+	setRetention := ps.RetentionDays != nil
+	if setRetention && *ps.RetentionDays > 0 {
+		retention = *ps.RetentionDays
+	}
+	var blocked any
+	if ps.BlockedEvents != nil {
+		blocked = *ps.BlockedEvents
+	}
+	err := exec(ctx, s.db, `
+		UPDATE projects SET name = COALESCE($2, name), timezone = COALESCE($3, timezone),
+		       retention_days = CASE WHEN $4 THEN $5::int ELSE retention_days END,
+		       retention_ran_at = CASE WHEN $4 THEN NULL ELSE retention_ran_at END,
+		       ingest_paused = COALESCE($6, ingest_paused), blocked_events = COALESCE($7::text[], blocked_events)
+		WHERE id = $1`, id, ps.Name, ps.Timezone, setRetention, retention, ps.IngestPaused, blocked)
+	if err == nil && ps.Timezone != nil {
+		s.mu.Lock()
+		delete(s.zones, id)
+		s.mu.Unlock()
+	}
+	return err
+}
+
+type cachedZone struct {
+	loc *time.Location
+	exp time.Time
+}
+
+// ProjectZone is the project's time zone (UTC when unset or unknown), cached for a few seconds.
+func (s *Store) ProjectZone(ctx context.Context, id string) (*time.Location, error) {
+	s.mu.Lock()
+	if c, ok := s.zones[id]; ok && time.Now().Before(c.exp) {
+		s.mu.Unlock()
+		return c.loc, nil
+	}
+	s.mu.Unlock()
+	var name string
+	if err := s.db.QueryRow(ctx, `SELECT timezone FROM projects WHERE id = $1`, id).Scan(&name); err != nil {
+		if errors.Is(err, pgx.ErrNoRows) {
+			return time.UTC, nil
+		}
+		return time.UTC, err
+	}
+	loc, err := time.LoadLocation(name)
+	if err != nil {
+		loc = time.UTC
+	}
+	s.mu.Lock()
+	s.zones[id] = cachedZone{loc: loc, exp: time.Now().Add(10 * time.Second)}
+	s.mu.Unlock()
+	return loc, nil
 }
 
 func (s *Store) CreateProject(ctx context.Context, name string) (Project, error) {
-	p := Project{ID: "p_" + randHex(4), Name: name, CreatedAt: time.Now().UTC()}
+	p := Project{ID: "p_" + randHex(4), Name: name, CreatedAt: time.Now().UTC(), Timezone: "UTC", BlockedEvents: []string{}}
 	_, err := s.db.Exec(ctx, `INSERT INTO projects (id, name, created_at) VALUES ($1, $2, $3)`, p.ID, p.Name, p.CreatedAt)
 	return p, notFound(err)
-}
-
-func (s *Store) RenameProject(ctx context.Context, id, name string) error {
-	return exec(ctx, s.db, `UPDATE projects SET name = $2 WHERE id = $1`, id, name)
 }
 
 // EnsureProject creates a project with a fixed id unless it already exists (used by the built-in demo).

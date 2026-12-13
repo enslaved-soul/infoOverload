@@ -65,9 +65,18 @@ func (d Definition) step() time.Duration {
 }
 
 // Window returns the last closed window at now (allowing for Grace) and when the next one can be checked.
-func (d Definition) window(now time.Time) (start, end, next time.Time) {
-	end = now.UTC().Add(-Grace).Truncate(d.step())
-	return end.Add(-d.step()), end, end.Add(d.step()).Add(Grace)
+// Days and hours are the project's (loc): a daily alert looks at yesterday from its midnight.
+func (d Definition) window(now time.Time, loc *time.Location) (start, end, next time.Time) {
+	if loc == nil {
+		loc = time.UTC
+	}
+	t := now.Add(-Grace).In(loc)
+	if d.Window == "hour" {
+		end = time.Date(t.Year(), t.Month(), t.Day(), t.Hour(), 0, 0, 0, loc)
+		return end.Add(-time.Hour), end, end.Add(time.Hour).Add(Grace)
+	}
+	end = time.Date(t.Year(), t.Month(), t.Day(), 0, 0, 0, 0, loc)
+	return end.AddDate(0, 0, -1), end, end.AddDate(0, 0, 1).Add(Grace)
 }
 
 // Check is one evaluation.
@@ -84,10 +93,10 @@ func Evaluate(ctx context.Context, q *query.Q, d Definition, now time.Time) (*Ch
 	if err := d.Validate(); err != nil {
 		return nil, err
 	}
-	start, end, next := d.window(now)
+	start, end, next := d.window(now, q.Loc)
 	// The window plus the 7 days before it, in windows: the last point is the value; for hourly alerts the
 	// same hour on each earlier day is the baseline (traffic has a daily rhythm), for daily ones every day.
-	from := start.Add(-7 * 24 * time.Hour)
+	from := start.AddDate(0, 0, -7)
 	res, err := q.Trends(ctx, query.TrendsSpec{
 		Series:      []query.Metric{{Event: d.Event, Measure: d.Measure}},
 		Filters:     d.Filters,

@@ -94,7 +94,7 @@ func (h *Handler) handleAuthConfig(w http.ResponseWriter, r *http.Request) {
 		}
 		setup = n == 0
 	}
-	writeJSON(w, map[string]any{"demo": h.demoProject != "", "setup_required": setup})
+	writeJSON(w, map[string]any{"demo": h.demo() != "", "setup_required": setup})
 }
 
 // handleSetup creates the first owner. It needs the setup code (ADMIN_PASSWORD from the server's settings), so
@@ -215,13 +215,13 @@ func (h *Handler) handleLogout(w http.ResponseWriter, r *http.Request) {
 // handleDemoLogin gives a visitor a short-lived read-only session for the demo project. No password: the demo is
 // public by design. The token is signed, not stored.
 func (h *Handler) handleDemoLogin(w http.ResponseWriter, r *http.Request) {
-	if h.demoProject == "" {
+	if h.demo() == "" {
 		http.Error(w, "demo is not enabled", http.StatusNotFound)
 		return
 	}
 	ctx, cancel := h.adminCtx(r)
 	defer cancel()
-	if _, err := h.meta.Project(ctx, h.demoProject); err != nil {
+	if _, err := h.meta.Project(ctx, h.demo()); err != nil {
 		if errors.Is(err, meta.ErrNotFound) {
 			http.Error(w, "demo project not found", http.StatusNotFound)
 			return
@@ -229,8 +229,8 @@ func (h *Handler) handleDemoLogin(w http.ResponseWriter, r *http.Request) {
 		h.adminFail(w, err)
 		return
 	}
-	h.setCookie(w, r, demoCookie, h.signer.IssueViewer(h.demoProject, demoTTL), demoTTL)
-	writeJSON(w, map[string]any{"demo_project": h.demoProject})
+	h.setCookie(w, r, demoCookie, h.signer.IssueViewer(h.demo(), demoTTL), demoTTL)
+	writeJSON(w, map[string]any{"demo_project": h.demo()})
 }
 
 // handleInviteInfo shows what a link is for before the visitor fills in the form.

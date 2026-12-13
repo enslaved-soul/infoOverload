@@ -12,6 +12,7 @@ import (
 	"os/signal"
 	"syscall"
 	"time"
+	_ "time/tzdata" // project time zones work in minimal images without zoneinfo
 
 	"github.com/enslaved-soul/infoOverload/querying-engine/internal/alerts"
 	"github.com/enslaved-soul/infoOverload/querying-engine/internal/api"
@@ -113,7 +114,7 @@ func main() {
 		log.Printf("public read-only demo enabled for project %s", cfg.DemoProject)
 	}
 	runner := &alerts.Runner{Store: store, NewQ: handler.NewQ, Notifier: alerts.NewNotifier(cfg.AlertsAllowPrivate),
-		QueryCtx: handler.ReportContext, AppURL: cfg.AppURL}
+		QueryCtx: handler.ReportContext, AppURL: cfg.AppURL, Enabled: func() bool { return handler.Tuning().AlertsEnabled }}
 	handler.WithAlerts(runner)
 	srv := &http.Server{
 		Addr:              cfg.Addr,
@@ -128,6 +129,8 @@ func main() {
 	defer stop()
 	go runner.Run(ctx)
 	go store.ResumeDeletions(ctx) // bulk deletions a restart interrupted
+	go store.RunRetention(ctx)    // projects' "keep data for N days"
+	go handler.RunDigests(ctx)    // dashboards posted to Slack on a schedule
 
 	// When the built-in Demo project is the public demo, keep its data current: the simulation is continued
 	// from the newest stored event every few minutes, so charts never end in the past.

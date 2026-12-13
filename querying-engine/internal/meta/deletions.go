@@ -8,6 +8,8 @@ import (
 	"slices"
 	"sort"
 	"time"
+
+	"github.com/jackc/pgx/v5"
 )
 
 // DataScope picks the events a bulk deletion removes from a project: those in [From, To) (either end open)
@@ -353,4 +355,84 @@ func (s *Store) waitMutations(ctx context.Context, table string, since time.Time
 			delay *= 2
 		}
 	}
+}
+
+// RetentionRequester marks deletions made by a project's retention setting.
+const RetentionRequester = "retention policy"
+
+// RunRetention applies each project's retention setting about once a day, until ctx ends: events from before
+// midnight (project time) N days ago are deleted, recorded like any other deletion. Claiming a project is a
+// single UPDATE, so several replicas never run the same one.
+func (s *Store) RunRetention(ctx context.Context) {
+	t := time.NewTicker(30 * time.Minute)
+	defer t.Stop()
+	for {
+		s.RetentionPass(ctx)
+		select {
+		case <-ctx.Done():
+			return
+		case <-t.C:
+		}
+	}
+}
+
+// RetentionPass applies retention to every project that is due (and to any whose setting just changed).
+func (s *Store) RetentionPass(ctx context.Context) {
+	for {
+		qctx, cancel := context.WithTimeout(ctx, 10*time.Second)
+		var id, tz string
+		var days int
+		err := s.db.QueryRow(qctx, `
+			UPDATE projects SET retention_ran_at = now()
+			WHERE id = (SELECT id FROM projects WHERE retention_days IS NOT NULL
+			              AND (retention_ran_at IS NULL OR retention_ran_at < now() - interval '20 hours')
+			            ORDER BY retention_ran_at NULLS FIRST LIMIT 1 FOR UPDATE SKIP LOCKED)
+			RETURNING id, retention_days, timezone`).Scan(&id, &days, &tz)
+		cancel()
+		if err != nil {
+			if !errors.Is(err, pgx.ErrNoRows) && ctx.Err() == nil {
+				log.Printf("retention: %v", err)
+			}
+			return
+		}
+		if err := s.applyRetention(ctx, id, days, tz); err != nil {
+			log.Printf("retention for %s: %v", id, err)
+		}
+	}
+}
+
+// RetentionCutoff is midnight, in the project's zone, `days` days before now.
+func RetentionCutoff(now time.Time, days int, tz string) time.Time {
+	loc, err := time.LoadLocation(tz)
+	if err != nil {
+		loc = time.UTC
+	}
+	t := now.In(loc).AddDate(0, 0, -days)
+	return time.Date(t.Year(), t.Month(), t.Day(), 0, 0, 0, 0, loc)
+}
+
+func (s *Store) applyRetention(ctx context.Context, projectID string, days int, tz string) error {
+	cutoff := RetentionCutoff(time.Now(), days, tz)
+	sc := DataScope{To: &cutoff}
+	pctx, cancel := context.WithTimeout(ctx, time.Minute)
+	pv, err := s.PreviewDeletion(pctx, projectID, sc)
+	cancel()
+	if err != nil || pv.Events == 0 {
+		return err
+	}
+	cctx, cancel := context.WithTimeout(ctx, 10*time.Second)
+	d, err := s.CreateDeletion(cctx, DataDeletion{
+		ID: "del_" + randHex(6), ProjectID: projectID, To: &cutoff, Estimated: int64(pv.Events),
+		Requester: fmt.Sprintf("%s (%d days)", RetentionRequester, days),
+	}, "")
+	cancel()
+	if errors.Is(err, ErrBusy) {
+		return nil // a deletion is running; the next pass tries again
+	}
+	if err != nil {
+		return err
+	}
+	log.Printf("retention: deleting %d events of %s from before %s", pv.Events, projectID, cutoff.Format(time.RFC3339))
+	s.RunDeletion(d)
+	return nil
 }

@@ -46,3 +46,30 @@ func TestDataScope(t *testing.T) {
 		t.Error("touchesPersonProps")
 	}
 }
+
+func TestRetentionCutoff(t *testing.T) {
+	now := time.Date(2026, 12, 13, 20, 0, 0, 0, time.UTC) // 14 Dec 01:30 in India
+	if got := RetentionCutoff(now, 90, "Asia/Kolkata"); !got.Equal(time.Date(2026, 9, 14, 18, 30, 0, 0, time.UTC)) {
+		t.Errorf("IST cutoff = %v", got)
+	}
+	if got := RetentionCutoff(now, 30, "UTC"); !got.Equal(time.Date(2026, 11, 13, 0, 0, 0, 0, time.UTC)) {
+		t.Errorf("UTC cutoff = %v", got)
+	}
+}
+
+func TestNextDigestRun(t *testing.T) {
+	ist, _ := time.LoadLocation("Asia/Kolkata")
+	now := time.Date(2026, 12, 13, 4, 0, 0, 0, time.UTC) // Sun 13 Dec, 09:30 in India
+	if got := NextDigestRun(now, "daily", 9, 0, ist); !got.Equal(time.Date(2026, 12, 14, 3, 30, 0, 0, time.UTC)) {
+		t.Errorf("daily 09:00 IST = %v (09:00 has passed today, so tomorrow)", got)
+	}
+	if got := NextDigestRun(now, "daily", 10, 0, ist); !got.Equal(time.Date(2026, 12, 13, 4, 30, 0, 0, time.UTC)) {
+		t.Errorf("daily 10:00 IST = %v", got)
+	}
+	if got := NextDigestRun(now, "weekly", 9, 1, ist); !got.Equal(time.Date(2026, 12, 14, 3, 30, 0, 0, time.UTC)) || got.In(ist).Weekday() != time.Monday {
+		t.Errorf("weekly Monday 09:00 IST = %v", got)
+	}
+	if got := NextDigestRun(now, "weekly", 10, 0, ist); !got.Equal(time.Date(2026, 12, 13, 4, 30, 0, 0, time.UTC)) {
+		t.Errorf("weekly Sunday 10:00 IST = %v (today)", got)
+	}
+}

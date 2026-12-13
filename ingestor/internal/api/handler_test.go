@@ -9,6 +9,7 @@ import (
 	"time"
 
 	"github.com/enslaved-soul/infoOverload/ingestor/internal/event"
+	"github.com/enslaved-soul/infoOverload/ingestor/internal/keys"
 )
 
 type fakePub struct{ got []event.Event }
@@ -79,5 +80,38 @@ func TestAllTooOldIsAcceptedButNotPublished(t *testing.T) {
 	rec := post(t, h, `[{"event_name":"a","time_stamp":"2001-01-01T00:00:00Z"}]`)
 	if rec.Code != http.StatusAccepted || len(pub.got) != 0 || rec.Header().Get("X-Events-Dropped") != "1" {
 		t.Fatalf("status %d, published %d, dropped %q", rec.Code, len(pub.got), rec.Header().Get("X-Events-Dropped"))
+	}
+}
+
+type ruledKey struct {
+	oneKey
+	rule   keys.Rule
+	maxAge time.Duration
+}
+
+func (r ruledKey) Rule(string) keys.Rule { return r.rule }
+func (r ruledKey) MaxAge() time.Duration { return r.maxAge }
+
+func TestProjectIngestionRules(t *testing.T) {
+	now := time.Date(2026, 12, 13, 12, 0, 0, 0, time.UTC)
+	batch := `[{"event_name":"a"},{"event_name":"debug_ping"},{"event_name":"b","time_stamp":"2026-12-01T00:00:00Z"}]`
+
+	// Blocked names and the control panel's event age (7 days) are dropped; the rest goes through.
+	pub := &fakePub{}
+	h := NewHandler(pub, ruledKey{rule: keys.Rule{Blocked: map[string]bool{"debug_ping": true}}, maxAge: 7 * 24 * time.Hour}, 0)
+	h.now = func() time.Time { return now }
+	rec := post(t, h, batch)
+	if rec.Code != http.StatusAccepted || len(pub.got) != 1 || pub.got[0].EventName != "a" {
+		t.Fatalf("blocked: %d, published %v", rec.Code, pub.got)
+	}
+	if rec.Header().Get("X-Events-Dropped") != "2" || rec.Header().Get("X-Events-Blocked") != "1" {
+		t.Errorf("headers %v", rec.Header())
+	}
+
+	// Paused: accepted (so SDKs don't resend) and dropped.
+	pub = &fakePub{}
+	h = NewHandler(pub, ruledKey{rule: keys.Rule{Paused: true}}, 0)
+	if rec := post(t, h, batch); rec.Code != http.StatusAccepted || len(pub.got) != 0 || rec.Header().Get("X-Ingest-Paused") != "1" {
+		t.Errorf("paused: %d, published %d", rec.Code, len(pub.got))
 	}
 }

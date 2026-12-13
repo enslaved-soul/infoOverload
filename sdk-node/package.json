@@ -1,0 +1,58 @@
+{
+  "name": "@infooverload/node",
+  "version": "0.1.0",
+  "description": "Node.js server SDK for the infoOverload self-hosted analytics engine",
+  "keywords": [
+    "analytics",
+    "product-analytics",
+    "events",
+    "tracking",
+    "server",
+    "self-hosted",
+    "infooverload"
+  ],
+  "homepage": "https://github.com/enslaved-soul/infoOverload/tree/main/sdk-node#readme",
+  "bugs": {
+    "url": "https://github.com/enslaved-soul/infoOverload/issues"
+  },
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/enslaved-soul/infoOverload.git",
+    "directory": "sdk-node"
+  },
+  "type": "module",
+  "main": "./dist/index.cjs",
+  "module": "./dist/index.js",
+  "types": "./dist/index.d.ts",
+  "exports": {
+    ".": {
+      "types": "./dist/index.d.ts",
+      "import": "./dist/index.js",
+      "require": "./dist/index.cjs"
+    }
+  },
+  "files": [
+    "dist"
+  ],
+  "sideEffects": false,
+  "engines": {
+    "node": ">=18"
+  },
+  "scripts": {
+    "build": "tsup",
+    "dev": "tsup --watch",
+    "test": "vitest run",
+    "typecheck": "tsc --noEmit",
+    "prepublishOnly": "npm run typecheck && npm test && npm run build"
+  },
+  "license": "MIT",
+  "devDependencies": {
+    "@types/node": "*",
+    "tsup": "^8.5.1",
+    "typescript": "^5.9.3",
+    "vitest": "^5.1.0"
+  },
+  "publishConfig": {
+    "access": "public"
+  }
+}

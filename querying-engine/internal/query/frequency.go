@@ -39,7 +39,7 @@ func (q *Q) Frequency(ctx context.Context, s FrequencySpec, from, to time.Time) 
 	if s.Measure == "" {
 		s.Measure = "days"
 	}
-	per := map[string]string{"days": "uniqExact(toDate(ts))", "events": "count()"}[s.Measure]
+	per := map[string]string{"days": "uniqExact(" + q.dateSQL("ts") + ")", "events": "count()"}[s.Measure]
 	if per == "" {
 		return nil, invalid("measure must be days or events")
 	}

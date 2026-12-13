@@ -40,13 +40,13 @@ const DefaultQueryMemory = 1 << 30
 // anonymous, via the public demo) report can't take the server's memory or write anything. Big GROUP BYs
 // and sorts spill to disk at half the cap instead of failing.
 func (h *Handler) analyticsCtx(r *http.Request) (context.Context, context.CancelFunc) {
-	return context.WithTimeout(h.ReportContext(r.Context()), queryTimeout)
+	return context.WithTimeout(h.ReportContext(r.Context()), time.Duration(h.Tuning().QueryTimeoutSeconds)*time.Second)
 }
 
 // ReportContext carries the ClickHouse limits every report runs with (read-only, memory cap), for report
 // queries that don't come from a request (alerts).
 func (h *Handler) ReportContext(ctx context.Context) context.Context {
-	return clickhouse.Context(ctx, clickhouse.WithSettings(reportSettings(h.queryMemory)))
+	return clickhouse.Context(ctx, clickhouse.WithSettings(reportSettings(int64(h.Tuning().QueryMemoryMB)<<20)))
 }
 
 func reportSettings(mem int64) clickhouse.Settings {
@@ -78,6 +78,7 @@ type Handler struct {
 	// demoProject is the one project a demo visitor may see; empty disables the demo.
 	demoProject string
 	seeder      *demo.Seeder
+	tuning      tuningCache // control panel settings, cached
 }
 
 func NewHandler(conn driver.Conn, store *meta.Store, readKeys map[string]string, signer *auth.Signer, setupSecret string) *Handler {
@@ -146,7 +147,7 @@ func (h *Handler) Register(mux *http.ServeMux) {
 	// Projects and what belongs to them.
 	mux.HandleFunc("GET /v1/admin/projects", h.handleListProjects)
 	mux.HandleFunc("POST /v1/admin/projects", h.instanceAdmin(h.handleCreateProject))
-	mux.HandleFunc("PATCH /v1/admin/projects/{id}", h.handleRenameProject)
+	mux.HandleFunc("PATCH /v1/admin/projects/{id}", h.handleUpdateProject)
 	mux.HandleFunc("DELETE /v1/admin/projects/{id}", h.instanceAdmin(h.handleDeleteProject))
 	mux.HandleFunc("GET /v1/admin/projects/{id}/keys", h.handleListKeys)
 	mux.HandleFunc("POST /v1/admin/projects/{id}/keys", h.handleCreateKey)
@@ -161,6 +162,21 @@ func (h *Handler) Register(mux *http.ServeMux) {
 	mux.HandleFunc("DELETE /v1/admin/cohorts/{id}", h.handleDeleteCohort)
 	mux.HandleFunc("PUT /v1/admin/projects/{id}/definitions", h.handleSetDefinition)
 	mux.HandleFunc("DELETE /v1/admin/projects/{id}/people/{person}", h.handleDeletePerson)
+	mux.HandleFunc("GET /v1/admin/dashboards/{id}/shares", h.handleListShares)
+	mux.HandleFunc("POST /v1/admin/dashboards/{id}/shares", h.handleCreateShare)
+	mux.HandleFunc("DELETE /v1/admin/shares/{sid}", h.handleDeleteShare)
+	mux.HandleFunc("GET /v1/admin/dashboards/{id}/digests", h.handleListDigests)
+	mux.HandleFunc("POST /v1/admin/dashboards/{id}/digests", h.handleCreateDigest)
+	mux.HandleFunc("PUT /v1/admin/digests/{gid}", h.handleUpdateDigest)
+	mux.HandleFunc("DELETE /v1/admin/digests/{gid}", h.handleDeleteDigest)
+	mux.HandleFunc("POST /v1/admin/digests/{gid}/send", h.handleSendDigest)
+	// Shared dashboards: no sign-in; the token in the path is the access.
+	mux.HandleFunc("GET /v1/shared/{token}", h.handleSharedDashboard)
+	mux.HandleFunc("POST /v1/shared/{token}/items/{item}", h.handleSharedQuery)
+	mux.HandleFunc("POST /v1/admin/projects/{id}/import", h.handleImport)
+	mux.HandleFunc("GET /v1/admin/projects/{id}/annotations", h.handleListAnnotations)
+	mux.HandleFunc("POST /v1/admin/projects/{id}/annotations", h.handleCreateAnnotation)
+	mux.HandleFunc("DELETE /v1/admin/annotations/{aid}", h.handleDeleteAnnotation)
 	mux.HandleFunc("GET /v1/admin/projects/{id}/deletions", h.handleListDeletions)
 	mux.HandleFunc("POST /v1/admin/projects/{id}/deletions/preview", h.handlePreviewDeletion)
 	mux.HandleFunc("POST /v1/admin/projects/{id}/deletions", h.handleCreateDeletion)
@@ -182,6 +198,11 @@ func (h *Handler) Register(mux *http.ServeMux) {
 	mux.HandleFunc("POST /v1/admin/invites", h.instanceAdmin(h.handleCreateInvite))
 	mux.HandleFunc("DELETE /v1/admin/invites/{iid}", h.instanceAdmin(h.handleDeleteInvite))
 	mux.HandleFunc("GET /v1/admin/audit", h.instanceAdmin(h.handleAudit))
+
+	// Control panel (owners and admins).
+	mux.HandleFunc("GET /v1/admin/system", h.instanceAdmin(h.handleSystem))
+	mux.HandleFunc("PUT /v1/admin/system/settings", h.instanceAdmin(h.handleUpdateTuning))
+	mux.HandleFunc("POST /v1/admin/system/actions", h.instanceAdmin(h.handleSystemAction))
 }
 
 func (h *Handler) handleHealth(w http.ResponseWriter, _ *http.Request) {
@@ -214,6 +235,9 @@ type queryRequest struct {
 	Steps         []string `json:"steps"`
 	WindowSeconds uint64   `json:"window_seconds"`
 	Exclude       []string `json:"exclude"`
+	// funnel_correlation: compare people who reached step correlate_from with those who went on to correlate_to
+	CorrelateFrom int `json:"correlate_from"`
+	CorrelateTo   int `json:"correlate_to"`
 
 	// retention
 	StartEvent  string `json:"start_event"`
@@ -247,16 +271,21 @@ type queryRequest struct {
 // merged event names apply.
 func (h *Handler) NewQ(ctx context.Context, projectID string) *query.Q {
 	var merges map[string]string
+	loc := time.UTC
 	if h.meta != nil {
 		var err error
 		if merges, err = h.meta.Merges(ctx, projectID); err != nil {
 			log.Printf("event merges for %s: %v (reporting without them)", projectID, err)
+		}
+		if loc, err = h.meta.ProjectZone(ctx, projectID); err != nil {
+			log.Printf("time zone of %s: %v (reporting in UTC)", projectID, err)
 		}
 	}
 	return &query.Q{
 		Conn:    h.conn,
 		Project: projectID,
 		Merges:  merges,
+		Loc:     loc,
 		Cohort: func(ctx context.Context, id string) (*query.CohortDef, error) {
 			c, err := h.meta.Cohort(ctx, projectID, id)
 			if err != nil {
@@ -312,6 +341,11 @@ func (h *Handler) runQuery(ctx context.Context, q *query.Q, body queryRequest, f
 		}, from, to)
 	case "funnel":
 		result, err = q.Funnel(ctx, query.FunnelSpec{Steps: body.Steps, WindowSeconds: body.WindowSeconds, Filters: body.Filters, GroupBy: body.GroupBy, Exclude: body.Exclude}, from, to)
+	case "funnel_correlation":
+		result, err = q.FunnelCorrelation(ctx, query.CorrelationSpec{
+			Funnel: query.FunnelSpec{Steps: body.Steps, WindowSeconds: body.WindowSeconds, Filters: body.Filters, Exclude: body.Exclude},
+			From:   body.CorrelateFrom, To: body.CorrelateTo,
+		}, from, to)
 	case "retention":
 		result, err = q.Retention(ctx, query.RetentionSpec{
 			StartEvent: body.StartEvent, ReturnEvent: body.ReturnEvent, Period: body.Period, Periods: body.Periods,
@@ -335,7 +369,7 @@ func (h *Handler) runQuery(ctx context.Context, q *query.Q, body queryRequest, f
 			WindowDays: body.WindowDays, Control: body.Control, Filters: body.Filters,
 		}, from, to)
 	default:
-		err = errors.Join(query.ErrInvalid, errors.New("type must be trends, funnel, retention, active, flows, lifecycle, frequency, sessions or experiment"))
+		err = errors.Join(query.ErrInvalid, errors.New("type must be trends, funnel, funnel_correlation, retention, active, flows, lifecycle, frequency, sessions or experiment"))
 	}
 	return result, err
 }

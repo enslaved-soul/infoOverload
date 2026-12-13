@@ -5,8 +5,10 @@
 //   between      2026-11-01..2026-11-30                       whole days, both ends included
 //   since        2026-11-01..                                 up to now
 //
-// Everything is UTC, like the rest of the product. Relative ranges of days or longer start at midnight so the first
-// day on a chart is a whole day; hour ranges are exact.
+// Days start at midnight in the project's time zone (zone.ts), like the reports. Relative ranges of days or longer
+// start at midnight so the first day on a chart is a whole day; hour ranges are exact.
+
+import { dateStart, getZone, zonedMidnight, zonedMonth, zonedTime, zoneLabel } from "./zone";
 
 export type TimeRange = string;
 export type Unit = "hour" | "day" | "week" | "month";
@@ -35,14 +37,15 @@ export function parseRange(r: TimeRange): Parsed | null {
   const m = /^last:(\d{1,4}):(hour|day|week|month)$/.exec(r);
   if (m) return Number(m[1]) > 0 ? { kind: "last", n: Number(m[1]), unit: m[2] as Unit } : null;
   const [a, b, extra] = r.split("..");
-  if (extra === undefined && a && DATE.test(a)) {
+  const real = (d: string) => DATE.test(d) && !Number.isNaN(Date.parse(`${d}T00:00:00Z`));
+  if (extra === undefined && a && real(a)) {
     if (b === "") return { kind: "since", from: a };
-    if (b && DATE.test(b) && a <= b) return { kind: "between", from: a, to: b };
+    if (b && real(b) && a <= b) return { kind: "between", from: a, to: b };
   }
   return null;
 }
 
-const midnight = (t: number) => Math.floor(t / DAY) * DAY;
+/** A yyyy-mm-dd date as UTC midnight: only for writing the date itself in a label. */
 const dateMs = (d: string) => Date.parse(`${d}T00:00:00Z`);
 
 /** The absolute window a range covers right now: [from, to). */
@@ -52,21 +55,21 @@ export function resolve(r: TimeRange, now = new Date()): { from: Date; to: Date 
   let from: number, to = n;
   switch (p.kind) {
     case "preset":
-      if (p.id === "today") from = midnight(n);
-      else if (p.id === "yesterday") { from = midnight(n) - DAY; to = midnight(n); }
+      if (p.id === "today") from = zonedMidnight(n);
+      else if (p.id === "yesterday") { from = zonedMidnight(n, -1); to = zonedMidnight(n); }
       else if (p.id === "24h") from = n - DAY;
-      else from = midnight(n - PRESET_DAYS[p.id] * DAY);
+      else from = zonedMidnight(n, -PRESET_DAYS[p.id]!);
       break;
     case "last":
       if (p.unit === "hour") from = n - p.n * 3_600_000;
-      else if (p.unit === "month") { const d = new Date(n); d.setUTCMonth(d.getUTCMonth() - p.n); from = midnight(d.getTime()); }
-      else from = midnight(n - p.n * (p.unit === "week" ? 7 : 1) * DAY);
+      else if (p.unit === "month") { const d = zonedMonth(n); from = zonedTime(d.y, d.m - p.n, d.d); }
+      else from = zonedMidnight(n, -p.n * (p.unit === "week" ? 7 : 1));
       break;
     case "between":
-      from = dateMs(p.from); to = Math.min(dateMs(p.to) + DAY, n);
+      from = dateStart(p.from); to = Math.min(dateStart(p.to, 1), n);
       break;
     case "since":
-      from = dateMs(p.from);
+      from = dateStart(p.from);
       break;
   }
   if (to <= from) to = from + 1; // a range entirely in the future: empty, but still valid
@@ -101,11 +104,11 @@ export function rangeLabel(r: TimeRange): string {
   }
 }
 
-/** The exact window in words, e.g. "Nov 12, 00:00 – Dec 12, 14:05 UTC". */
+/** The exact window in words, e.g. "Nov 12, 00:00 – Dec 12, 14:05 IST" (in the project's time zone). */
 export function windowLabel(r: TimeRange): string {
   const { from, to } = resolve(r);
-  const f = (d: Date) => d.toLocaleString(undefined, { timeZone: "UTC", month: "short", day: "numeric", hour: "2-digit", minute: "2-digit", hourCycle: "h23" });
-  return `${f(from)} – ${f(to)} UTC`;
+  const f = (d: Date) => d.toLocaleString(undefined, { timeZone: getZone(), month: "short", day: "numeric", hour: "2-digit", minute: "2-digit", hourCycle: "h23" });
+  return `${f(from)} – ${f(to)} ${zoneLabel()}`;
 }
 
 export function validRange(r: unknown): r is TimeRange {

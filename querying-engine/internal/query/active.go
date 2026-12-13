@@ -58,8 +58,10 @@ func (q *Q) Active(ctx context.Context, s ActiveSpec, from, to time.Time) (*Acti
 }
 
 func (q *Q) active(ctx context.Context, s ActiveSpec, from, to time.Time) (*ActiveResult, error) {
-	first := from.UTC().Truncate(24 * time.Hour)
-	last := to.Add(-time.Millisecond).UTC().Truncate(24 * time.Hour)
+	// Days are calendar dates in the project's time zone. ClickHouse returns a Date as midnight UTC, so the
+	// days are keyed by their date and reported as the local midnight.
+	first := bucketStart(from, "day", q.loc())
+	last := bucketStart(to.Add(-time.Millisecond), "day", q.loc())
 	if last.Before(first) {
 		return nil, invalid("empty range")
 	}
@@ -81,21 +83,21 @@ func (q *Q) active(ctx context.Context, s ActiveSpec, from, to time.Time) (*Acti
 		       uniqExact(person) AS mau
 		FROM (
 			SELECT person, day, arrayJoin(arrayMap(i -> day + i, range(30))) AS d
-			FROM (SELECT DISTINCT person, toDate(ts) AS day FROM `+src+`)
+			FROM (SELECT DISTINCT person, `+q.dateSQL("ts")+` AS day FROM `+src+`)
 		)
-		WHERE d >= ? AND d <= ?
-		GROUP BY d ORDER BY d`, append(args, first, last)...)
+		WHERE d >= toDate(?) AND d <= toDate(?)
+		GROUP BY d ORDER BY d`, append(args, first.Format("2006-01-02"), last.Format("2006-01-02"))...)
 	if err != nil {
 		return nil, err
 	}
-	byDay := map[int64]*ActivePoint{}
+	byDay := map[string]*ActivePoint{}
 	for rows.Next() {
 		p := &ActivePoint{}
 		if err := rows.Scan(&p.Day, &p.DAU, &p.WAU, &p.MAU); err != nil {
 			rows.Close()
 			return nil, err
 		}
-		byDay[p.Day.Unix()] = p
+		byDay[p.Day.UTC().Format("2006-01-02")] = p
 	}
 	rows.Close()
 	if err := rows.Err(); err != nil {
@@ -108,12 +110,12 @@ func (q *Q) active(ctx context.Context, s ActiveSpec, from, to time.Time) (*Acti
 		return nil, err
 	}
 	nrows, err := q.Conn.Query(ctx, `
-		SELECT toDate(f) AS d, count() FROM (SELECT person, min(ts) AS f FROM `+all+` GROUP BY person)
+		SELECT `+q.dateSQL("f")+` AS d, count() FROM (SELECT person, min(ts) AS f FROM `+all+` GROUP BY person)
 		WHERE f >= ? AND f < ? GROUP BY d`, append(aargs, from, to)...)
 	if err != nil {
 		return nil, err
 	}
-	newByDay := map[int64]uint64{}
+	newByDay := map[string]uint64{}
 	var newTotal uint64
 	for nrows.Next() {
 		var d time.Time
@@ -122,7 +124,7 @@ func (q *Q) active(ctx context.Context, s ActiveSpec, from, to time.Time) (*Acti
 			nrows.Close()
 			return nil, err
 		}
-		newByDay[d.Unix()] = n
+		newByDay[d.UTC().Format("2006-01-02")] = n
 		newTotal += n
 	}
 	nrows.Close()
@@ -142,11 +144,13 @@ func (q *Q) active(ctx context.Context, s ActiveSpec, from, to time.Time) (*Acti
 
 	var dauSum, stickSum float64
 	for d := first; !d.After(last); d = d.AddDate(0, 0, 1) {
-		p := ActivePoint{Day: d}
-		if got := byDay[d.Unix()]; got != nil {
+		key := d.Format("2006-01-02")
+		p := ActivePoint{}
+		if got := byDay[key]; got != nil {
 			p = *got
 		}
-		p.NewUsers = newByDay[d.Unix()]
+		p.Day = d
+		p.NewUsers = newByDay[key]
 		if p.MAU > 0 {
 			p.Stickiness = float64(p.DAU) / float64(p.MAU)
 		}

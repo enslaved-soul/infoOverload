@@ -62,15 +62,23 @@ func TestBreached(t *testing.T) {
 
 func TestWindow(t *testing.T) {
 	d := Definition{Window: "hour"}
-	start, end, next := d.window(time.Date(2026, 12, 13, 10, 3, 0, 0, time.UTC))
+	start, end, next := d.window(time.Date(2026, 12, 13, 10, 3, 0, 0, time.UTC), nil)
 	// 10:03 is inside the 5-minute grace after 10:00, so the last closed window is 08:00–09:00.
 	if start.Hour() != 8 || end.Hour() != 9 || !next.Equal(time.Date(2026, 12, 13, 10, 5, 0, 0, time.UTC)) {
 		t.Errorf("hour window = %v..%v next %v", start, end, next)
 	}
 	d.Window = "day"
-	start, end, _ = d.window(time.Date(2026, 12, 13, 0, 10, 0, 0, time.UTC))
+	start, end, _ = d.window(time.Date(2026, 12, 13, 0, 10, 0, 0, time.UTC), nil)
 	if start.Day() != 12 || end.Day() != 13 {
 		t.Errorf("day window = %v..%v", start, end)
+	}
+	// In India the day closes at 18:30 UTC: at 19:00 UTC on the 13th, "yesterday" is the 13th, local.
+	if ist, err := time.LoadLocation("Asia/Kolkata"); err == nil {
+		start, end, next := d.window(time.Date(2026, 12, 13, 19, 0, 0, 0, time.UTC), ist)
+		if !start.Equal(time.Date(2026, 12, 12, 18, 30, 0, 0, time.UTC)) || !end.Equal(time.Date(2026, 12, 13, 18, 30, 0, 0, time.UTC)) ||
+			!next.Equal(time.Date(2026, 12, 14, 18, 35, 0, 0, time.UTC)) {
+			t.Errorf("IST day window = %v..%v next %v", start, end, next)
+		}
 	}
 }
 
