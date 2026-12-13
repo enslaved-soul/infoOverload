@@ -66,6 +66,9 @@ func TestDemoVisitorCannotChangeAnything(t *testing.T) {
 		{"DELETE", "/v1/admin/alerts/al_1", 403},
 		{"POST", "/v1/admin/alerts/al_1/test", 403},
 		{"GET", "/v1/admin/alerts/al_1/events", 403},
+		{"GET", "/v1/admin/projects/p_demo/deletions", 403}, // bulk deletion: signed-in people only
+		{"POST", "/v1/admin/projects/p_demo/deletions/preview", 403},
+		{"POST", "/v1/admin/projects/p_demo/deletions", 403},
 	} {
 		if rec := serve(h, tc.method, tc.path, demo, xrw); rec.Code != tc.want {
 			t.Errorf("%s %s as demo visitor = %d (%s), want %d", tc.method, tc.path, rec.Code, strings.TrimSpace(rec.Body.String()), tc.want)

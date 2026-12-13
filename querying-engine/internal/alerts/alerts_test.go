@@ -89,9 +89,9 @@ func TestDescribe(t *testing.T) {
 func TestWebhookAddresses(t *testing.T) {
 	n := NewNotifier(false)
 	for _, u := range []string{
-		"http://hooks.slack.com/x",           // not https
-		"https://127.0.0.1/hook",             // loopback
-		"https://169.254.169.254/latest",     // cloud metadata
+		"http://hooks.slack.com/x",       // not https
+		"https://127.0.0.1/hook",         // loopback
+		"https://169.254.169.254/latest", // cloud metadata
 		"https://10.0.0.5/x", "https://[::1]/x", "https://[fd00::1]/x", "https://100.64.1.1/x", "https://0.0.0.0/x",
 		"https://localhost/x", "https://clickhouse.internal/x",
 		"https://user:pw@example.com/x", "not a url", "",

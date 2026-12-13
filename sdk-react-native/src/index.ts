@@ -1,4 +1,4 @@
-import { AppState, Platform } from "react-native";
+import { AppState, Linking, Platform } from "react-native";
 import { netInfoConnectivity, type NetInfoLike } from "./connectivity";
 import { createSDK } from "./sdk";
 import type { AsyncKV } from "./storage";
@@ -6,6 +6,7 @@ import type { AsyncKV } from "./storage";
 const sdk = createSDK({
   Platform,
   AppState,
+  Linking,
   defaultConnectivity: () => {
     try {
       const mod = require("@react-native-community/netinfo") as { default?: NetInfoLike } & NetInfoLike;
@@ -24,10 +25,11 @@ const sdk = createSDK({
   },
 });
 
-export const { init, track, screen, identify, setUserProperties, reset, flush } = sdk;
+export const { init, track, screen, trackDeepLink, identify, setUserProperties, reset, flush } = sdk;
 
 export { RNClient } from "./client";
 export type { RNConfig } from "./client";
 export type { RNConfigWithStorage } from "./sdk";
+export { parseDeepLink } from "./deeplink";
 export type { AsyncKV } from "./storage";
 export type { EventContext, EventPayload, Props } from "@infooverload/core";

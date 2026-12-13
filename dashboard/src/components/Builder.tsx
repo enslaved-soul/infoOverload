@@ -193,8 +193,10 @@ function BreakdownSelect({ project, event, value, onChange, withEventName, label
 }
 
 /** Picks a list of events ("counts as active"); empty means any event. */
-function EventChips({ events, value, onChange, label, emptyLabel, addLabel }: {
+export function EventChips({ events, value, onChange, label, emptyLabel, addLabel, includeHidden }: {
   events: EventInfo[]; value: string[]; onChange: (v: string[]) => void; label: string; emptyLabel: string; addLabel: string;
+  /** Offer hidden events too (they are left out of report pickers). */
+  includeHidden?: boolean;
 }) {
   return (
     <div className="field">
@@ -207,7 +209,7 @@ function EventChips({ events, value, onChange, label, emptyLabel, addLabel }: {
       </div>
       <select value="" onChange={(e) => e.target.value && onChange([...value, e.target.value])} aria-label={addLabel}>
         <option value="">{addLabel}</option>
-        {visible(events).filter((e) => !value.includes(e.name)).map((e) => <option key={e.name} value={e.name}>{e.name}</option>)}
+        {(includeHidden ? events : visible(events)).filter((e) => !value.includes(e.name)).map((e) => <option key={e.name} value={e.name}>{e.name}</option>)}
       </select>
     </div>
   );

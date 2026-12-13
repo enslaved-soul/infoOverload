@@ -1,5 +1,5 @@
 import {
-  PROPERTY_MEASURES, type Alert, type AlertDefinition, type AlertEvent, type Definition, type ApiKey, type AuditEntry, type InstanceRole, type Invite, type Membership, type ProjectRole, type User, type Cohort, type CohortDef, type CohortPreview, type Dashboard, type DashboardItem, type EventInfo,
+  PROPERTY_MEASURES, type Alert, type AlertDefinition, type AlertEvent, type DataDeletion, type DataScope, type DeletionPreview, type Definition, type ApiKey, type AuditEntry, type InstanceRole, type Invite, type Membership, type ProjectRole, type User, type Cohort, type CohortDef, type CohortPreview, type Dashboard, type DashboardItem, type EventInfo,
   type EventSchema, type Filter, type PeopleQuery, type PeopleResult, type Person, type PersonEvent, type PersonProperty, type Project, type Report,
 } from "./types";
 import { resolveISO } from "./range";
@@ -50,7 +50,7 @@ export const api = {
   users: () => call<{ users: User[]; invites: Invite[] }>("GET", "/v1/admin/users"),
   invite: (email: string, role: InstanceRole, projects: Membership[]) => call<{ invite: Invite; token: string }>("POST", "/v1/admin/invites", { email, role, projects }),
   deleteInvite: (id: string) => call<void>("DELETE", `/v1/admin/invites/${id}`),
-  updateUser: (id: string, patch: { role?: InstanceRole; disabled?: boolean; name?: string }) => call<User>("PATCH", `/v1/admin/users/${id}`, patch),
+  updateUser: (id: string, patch: { role?: InstanceRole; disabled?: boolean; name?: string; can_delete_data?: boolean }) => call<User>("PATCH", `/v1/admin/users/${id}`, patch),
   deleteUser: (id: string) => call<void>("DELETE", `/v1/admin/users/${id}`),
   setMembership: (userId: string, projectId: string, role: ProjectRole | "") => call<void>("PUT", `/v1/admin/users/${userId}/projects/${projectId}`, { role }),
   resetLink: (id: string) => call<{ token: string; expires_at: string }>("POST", `/v1/admin/users/${id}/reset`),
@@ -109,6 +109,10 @@ export const api = {
   deletePerson: (project: string, id: string) =>
     call<{ devices: number }>("DELETE", `/v1/admin/projects/${project}/people/${encodeURIComponent(id)}`),
 
+  deletions: (project: string) => call<{ deletions: DataDeletion[] }>("GET", `/v1/admin/projects/${project}/deletions`).then((r) => r.deletions),
+  previewDeletion: (project: string, scope: DataScope) => call<DeletionPreview>("POST", `/v1/admin/projects/${project}/deletions/preview`, scope),
+  deleteData: (project: string, scope: DataScope, confirm: string) =>
+    call<DataDeletion>("POST", `/v1/admin/projects/${project}/deletions`, { ...scope, confirm }),
   alerts: (project: string) => call<{ alerts: Alert[] }>("GET", `/v1/admin/projects/${project}/alerts`).then((r) => r.alerts),
   createAlert: (project: string, a: { name: string; definition: AlertDefinition; webhook_url: string; enabled: boolean }) =>
     call<Alert>("POST", `/v1/admin/projects/${project}/alerts`, a),

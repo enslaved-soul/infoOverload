@@ -1,11 +1,13 @@
 import { MemoryStorage, queueStorageKeys, STORAGE_KEYS, type Connectivity, type Props, type Transport } from "@infooverload/core";
-import { RNClient, type AppStateLike, type RNConfig } from "./client";
+import { ATTRIBUTION_KEYS, RNClient, type AppStateLike, type RNConfig } from "./client";
+import type { LinkingLike } from "./deeplink";
 import type { PlatformLike } from "./context";
 import { HydratedStorage, type AsyncKV } from "./storage";
 
 export interface NativeModules {
   Platform: PlatformLike;
   AppState: AppStateLike;
+  Linking?: LinkingLike;
   /** Resolves the app's AsyncStorage, or null when it isn't installed. */
   defaultStorage?: () => AsyncKV | null;
   /** Resolves NetInfo-based connectivity, or null when @react-native-community/netinfo isn't installed. */
@@ -20,6 +22,19 @@ export interface RNConfigWithStorage extends RNConfig {
 }
 
 const MAX_PENDING = 100;
+/** How long init waits for the launch link; it is normally there at once. */
+const INITIAL_URL_TIMEOUT_MS = 1500;
+
+function launchURL(linking: LinkingLike | undefined): Promise<string | null> {
+  if (!linking) return Promise.resolve(null);
+  return new Promise((resolve) => {
+    const t = setTimeout(() => resolve(null), INITIAL_URL_TIMEOUT_MS);
+    Promise.resolve()
+      .then(() => linking.getInitialURL())
+      .then((u) => resolve(typeof u === "string" ? u : null), () => resolve(null))
+      .finally(() => clearTimeout(t));
+  });
+}
 
 /**
  * Module-level API: `init` once, then `track`/`screen`/... from anywhere. `init` is async because storage
@@ -37,19 +52,22 @@ export function createSDK(native: NativeModules) {
     if (kv) {
       // The stored event queue lives in numbered segments listed by an index, so load the index first, then those.
       const { queue: queuePrefix, ...rest } = STORAGE_KEYS;
-      storage = await HydratedStorage.create(kv, [...Object.values(rest), ...queueStorageKeys(queuePrefix, () => null)], (read) =>
+      storage = await HydratedStorage.create(kv, [...Object.values(rest), ...Object.values(ATTRIBUTION_KEYS), ...queueStorageKeys(queuePrefix, () => null)], (read) =>
         queueStorageKeys(queuePrefix, read),
       );
     } else {
       console.warn("[infoOverload] @react-native-async-storage/async-storage not found; identity and unsent events won't survive app restarts");
       storage = new MemoryStorage();
     }
+    const trackLinks = config.trackDeepLinks ?? true;
     const c = new RNClient(config, {
       storage,
       platform: native.Platform,
       appState: native.AppState,
       transport: native.transport,
       connectivity: native.defaultConnectivity?.() ?? undefined,
+      linking: native.Linking,
+      initialURL: trackLinks ? await launchURL(native.Linking) : null,
     });
     client = c;
     for (const fn of pending.splice(0)) fn(c);
@@ -79,6 +97,7 @@ export function createSDK(native: NativeModules) {
     init,
     track: (name: string, props?: Props) => call((c) => c.track(name, props)),
     screen: (name: string, props?: Props) => call((c) => c.screen(name, props)),
+    trackDeepLink: (url: string, props?: Props) => call((c) => c.trackDeepLink(url, props)),
     identify: (userId: string, traits?: Props) => call((c) => c.identify(userId, traits)),
     setUserProperties: (props: Props) => call((c) => c.setUserProperties(props)),
     reset: () => call((c) => c.reset()),

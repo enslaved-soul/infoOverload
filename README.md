@@ -14,10 +14,10 @@ Self-hosted product analytics (Mixpanel-style). Send events from your app with a
 | `ingest-api` | `ingestor/` | Validates the write key, stamps `project_id`, publishes to Redpanda. Stateless, scale it out. |
 | `worker` | `ingestor/cmd/worker` | Consumer group: batches events (1000 / 5s), inserts into ClickHouse, then commits offsets. |
 | `query` | `querying-engine/` | Query API (`/v1/query`), sign-in, and the API for accounts, projects, keys, dashboards and cohorts. |
-| `postgres` | | App data: users, sessions, roles, invites, audit log, projects, API keys, dashboards, cohorts, event definitions, alerts. Events never go here. |
+| `postgres` | | App data: users, sessions, roles, invites, audit log, projects, API keys, dashboards, cohorts, event definitions, alerts, data deletions. Events never go here. |
 | `dashboard` | `dashboard/` | React SPA (served by nginx, which proxies `/api` to `query`). |
 | Web SDK | `sdk-web/` | Browser SDK: `init`, `track`, `page`, `identify`, `reset`; adds each visit's source (utm tags, referring site) to its events. |
-| React Native SDK | `sdk-react-native/` | iOS + Android: adds `screen`, app lifecycle events, offline queue ([docs](sdk-react-native/README.md)). |
+| React Native SDK | `sdk-react-native/` | iOS + Android: adds `screen`, app lifecycle events, deep links (with their utm tags as the session's source), offline queue ([docs](sdk-react-native/README.md)). |
 | SDK core | `sdk-core/` | Shared queue / retry / session / client logic, bundled into both SDKs (not published on its own). |
 
 ## Performance
@@ -55,7 +55,7 @@ docker compose up -d --scale ingest-api=2 --scale worker=2
 - **Events.** `track(name, props)`; `props` is free-form JSON. Every event also carries `anon_id`, `user_id` (after `identify`), `session_id`, platform/app version/OS/device. A "user" is `user_id` if set, else `anon_id`.
 - **People and their properties.** `identify(userId, traits)` says who someone is, using whatever id your system has, and `traits` describe them with keys you choose (`{ plan: "pro", company: "Acme", seats: 12 }`); `setUserProperties(props)` updates them later (e.g. after an upgrade; `null` clears a key). The latest value of each key is kept per person and every report can filter or break down by it as `user.<key>`. Nothing is predefined: the dashboard lists whatever keys your app has sent.
 - **Reports.** Trends (with a ranking of every breakdown value), funnels, retention, flows, active users, lifecycle, frequency, sessions and A/B tests (below). Every report exports to CSV. Time is UTC.
-- **Where visits come from.** The web SDK adds the `utm_source/medium/campaign/term/content` tags and `referring_domain` of the page each session started on to that session's events, and `initial_utm_source/medium/campaign` and `initial_referring_domain` (the first visit ever, kept on the device) to every event. Break any report down by them, or see sessions by source. `init({ attribution: false })` turns this off.
+- **Where visits come from.** The web SDK adds the `utm_source/medium/campaign/term/content` tags and `referring_domain` of the page each session started on to that session's events, and `initial_utm_source/medium/campaign` and `initial_referring_domain` (the first visit ever, kept on the device) to every event. Break any report down by them, or see sessions by source. `init({ attribution: false })` turns this off. The React Native SDK does the same from deep links: a `deep_link_opened` event for each link that opens the app, the link's `utm_*` tags on the rest of that session, and `initial_utm_*` from a link in the device's first session (see [its docs](sdk-react-native/README.md#deep-links-and-traffic-sources)).
 
 ## Query API
 
@@ -152,12 +152,14 @@ People sign in with an email and password. The first account (the owner) is crea
 | · project editor | Also save and change dashboards and cohorts |
 | · project admin | Also manage the project's API keys and rename it |
 
+**Deleting data in bulk** (Settings → Delete data) is an owner's call: owners always can, and an owner can turn on **Can delete data** for anyone else on **Team** (they also need to be an admin of the project). It deletes all of a project's events, a date range, some events, or some events in a range: preview what matches, then confirm by typing the project name. It runs in the background (a restart resumes it), one at a time per project, and is listed under the form and in the activity log. Event names merged into a chosen one are included. Identity links and person properties are rebuilt from the events that remain, so reports, People and cohorts match. Events that arrive after it starts, including late ones from offline devices, are kept. API: `POST /v1/admin/projects/{id}/deletions/preview` and `POST /v1/admin/projects/{id}/deletions` with `{ "from", "to", "events", "confirm": "<project name>" }` (`from`/`to` RFC 3339, `to` exclusive; leave any out for no limit), `GET /v1/admin/projects/{id}/deletions` for the history.
+
 How it is protected:
 - Passwords are hashed with argon2id (19 MiB, 2 passes). Sign-in answers in the same time whether or not the email exists, waits after a wrong password, and nginx allows 10 attempts per minute per IP.
 - A session is a random token in an `HttpOnly`, `SameSite=Lax` cookie (`Secure` on HTTPS); only its SHA-256 is stored, so the database holds nothing usable. Sessions last 14 days and can be ended: sign out, **Sign out everywhere**, a password change or reset, or an admin disabling the account all take effect immediately.
 - Every state-changing request from the dashboard must carry `X-Requested-With` (CSRF protection); read-key scripts are unaffected.
 - Forgotten passwords: an admin creates a one-time reset link (24 hours) from **Team**; using it signs out the person's other sessions.
-- **Team** shows an activity log: sign-ins and failed attempts, invites, role and access changes, key and project changes.
+- **Team** shows an activity log: sign-ins and failed attempts, invites, role and access changes, key and project changes, data deletions.
 - The public demo is a separate, signed, read-only pass for one project (below); it can never act as an account.
 
 ## Configuration
@@ -290,7 +292,7 @@ npm publish -w @infooverload/react-native
 - Identity stitching maps each anonymous id to the user it was most recently identified as; a shared device that two people sign in on is attributed to the later one. Merging two different user ids into one person is not supported.
 - Days and weeks are UTC.
 - Alerts send to webhooks only (no email). A/B results are a fixed-horizon test: checking repeatedly while a test runs makes a false "win" more likely.
-- Attribution (utm tags, referring site) is captured by the web SDK only; the React Native SDK has no referrer.
+- On React Native, attribution comes from deep links only: there is no referrer, and installs from an app store link need your deferred-link provider (or the Play Install Referrer) passed to `trackDeepLink`.
 - Events can be sent up to 30 days after they happened (`INGEST_MAX_EVENT_AGE`); there is no bulk import of older history yet.
 - Breakdowns load the 200 largest values per metric (10 are shown); a formula or the previous period can read 0 for a value that ranks outside one metric's top 200. Flows read the 5,000 most common paths.
 

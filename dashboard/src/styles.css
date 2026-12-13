@@ -190,6 +190,8 @@ table.top-events td:nth-child(3), table.top-events th:nth-child(3) { text-align:
 
 /* settings */
 .card.danger-zone { border-color: color-mix(in srgb, var(--danger) 35%, var(--border)); }
+.preview-box { margin-top: 10px; padding: 10px 12px; border-radius: 8px; background: var(--surface-2); font-size: 13px; }
+.delete-data input[type="date"] { margin-left: 4px; }
 
 /* colour picking */
 .swatch-btn { border: 0; background: transparent; padding: 5px; margin: -5px 1px -5px -5px; border-radius: 6px; cursor: pointer; display: inline-grid; place-items: center; vertical-align: middle; }

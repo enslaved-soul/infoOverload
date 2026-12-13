@@ -11,7 +11,7 @@ npm i react-native-get-random-values   # and `import "react-native-get-random-va
 ```
 
 ```ts
-import { init, track, screen, identify, setUserProperties, reset } from "@infooverload/react-native";
+import { init, track, screen, identify, setUserProperties, reset, trackDeepLink } from "@infooverload/react-native";
 
 init({
   writeKey: "wk_...",                      // Dashboard → Settings → API keys
@@ -45,7 +45,25 @@ React Navigation screen tracking:
 - **Offline-safe** (details below). Events are batched (20 events / 5 s by default) and sent in the background; when there's no network they are stored on the device and sent when it returns.
 - **Survives being killed.** The unsent queue is saved to AsyncStorage when the app backgrounds and, while offline, as events happen. A crash while *online* can lose events from the last few seconds (they were only in memory).
 - **Context:** `platform` (`ios`/`android`), `os_version`, `app_version`, `device_model`. React Native exposes the Android model but not the iOS one; pass `deviceModel` (e.g. from `react-native-device-info`) to set it.
+- **Deep links** (details below): `deep_link_opened` for each link that opens the app, and the link's utm tags as the session's source.
 - Sessions start after 30 minutes of inactivity (`sessionTimeout`).
+
+## Deep links and traffic sources
+
+Nothing to set up: the SDK reads React Native's `Linking`, which covers custom schemes (`myapp://…`) and iOS universal / Android app links, once those are configured in your app.
+
+- **`deep_link_opened`** is recorded for the link that launched the app (`cold_start: true`) and for each link that opens it while it runs (`cold_start: false`). It carries `deep_link` (the link without its query string, e.g. `myapp://product/42`) and the link's `utm_source`, `utm_medium`, `utm_campaign`, `utm_term` and `utm_content`.
+- **The rest of the query string is dropped**, because links often carry sign-in or password reset tokens. Name the parameters you do want with `deepLinkParams: ["ref", "promo"]`.
+- **Session source.** A link with utm tags makes them the source of the current session: every later event in it carries them, including `app_opened` when the link launched the app. Break any report down by `utm_source` or `utm_campaign`, or use the Sessions report's "Source" view.
+- **First source.** `initial_utm_source`, `initial_utm_medium` and `initial_utm_campaign` are kept on the device from a link in its first session and added to every event, for "which campaign brought this user". Devices that had the app before this version have no first source.
+- **Links the OS doesn't hand to `Linking`**: push notifications, and deferred deep links (installed from a link, then opened from the app store) from Branch, AppsFlyer, Firebase or the Play Install Referrer. Pass them on yourself: `trackDeepLink(url, { provider: "branch" })`. The Play Install Referrer is a bare query string, so pass `"?" + referrer`. One that arrives in the first session also sets the first source.
+- `trackDeepLinks: false` stops listening to `Linking` (`trackDeepLink` still works); `attribution: false` stops adding sources to events.
+
+```ts
+import { trackDeepLink } from "@infooverload/react-native";
+
+messaging().onNotificationOpenedApp((m) => m.data?.link && trackDeepLink(m.data.link, { from: "push" }));
+```
 
 ## Offline
 
@@ -61,7 +79,7 @@ React Navigation screen tracking:
 
 ## Options
 
-`writeKey`, `endpoint`, `appVersion`, `batchSize` (20), `flushInterval` (5000 ms), `maxQueueSize` (1000), `sessionTimeout` (30 min), `debug`, plus `trackAppLifecycle`, `deviceModel`, and `storage` (any AsyncStorage-compatible object; default is `@react-native-async-storage/async-storage`, falling back to memory with a warning).
+`writeKey`, `endpoint`, `appVersion`, `batchSize` (20), `flushInterval` (5000 ms), `maxQueueSize` (1000), `sessionTimeout` (30 min), `debug`, `attribution` (true), plus `trackAppLifecycle`, `deviceModel`, `trackDeepLinks` (true), `deepLinkParams` ([]), and `storage` (any AsyncStorage-compatible object; default is `@react-native-async-storage/async-storage`, falling back to memory with a warning).
 
 ## Status
 

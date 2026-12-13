@@ -40,8 +40,9 @@ export interface Config {
   /** Log SDK activity to the console. */
   debug?: boolean;
   /**
-   * Web only. Adds where visits come from to every event: utm_* tags and referring_domain of the page each
-   * session started on, and initial_* (the first ever, kept on the device). Default true.
+   * Adds where sessions come from to every event, and initial_* (the first source ever, kept on the device).
+   * Web: utm_* tags and referring_domain of the page each session started on. React Native: utm_* tags of the
+   * deep link that opened the session. Default true.
    */
   attribution?: boolean;
 }

@@ -11,9 +11,18 @@ export interface Membership { project_id: string; role: ProjectRole }
 export interface User {
   id: string; email: string; name: string; role: InstanceRole; created_at: string;
   last_login_at: string | null; disabled: boolean; projects: Membership[];
+  /** May delete data in bulk (in projects they administer). Always true for owners, who grant it. */
+  can_delete_data: boolean;
 }
 export interface Invite { id: string; kind: "invite" | "reset"; email: string; role: InstanceRole; projects: Membership[]; created_at: string; expires_at: string }
 export interface AuditEntry { id: number; at: string; user_id: string; user_email: string; action: string; target: string; detail: Record<string, unknown> }
+/** What a bulk deletion covers: [from, to) and some events; nothing set = everything. */
+export interface DataScope { from: string | null; to: string | null; events: string[] }
+export interface DeletionPreview { events: number; people: number; first: string | null; last: string | null; names: string[] }
+export interface DataDeletion {
+  id: string; project_id: string; from: string | null; to: string | null; events: string[]; estimated: number;
+  status: "running" | "done" | "failed"; error: string; requester: string; created_at: string; finished_at: string | null;
+}
 export interface ApiKey { key: string; project_id: string; kind: "write" | "read"; name: string; created_at: string }
 
 export type Op = "eq" | "neq" | "contains" | "not_contains" | "gt" | "gte" | "lt" | "lte" | "set" | "not_set" | "in" | "not_in";

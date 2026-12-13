@@ -11,6 +11,10 @@ declare module "react-native" {
     currentState: string;
     addEventListener(type: "change", listener: (state: string) => void): { remove(): void };
   };
+  export const Linking: {
+    getInitialURL(): Promise<string | null>;
+    addEventListener(type: "url", listener: (event: { url: string }) => void): { remove(): void };
+  };
 }
 
 declare function require(id: string): unknown;

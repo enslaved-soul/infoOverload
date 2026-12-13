@@ -103,6 +103,7 @@ const ACTIONS: Record<string, string> = {
   "project.deleted": "deleted project", "key.created": "created a key in", "key.revoked": "revoked a key in", "demo.rebuilt": "rebuilt the demo",
   "definition.updated": "updated the definition of", "person.deleted": "deleted the data of person",
   "alert.created": "created the alert", "alert.updated": "changed the alert", "alert.deleted": "deleted the alert",
+  "data.deleted": "deleted data in project",
 };
 
 export function Team({ me, projects, toast }: { me: User; projects: Project[]; toast: (m: string) => void }) {
@@ -152,7 +153,8 @@ export function Team({ me, projects, toast }: { me: User; projects: Project[]; t
                     <FragmentRow key={u.id}>
                       <tr className={u.disabled ? "disabled" : undefined}>
                         <td><div className="who"><b>{u.name || u.email}</b>{u.name && <span className="muted small">{u.email}</span>}</div>
-                          {u.id === me.id && <span className="chip">you</span>}{u.disabled && <span className="chip">disabled</span>}</td>
+                          {u.id === me.id && <span className="chip">you</span>}{u.disabled && <span className="chip">disabled</span>}
+                          {u.can_delete_data && u.role !== "owner" && <span className="chip" title="May delete data in projects they administer">can delete data</span>}</td>
                         <td>
                           <select value={u.role} disabled={!canManage(u)} aria-label={`Role of ${u.email}`}
                             onChange={(e) => act(() => api.updateUser(u.id, { role: e.target.value as InstanceRole }), `Updated ${u.email}`)}>
@@ -180,6 +182,13 @@ export function Team({ me, projects, toast }: { me: User; projects: Project[]; t
                                 <ProjectAccess projects={projects} value={u.projects}
                                   onChange={(pid, r) => act(() => api.setMembership(u.id, pid, r), r ? `${u.email}: ${projectName(pid)} ${r}` : `Removed ${u.email} from ${projectName(pid)}`)} />
                               </>
+                            )}
+                            {isOwner && u.role !== "owner" && (
+                              <label className="check" style={{ marginTop: 10 }}>
+                                <input type="checkbox" checked={u.can_delete_data}
+                                  onChange={(e) => act(() => api.updateUser(u.id, { can_delete_data: e.target.checked }), e.target.checked ? `${u.email} can now delete data` : `${u.email} can no longer delete data`)} />
+                                Can delete data <span className="muted small">(in projects they administer: everything, a time range or some events; owners always can)</span>
+                              </label>
                             )}
                             <div className="row wrap" style={{ marginTop: 10 }}>
                               <button className="btn small" disabled={u.disabled} onClick={() => act(async () => {

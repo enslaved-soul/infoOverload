@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useState } from "react";
 import { api, type DemoStatus } from "../api";
 import type { ApiKey, Project } from "../types";
+import { DeleteData } from "./DeleteData";
 
 function DemoCard({ projects, onChanged, toast }: { projects: Project[]; onChanged: (select?: string) => void; toast: (m: string) => void }) {
   const [st, setSt] = useState<DemoStatus | null>(null);
@@ -42,8 +43,9 @@ function DemoCard({ projects, onChanged, toast }: { projects: Project[]; onChang
 
 /** Project settings (project admins): name and API keys. Owners and admins also get new projects, the demo builder
  * and deleting the project. */
-export function Settings({ project, projects, instanceAdmin, onCreated, onChanged, toast }: {
-  project: Project; projects: Project[]; instanceAdmin: boolean; onCreated: (p: Project) => void; onChanged: (select?: string) => void; toast: (m: string) => void;
+export function Settings({ project, projects, instanceAdmin, canDeleteData, onCreated, onChanged, toast }: {
+  project: Project; projects: Project[]; instanceAdmin: boolean; canDeleteData: boolean;
+  onCreated: (p: Project) => void; onChanged: (select?: string) => void; toast: (m: string) => void;
 }) {
   const [keys, setKeys] = useState<ApiKey[]>([]);
   const [err, setErr] = useState<string | null>(null);
@@ -132,6 +134,7 @@ track("app_opened", { plan: "pro" });`;
         <button className="btn" style={{ marginTop: 10 }} onClick={() => copy(snippet)}>Copy snippet</button>
       </div>
       {instanceAdmin && <DemoCard projects={projects} onChanged={onChanged} toast={toast} />}
+      <DeleteData key={project.id} project={project} canDelete={canDeleteData} toast={toast} />
       {instanceAdmin && (
         <div className="card danger-zone" style={{ marginTop: 16 }}>
           <h3 style={{ marginBottom: 6 }}>Delete project</h3>

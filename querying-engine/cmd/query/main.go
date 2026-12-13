@@ -127,6 +127,7 @@ func main() {
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
 	defer stop()
 	go runner.Run(ctx)
+	go store.ResumeDeletions(ctx) // bulk deletions a restart interrupted
 
 	// When the built-in Demo project is the public demo, keep its data current: the simulation is continued
 	// from the newest stored event every few minutes, so charts never end in the past.

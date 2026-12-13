@@ -189,7 +189,7 @@ export default function App() {
               {current === "dashboards" && <Dashboards project={project.id} readOnly={readOnly} openInInsights={explore} openPeople={openPeople} />}
               {current === "alerts" && role === "admin" && <Alerts key={project.id} project={project.id} toast={toast} />}
               {current === "settings" && role === "admin" && (
-                <Settings project={project} projects={projects} instanceAdmin={instanceAdmin} toast={toast} onChanged={loadProjects}
+                <Settings project={project} projects={projects} instanceAdmin={instanceAdmin} canDeleteData={!!user?.can_delete_data} toast={toast} onChanged={loadProjects}
                   onCreated={(p) => { setProjects((ps) => [...ps, p]); pick(p.id); toast(`Created project “${p.name}”`); }} />
               )}
             </PageBoundary>

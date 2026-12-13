@@ -33,14 +33,17 @@ type Membership struct {
 }
 
 type User struct {
-	ID          string       `json:"id"`
-	Email       string       `json:"email"`
-	Name        string       `json:"name"`
-	Role        string       `json:"role"`
-	CreatedAt   time.Time    `json:"created_at"`
-	LastLoginAt *time.Time   `json:"last_login_at"`
-	Disabled    bool         `json:"disabled"`
-	Projects    []Membership `json:"projects"`
+	ID          string     `json:"id"`
+	Email       string     `json:"email"`
+	Name        string     `json:"name"`
+	Role        string     `json:"role"`
+	CreatedAt   time.Time  `json:"created_at"`
+	LastLoginAt *time.Time `json:"last_login_at"`
+	Disabled    bool       `json:"disabled"`
+	// CanDeleteData: may delete events in bulk (in projects they administer). Always true for owners, who
+	// grant it to others.
+	CanDeleteData bool         `json:"can_delete_data"`
+	Projects      []Membership `json:"projects"`
 }
 
 func NormalizeEmail(e string) string { return strings.ToLower(strings.TrimSpace(e)) }
@@ -51,11 +54,11 @@ func ValidProjectRole(r string) bool {
 	return r == ProjectViewer || r == ProjectEditor || r == ProjectAdmin
 }
 
-const userCols = `u.id, u.email, u.name, u.role, u.created_at, u.last_login_at, u.disabled_at IS NOT NULL`
+const userCols = `u.id, u.email, u.name, u.role, u.created_at, u.last_login_at, u.disabled_at IS NOT NULL, u.can_delete_data OR u.role = 'owner'`
 
 func scanUser(row pgx.Row, extra ...any) (User, error) {
 	var u User
-	dest := append([]any{&u.ID, &u.Email, &u.Name, &u.Role, &u.CreatedAt, &u.LastLoginAt, &u.Disabled}, extra...)
+	dest := append([]any{&u.ID, &u.Email, &u.Name, &u.Role, &u.CreatedAt, &u.LastLoginAt, &u.Disabled, &u.CanDeleteData}, extra...)
 	err := row.Scan(dest...)
 	u.Projects = []Membership{}
 	return u, err
@@ -196,8 +199,9 @@ func (s *Store) Users(ctx context.Context) ([]User, error) {
 	return out, rows.Err()
 }
 
-// UpdateUser changes a user's role, name or disabled state (nil = unchanged). Disabling signs them out everywhere.
-func (s *Store) UpdateUser(ctx context.Context, id string, role, name *string, disabled *bool) error {
+// UpdateUser changes a user's role, name, disabled state or permission to delete data (nil = unchanged).
+// Disabling signs them out everywhere.
+func (s *Store) UpdateUser(ctx context.Context, id string, role, name *string, disabled, canDeleteData *bool) error {
 	tx, err := s.db.Begin(ctx)
 	if err != nil {
 		return err
@@ -212,8 +216,9 @@ func (s *Store) UpdateUser(ctx context.Context, id string, role, name *string, d
 	}
 	if _, err := tx.Exec(ctx, `
 		UPDATE users SET role = COALESCE($2, role), name = COALESCE($3, name),
-		       disabled_at = CASE WHEN $4::bool IS NULL THEN disabled_at WHEN $4 THEN COALESCE(disabled_at, now()) ELSE NULL END
-		WHERE id = $1`, id, role, name, disabled); err != nil {
+		       disabled_at = CASE WHEN $4::bool IS NULL THEN disabled_at WHEN $4 THEN COALESCE(disabled_at, now()) ELSE NULL END,
+		       can_delete_data = COALESCE($5, can_delete_data)
+		WHERE id = $1`, id, role, name, disabled, canDeleteData); err != nil {
 		return err
 	}
 	disabling := disabled != nil && *disabled
