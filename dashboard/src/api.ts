@@ -1,5 +1,5 @@
 import {
-  PROPERTY_MEASURES, type ApiKey, type AuditEntry, type InstanceRole, type Invite, type Membership, type ProjectRole, type User, type Cohort, type CohortDef, type CohortPreview, type Dashboard, type DashboardItem, type EventInfo,
+  PROPERTY_MEASURES, type Alert, type AlertDefinition, type AlertEvent, type Definition, type ApiKey, type AuditEntry, type InstanceRole, type Invite, type Membership, type ProjectRole, type User, type Cohort, type CohortDef, type CohortPreview, type Dashboard, type DashboardItem, type EventInfo,
   type EventSchema, type Filter, type PeopleQuery, type PeopleResult, type Person, type PersonEvent, type PersonProperty, type Project, type Report,
 } from "./types";
 import { resolveISO } from "./range";
@@ -102,6 +102,22 @@ export const api = {
   personEvents: (project: string, id: string, before?: string) =>
     call<{ events: PersonEvent[] }>("GET", `/v1/people/${encodeURIComponent(id)}/events${before ? `?before=${encodeURIComponent(before)}` : ""}`, undefined, project)
       .then((r) => r.events),
+
+  definitions: (project: string) =>
+    call<{ definitions: Definition[] }>("GET", "/v1/meta/definitions", undefined, project).then((r) => r.definitions),
+  setDefinition: (project: string, d: Definition) => call<void>("PUT", `/v1/admin/projects/${project}/definitions`, d),
+  deletePerson: (project: string, id: string) =>
+    call<{ devices: number }>("DELETE", `/v1/admin/projects/${project}/people/${encodeURIComponent(id)}`),
+
+  alerts: (project: string) => call<{ alerts: Alert[] }>("GET", `/v1/admin/projects/${project}/alerts`).then((r) => r.alerts),
+  createAlert: (project: string, a: { name: string; definition: AlertDefinition; webhook_url: string; enabled: boolean }) =>
+    call<Alert>("POST", `/v1/admin/projects/${project}/alerts`, a),
+  updateAlert: (id: string, a: { name: string; definition: AlertDefinition; webhook_url: string; enabled: boolean }) =>
+    call<Alert>("PUT", `/v1/admin/alerts/${id}`, a),
+  deleteAlert: (id: string) => call<void>("DELETE", `/v1/admin/alerts/${id}`),
+  testAlert: (id: string) =>
+    call<{ value: number; baseline: number | null; breached: boolean; delivered: boolean; error: string }>("POST", `/v1/admin/alerts/${id}/test`),
+  alertEvents: (id: string) => call<{ events: AlertEvent[] }>("GET", `/v1/admin/alerts/${id}/events`).then((r) => r.events),
 };
 
 /** Resolves a report's range to absolute times (see range.ts). */
@@ -114,6 +130,7 @@ export function toQueryBody(r: Report) {
       const t = r.trends;
       return {
         type: "trends", from, to, granularity: t.granularity, group_by: t.group_by, compare: t.compare,
+        leaderboard: t.view === "ranking" && !!t.group_by,
         formula: t.formula.trim(), filters: t.filters.filter(validFilter),
         series: t.series.map((m) => ({
           event: m.event, measure: m.measure, filters: m.filters.filter(validFilter), label: m.label || undefined,
@@ -135,6 +152,19 @@ export function toQueryBody(r: Report) {
       };
     case "active":
       return { type: "active", from, to, events: r.active.events, filters: r.active.filters.filter(validFilter), compare: r.active.compare };
+    case "lifecycle":
+      return { type: "lifecycle", from, to, events: r.lifecycle.events, period: r.lifecycle.period, filters: r.lifecycle.filters.filter(validFilter) };
+    case "frequency":
+      return { type: "frequency", from, to, event: r.frequency.event, measure: r.frequency.measure, filters: r.frequency.filters.filter(validFilter) };
+    case "sessions":
+      return { type: "sessions", from, to, granularity: r.sessions.granularity, entry_by: r.sessions.entry_by, filters: r.sessions.filters.filter(validFilter) };
+    case "experiment": {
+      const x = r.experiment;
+      return {
+        type: "experiment", from, to, exposure_event: x.exposure_event, variant_by: x.variant_by, conversion_event: x.conversion_event,
+        window_days: x.window_days, control: x.control, filters: x.filters.filter(validFilter),
+      };
+    }
   }
 }
 
@@ -146,5 +176,6 @@ export function isRunnable(r: Report): boolean {
   if (r.type === "funnel") return r.funnel.steps.length >= 2 && r.funnel.steps.every((s) => s);
   if (r.type === "trends") return r.trends.series.every((m) => !PROPERTY_MEASURES.includes(m.measure) || !!m.property);
   if (r.type === "flows") return !!r.flows.event;
+  if (r.type === "experiment") return !!r.experiment.variant_by && !!r.experiment.conversion_event;
   return true;
 }

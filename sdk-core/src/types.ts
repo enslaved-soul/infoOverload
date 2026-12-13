@@ -39,6 +39,11 @@ export interface Config {
   appVersion?: string;
   /** Log SDK activity to the console. */
   debug?: boolean;
+  /**
+   * Web only. Adds where visits come from to every event: utm_* tags and referring_domain of the page each
+   * session started on, and initial_* (the first ever, kept on the device). Default true.
+   */
+  attribution?: boolean;
 }
 
 /**

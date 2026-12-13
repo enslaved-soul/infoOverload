@@ -125,7 +125,17 @@ export class BaseClient {
     return this.userId;
   }
 
+  /**
+   * Properties added to every event of a session (platforms override this: the web client adds where the
+   * visit came from). The event's own properties win on a clash.
+   */
+  protected sessionProps(_sessionId: string): Props {
+    return {};
+  }
+
   protected enqueue(type: EventType, name: string, props: Props): void {
+    const sessionId = this.session.touch();
+    const extra = type === "identify" ? {} : this.sessionProps(sessionId);
     const event = {
       event_id: uuid(),
       event_type: type,
@@ -133,9 +143,9 @@ export class BaseClient {
       time_stamp: new Date().toISOString(),
       user_id: this.userId,
       anon_id: this.anonId,
-      session_id: this.session.touch(),
+      session_id: sessionId,
       context: this.context,
-      props,
+      props: Object.keys(extra).length ? { ...extra, ...props } : props,
     };
     this.log("queued", event);
     this.queue.enqueue(event);

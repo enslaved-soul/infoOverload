@@ -1,6 +1,6 @@
 # infoOverload
 
-Self-hosted product analytics (Mixpanel-style). Send events from your app with an SDK, then explore them in a dashboard: trends, funnels, retention, saved dashboards.
+Self-hosted product analytics (Mixpanel-style). Send events from your app with an SDK, then explore them in a dashboard: trends and rankings, funnels, retention, flows, lifecycle, frequency, sessions and traffic sources, A/B test results, saved dashboards, and alerts to Slack.
 
 ```
  SDK ──► nginx :8082 ──► ingest-api (xN) ──► Redpanda ──► worker (xN) ──► ClickHouse (events)
@@ -14,9 +14,9 @@ Self-hosted product analytics (Mixpanel-style). Send events from your app with a
 | `ingest-api` | `ingestor/` | Validates the write key, stamps `project_id`, publishes to Redpanda. Stateless, scale it out. |
 | `worker` | `ingestor/cmd/worker` | Consumer group: batches events (1000 / 5s), inserts into ClickHouse, then commits offsets. |
 | `query` | `querying-engine/` | Query API (`/v1/query`), sign-in, and the API for accounts, projects, keys, dashboards and cohorts. |
-| `postgres` | | App data: users, sessions, roles, invites, audit log, projects, API keys, dashboards, cohorts. Events never go here. |
+| `postgres` | | App data: users, sessions, roles, invites, audit log, projects, API keys, dashboards, cohorts, event definitions, alerts. Events never go here. |
 | `dashboard` | `dashboard/` | React SPA (served by nginx, which proxies `/api` to `query`). |
-| Web SDK | `sdk-web/` | Browser SDK: `init`, `track`, `page`, `identify`, `reset`. |
+| Web SDK | `sdk-web/` | Browser SDK: `init`, `track`, `page`, `identify`, `reset`; adds each visit's source (utm tags, referring site) to its events. |
 | React Native SDK | `sdk-react-native/` | iOS + Android: adds `screen`, app lifecycle events, offline queue ([docs](sdk-react-native/README.md)). |
 | SDK core | `sdk-core/` | Shared queue / retry / session / client logic, bundled into both SDKs (not published on its own). |
 
@@ -51,14 +51,15 @@ docker compose up -d --scale ingest-api=2 --scale worker=2
 
 ## Concepts
 
-- **Projects & keys.** A project is an isolated dataset. *Write keys* (SDK, send-only) and *read keys* (scripts, query-only) are managed in the dashboard and stored in ClickHouse; revocation takes effect within ~10s.
+- **Projects & keys.** A project is an isolated dataset. *Write keys* (SDK, send-only) and *read keys* (scripts, query-only) are managed in the dashboard and stored in Postgres; revocation takes effect within ~10s.
 - **Events.** `track(name, props)`; `props` is free-form JSON. Every event also carries `anon_id`, `user_id` (after `identify`), `session_id`, platform/app version/OS/device. A "user" is `user_id` if set, else `anon_id`.
 - **People and their properties.** `identify(userId, traits)` says who someone is, using whatever id your system has, and `traits` describe them with keys you choose (`{ plan: "pro", company: "Acme", seats: 12 }`); `setUserProperties(props)` updates them later (e.g. after an upgrade; `null` clears a key). The latest value of each key is kept per person and every report can filter or break down by it as `user.<key>`. Nothing is predefined: the dashboard lists whatever keys your app has sent.
-- **Reports.** Trends, funnels, retention, flows and active users (below). Time is UTC.
+- **Reports.** Trends (with a ranking of every breakdown value), funnels, retention, flows, active users, lifecycle, frequency, sessions and A/B tests (below). Every report exports to CSV. Time is UTC.
+- **Where visits come from.** The web SDK adds the `utm_source/medium/campaign/term/content` tags and `referring_domain` of the page each session started on to that session's events, and `initial_utm_source/medium/campaign` and `initial_referring_domain` (the first visit ever, kept on the device) to every event. Break any report down by them, or see sessions by source. `init({ attribution: false })` turns this off.
 
 ## Query API
 
-`POST /v1/query` with `X-Read-Key: rk_...` (scripts), or from the dashboard with its session cookie + `X-Project-Id`. `from`/`to` are RFC 3339 or `YYYY-MM-DD` (UTC). Five report types:
+`POST /v1/query` with `X-Read-Key: rk_...` (scripts), or from the dashboard with its session cookie + `X-Project-Id`. `from`/`to` are RFC 3339 or `YYYY-MM-DD` (UTC). Nine report types:
 
 ```jsonc
 // Trends: up to 5 metrics (A..E), an optional formula over them, a breakdown and a previous-period comparison.
@@ -89,6 +90,31 @@ docker compose up -d --scale ingest-api=2 --scale worker=2
 
 // Retention: first_time (default) = cohort by the first time EVER; recurring = first time in range. "" = any event.
 { "type": "retention", "start_event": "", "return_event": "", "period": "week", "periods": 8, "mode": "first_time", "from": "...", "to": "..." }
+
+// Ranking ("which video is watched most"): add "leaderboard": true to a trends report with a breakdown. The result
+// gets every value of metric A (top 500) with its value, events, distinct people and, with "compare", the previous value.
+{ "type": "trends", "series": [{ "event": "video_watched", "measure": "sum", "property": "props.seconds" }],
+  "group_by": "props.title", "leaderboard": true, "compare": true, "from": "...", "to": "..." }
+
+// Lifecycle: each period's active people split into new (first time ever), returning (also active the period
+// before), resurrected (back after a gap) and dormant (active the period before, not this one), plus the quick ratio
+// (new + resurrected) / dormant. "events" defines active (empty = any event).
+{ "type": "lifecycle", "period": "week", "events": ["app_opened"], "from": "...", "to": "..." }
+
+// Frequency: a histogram of people by how many days ("days") or times ("events") they did "event" in the range.
+{ "type": "frequency", "event": "app_opened", "measure": "days", "from": "...", "to": "..." }
+
+// Sessions: count, median/average length, events per session, bounce rate (one-event sessions), sessions over time,
+// and the top 10 things sessions start and end with: event names, or a field ("props.path" for pages,
+// "props.utm_source" / "props.referring_domain" for where they came from). Includes the previous period's summary.
+{ "type": "sessions", "granularity": "day", "entry_by": "props.referring_domain", "from": "...", "to": "..." }
+
+// A/B test: each person counts once, in the variant of their first exposure; they converted if they did the
+// conversion event after it (within "window_days", 0 = the rest of the range). Per variant: people, conversions,
+// rate with a 95% Wilson interval; against the control ("" = a variant named "control", else the biggest): lift and
+// the p-value of a two-proportion z-test. "winner" is the variant that beats the control significantly, if any.
+{ "type": "experiment", "exposure_event": "paywall_view", "variant_by": "props.variant", "conversion_event": "purchase",
+  "window_days": 7, "control": "", "from": "...", "to": "..." }
 ```
 
 Granularity: `minute`, `hour`, `day`, `week` or `month`, up to 1,500 points per series (a day by the minute, two months by the hour, four years by the day). Events are stored to the millisecond; the minute is the smallest interval a chart groups by. In the dashboard, ranges are presets (today, yesterday, last 7 days, 30 days, 3 months, 6 months) or custom: the last N hours/days/weeks/months, between two dates, or since a date (UTC, up to two years).
@@ -105,9 +131,13 @@ Filter `field`: a column (`event_name`, `platform`, `app_version`, `os_version`,
 
 The dashboard's **Overview** page is a starter board built on these: active-user KPIs with change against the previous period, DAU/WAU/MAU, new users, stickiness, top events, people by platform and new-user retention. It needs no setup (any event counts as activity).
 
+**Data hygiene** (Events page; editors and above). Give events and properties descriptions, hide test or junk events from the pickers (their data stays), and merge a misspelled or renamed event into another (`Sign Up` into `signup`): every report then reads the old name as the new one, past events included, and unmerging restores it. `GET /v1/meta/definitions`; `PUT /v1/admin/projects/{id}/definitions` with `{ "kind": "event" | "property", "name", "description", "hidden", "merged_into" }` (sending just kind and name clears it). Merges can't chain or loop. Project admins can also erase one person's data for a privacy request: **Delete this person's data** on their profile, or `DELETE /v1/admin/projects/{id}/people/{person}`, removes their events, linked device ids and properties (recorded in the activity log).
+
+**Alerts** (project admins, **Alerts** page). An alert measures an event's count or distinct people each hour or day and fires when it goes above or below a number, or drops or rises by a percentage against the usual value (the same hour on each of the previous 7 days, or the previous 7 days' average). It is checked once each window has closed (plus 5 minutes for late events), and a webhook is called when it starts firing and when it resolves, not on every check. A Slack incoming webhook works as is (`{"text": ...}`, also Mattermost and Google Chat); anything else gets the same JSON with an `alert` object. Webhook URLs must be public `https` addresses: the server refuses loopback, private, link-local (cloud metadata) and other internal addresses, checked on the address actually dialled, and doesn't follow redirects (`ALERT_WEBHOOK_ALLOW_PRIVATE=1` lifts this for a receiver on your own network). URLs are stored as secrets and shown only by host. Each alert keeps its last 100 messages; **Send test** posts one now. Several query replicas share the work without double-sending.
+
 Helper endpoints: `GET /v1/meta/events`, `/v1/meta/properties?event=`, `/v1/meta/values?event=&field=`, and `GET /v1/meta/schema?days=30` (per-event counts, users, first/last seen, platforms, and property types/coverage/examples; properties are sampled from each event's latest 1000 occurrences).
 
-Tests: unit tests run with `go test ./...`; the query engine also has integration tests that load hand-built people into a real ClickHouse and check every KPI against numbers worked out by hand (`CLICKHOUSE_ADDR=localhost:9001 CLICKHOUSE_PASSWORD=dev go test -tags integration ./internal/query/` with the dev stack running), and the account store has integration tests against a throwaway Postgres database (`go test -tags integration ./internal/meta/`).
+Tests: unit tests run with `go test ./...`; the query engine also has integration tests that load hand-built people into a real ClickHouse and check every KPI against numbers worked out by hand (`CLICKHOUSE_ADDR=localhost:9001 CLICKHOUSE_PASSWORD=dev go test -tags integration ./internal/query/` with the dev stack running), the account store has integration tests against a throwaway Postgres database (`go test -tags integration ./internal/meta/`), and alerts are tested end to end, firing and resolving against Postgres, ClickHouse and a local webhook receiver (`go test -tags integration ./internal/alerts/`).
 
 ## Accounts and roles
 
@@ -146,6 +176,8 @@ How it is protected:
 | `INGESTOR_BATCH_SIZE`, `INGESTOR_FLUSH_INTERVAL` | worker | 1000, 5s | |
 | `INGEST_MAX_EVENT_AGE` | ingest-api | `720h` (30 days) | Events with an older `time_stamp` are dropped (the response says how many in `X-Events-Dropped`); timestamps more than 5 minutes ahead are set to the arrival time. |
 | `QUERY_MAX_MEMORY` | query | 1 GiB | ClickHouse memory cap per report query, in bytes. Reports run read-only and cover at most 2 years. |
+| `APP_URL` | query | – (prod: `https://DASHBOARD_HOST`) | The dashboard's address, linked from alert messages. |
+| `ALERT_WEBHOOK_ALLOW_PRIVATE` | query | – | `1` lets alert webhooks use plain HTTP and internal addresses. |
 | `DEV_BIND` | compose | `127.0.0.1` | Interface the local stack's ports listen on. `0.0.0.0` opens them to your network: set your own passwords first. |
 | `*_CORS_ORIGINS` | both APIs | `*` | |
 
@@ -257,6 +289,8 @@ npm publish -w @infooverload/react-native
 - Properties are JSON text in one column; very property-heavy queries will be slower than typed columns.
 - Identity stitching maps each anonymous id to the user it was most recently identified as; a shared device that two people sign in on is attributed to the later one. Merging two different user ids into one person is not supported.
 - Days and weeks are UTC.
+- Alerts send to webhooks only (no email). A/B results are a fixed-horizon test: checking repeatedly while a test runs makes a false "win" more likely.
+- Attribution (utm tags, referring site) is captured by the web SDK only; the React Native SDK has no referrer.
 - Events can be sent up to 30 days after they happened (`INGEST_MAX_EVENT_AGE`); there is no bulk import of older history yet.
 - Breakdowns load the 200 largest values per metric (10 are shown); a formula or the previous period can read 0 for a value that ranks outside one metric's top 200. Flows read the 5,000 most common paths.
 

@@ -60,8 +60,9 @@ type Store struct {
 	db *pgxpool.Pool
 	ch driver.Conn
 
-	mu    sync.Mutex
-	cache map[string]cachedKey
+	mu     sync.Mutex
+	cache  map[string]cachedKey
+	merges map[string]cachedMerges // project -> merged event names
 }
 
 type cachedKey struct {
@@ -71,7 +72,7 @@ type cachedKey struct {
 }
 
 func New(db *pgxpool.Pool, ch driver.Conn) *Store {
-	return &Store{db: db, ch: ch, cache: make(map[string]cachedKey)}
+	return &Store{db: db, ch: ch, cache: make(map[string]cachedKey), merges: make(map[string]cachedMerges)}
 }
 
 // DB exposes the pool for health checks.

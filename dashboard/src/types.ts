@@ -35,7 +35,9 @@ export const PROPERTY_MEASURES: Measure[] = ["sum", "avg", "min", "max", "median
 /** One line of a trends report (A, B, C...). */
 export interface Metric { event: string; measure: Measure; property: string; filters: Filter[]; label?: string }
 
-export interface TrendsSpec { series: Metric[]; formula: string; filters: Filter[]; group_by: string; granularity: Granularity; compare: boolean }
+/** How a trends report is drawn; "ranking" lists every breakdown value (it is the only view that changes the query). */
+export type TrendsView = "line" | "bar" | "table" | "ranking";
+export interface TrendsSpec { series: Metric[]; formula: string; filters: Filter[]; group_by: string; granularity: Granularity; compare: boolean; view: TrendsView }
 export interface FunnelSpec { steps: string[]; window_days: number; filters: Filter[]; group_by: string; exclude: string[] }
 export interface RetentionSpec {
   start_event: string; return_event: string; period: "day" | "week" | "month"; periods: number;
@@ -45,7 +47,18 @@ export interface ActiveSpec { events: string[]; filters: Filter[]; compare: bool
 /** What people did right after (or before) `event`, in the same session. */
 export interface FlowsSpec { event: string; direction: "after" | "before"; depth: number; collapse: boolean; within: "session" | "day"; filters: Filter[] }
 
-export type ReportType = "trends" | "funnel" | "retention" | "active" | "flows";
+/** Each period's active people: new, returning, back after a gap (resurrected), and who went quiet (dormant). */
+export interface LifecycleSpec { events: string[]; filters: Filter[]; period: "day" | "week" | "month" }
+/** How often each person did something in the range: on how many days, or how many times. */
+export interface FrequencySpec { event: string; filters: Filter[]; measure: "days" | "events" }
+/** Sessions: length, bounces, and what they start and end with (an event, a page, or where they came from). */
+export interface SessionsSpec { filters: Filter[]; granularity: Granularity; entry_by: string }
+/** A/B test: conversion per variant, each person counted in the variant they saw first. */
+export interface ExperimentSpec {
+  exposure_event: string; variant_by: string; conversion_event: string; window_days: number; control: string; filters: Filter[];
+}
+
+export type ReportType = "trends" | "funnel" | "retention" | "active" | "flows" | "lifecycle" | "frequency" | "sessions" | "experiment";
 
 /** A report is what the builder edits and what a dashboard card stores. Ranges are relative so cards stay fresh. */
 export interface Report {
@@ -56,6 +69,10 @@ export interface Report {
   retention: RetentionSpec;
   active: ActiveSpec;
   flows: FlowsSpec;
+  lifecycle: LifecycleSpec;
+  frequency: FrequencySpec;
+  sessions: SessionsSpec;
+  experiment: ExperimentSpec;
   /** Colours picked for this report's series, keyed by metric letter, breakdown value, funnel step… (display only). */
   colors: Record<string, string>;
 }
@@ -69,7 +86,24 @@ export interface Series {
   total: number; points: Point[];
   prev_total?: number; prev_points?: number[];
 }
-export interface TrendsResult { series: Series[]; truncated: boolean }
+export interface LeaderRow { group: string; value: number; events: number; people: number; prev?: number }
+export interface TrendsResult { series: Series[]; truncated: boolean; leaderboard?: LeaderRow[]; leaderboard_more?: boolean }
+export interface LifecyclePoint { bucket: string; new: number; returning: number; resurrected: number; dormant: number }
+export interface LifecycleResult { period: "day" | "week" | "month"; points: LifecyclePoint[]; quick_ratio?: number }
+export interface FrequencyBucket { label: string; min: number; max: number; people: number }
+export interface FrequencyResult { measure: "days" | "events"; days: number; people: number; average: number; median: number; buckets: FrequencyBucket[] }
+export interface SessionsSummary { sessions: number; people: number; avg_seconds: number; median_seconds: number; events_per_session: number; bounce_rate: number }
+export interface SessionsResult {
+  summary: SessionsSummary; previous?: SessionsSummary;
+  points: { bucket: string; sessions: number; median_seconds: number; bounce_rate: number }[];
+  entries: { name: string; sessions: number; bounce_rate: number }[];
+  exits: { name: string; sessions: number; bounce_rate: number }[];
+}
+export interface ExperimentVariant {
+  variant: string; exposed: number; converted: number; rate: number; rate_low: number; rate_high: number;
+  lift?: number; p_value?: number; significant: boolean;
+}
+export interface ExperimentResult { control: string; variants: ExperimentVariant[]; winner: string }
 export interface FunnelStep { event_name: string; users: number; rate: number; median_seconds?: number; p90_seconds?: number }
 export interface FunnelPoint { bucket: string; started: number; converted: number; rate: number }
 export interface FunnelResult {
@@ -92,7 +126,9 @@ export interface ActivePoint { day: string; dau: number; wau: number; mau: numbe
 export interface ActiveSummary { active_users: number; avg_dau: number; wau: number; mau: number; stickiness: number; new_users: number }
 export interface ActiveResult { points: ActivePoint[]; summary: ActiveSummary; previous?: ActiveSummary }
 
-export interface EventInfo { name: string; count: number }
+export interface EventInfo { name: string; count: number; description?: string; hidden?: boolean; merged?: string[] }
+/** A description, hidden flag or merge for an event or property name (Events page). */
+export interface Definition { kind: "event" | "property"; name: string; description: string; hidden: boolean; merged_into?: string; updated_at?: string }
 
 export interface CohortCondition {
   type: "did" | "did_not" | "first_seen" | "property" | "funnel";
@@ -109,13 +145,19 @@ export const newMetric = (event = ""): Metric => ({ event, measure: "total", pro
 export const defaultReport = (): Report => ({
   type: "trends",
   range: "30d",
-  trends: { series: [newMetric()], formula: "", filters: [], group_by: "", granularity: "day", compare: false },
+  trends: { series: [newMetric()], formula: "", filters: [], group_by: "", granularity: "day", compare: false, view: "line" },
   funnel: { steps: ["", ""], window_days: 7, filters: [], group_by: "", exclude: [] },
   retention: { start_event: "", return_event: "", period: "day", periods: 7, mode: "first_time", filters: [] },
   active: { events: [], filters: [], compare: true },
   flows: { event: "", direction: "after", depth: 3, collapse: true, within: "session", filters: [] },
+  lifecycle: { events: [], filters: [], period: "week" },
+  frequency: { event: "", filters: [], measure: "days" },
+  sessions: { filters: [], granularity: "day", entry_by: "" },
+  experiment: { exposure_event: "", variant_by: "", conversion_event: "", window_days: 0, control: "", filters: [] },
   colors: {},
 });
+
+const VIEWS: TrendsView[] = ["line", "bar", "table", "ranking"];
 
 /**
  * Brings any stored report (dashboards saved before metrics, cohorts and active users existed) up to the current
@@ -132,11 +174,15 @@ export function normalizeReport(raw: any): Report {
   return {
     type: raw.type ?? d.type,
     range: validRange(raw.range) ? raw.range : d.range,
-    trends: { ...d.trends, ...t, series, filters: t.filters ?? [], formula: t.formula ?? "", compare: !!t.compare },
+    trends: { ...d.trends, ...t, series, filters: t.filters ?? [], formula: t.formula ?? "", compare: !!t.compare, view: VIEWS.includes(t.view) ? t.view : "line" },
     funnel: { ...d.funnel, ...(raw.funnel ?? {}), filters: raw.funnel?.filters ?? [], group_by: raw.funnel?.group_by ?? "", exclude: raw.funnel?.exclude ?? [] },
     retention: { ...d.retention, ...(raw.retention ?? {}), filters: raw.retention?.filters ?? [] },
     active: { ...d.active, ...(raw.active ?? {}) },
     flows: { ...d.flows, ...(raw.flows ?? {}), filters: raw.flows?.filters ?? [] },
+    lifecycle: { ...d.lifecycle, ...(raw.lifecycle ?? {}), events: raw.lifecycle?.events ?? [], filters: raw.lifecycle?.filters ?? [] },
+    frequency: { ...d.frequency, ...(raw.frequency ?? {}), filters: raw.frequency?.filters ?? [] },
+    sessions: { ...d.sessions, ...(raw.sessions ?? {}), filters: raw.sessions?.filters ?? [] },
+    experiment: { ...d.experiment, ...(raw.experiment ?? {}), filters: raw.experiment?.filters ?? [] },
     colors: Object.fromEntries(Object.entries(raw.colors && typeof raw.colors === "object" ? raw.colors : {})
       .filter(([, v]) => typeof v === "string" && /^#[0-9a-f]{6}$/i.test(v))) as Record<string, string>,
   };
@@ -195,3 +241,16 @@ export interface EventSchema {
   name: string; count: number; users: number; first_seen: string; last_seen: string;
   event_types: string[]; platforms: string[]; sampled: number; properties: PropertyInfo[];
 }
+
+// ---- alerts ----
+
+export interface AlertDefinition {
+  event: string; measure: "total" | "unique_users"; filters: Filter[]; window: "hour" | "day";
+  condition: "above" | "below" | "drops" | "rises"; threshold: number;
+}
+export interface Alert {
+  id: string; project_id: string; name: string; definition: AlertDefinition; webhook: string; enabled: boolean;
+  state: "ok" | "firing"; last_value: number | null; last_baseline: number | null; last_error: string;
+  checked_at: string | null; next_check_at: string; created_at: string;
+}
+export interface AlertEvent { at: string; state: "firing" | "resolved" | "test"; value: number | null; baseline: number | null; delivered: boolean; error: string }

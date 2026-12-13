@@ -13,6 +13,7 @@ import (
 	"syscall"
 	"time"
 
+	"github.com/enslaved-soul/infoOverload/querying-engine/internal/alerts"
 	"github.com/enslaved-soul/infoOverload/querying-engine/internal/api"
 	"github.com/enslaved-soul/infoOverload/querying-engine/internal/auth"
 	"github.com/enslaved-soul/infoOverload/querying-engine/internal/config"
@@ -111,6 +112,9 @@ func main() {
 	if cfg.DemoProject != "" {
 		log.Printf("public read-only demo enabled for project %s", cfg.DemoProject)
 	}
+	runner := &alerts.Runner{Store: store, NewQ: handler.NewQ, Notifier: alerts.NewNotifier(cfg.AlertsAllowPrivate),
+		QueryCtx: handler.ReportContext, AppURL: cfg.AppURL}
+	handler.WithAlerts(runner)
 	srv := &http.Server{
 		Addr:              cfg.Addr,
 		Handler:           api.CORS(cfg.CORSOrigins, handler.Routes()),
@@ -122,6 +126,7 @@ func main() {
 
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
 	defer stop()
+	go runner.Run(ctx)
 
 	// When the built-in Demo project is the public demo, keep its data current: the simulation is continued
 	// from the newest stored event every few minutes, so charts never end in the past.

@@ -30,6 +30,10 @@ type Config struct {
 	DemoProject string
 	// QueryMaxMemory caps ClickHouse memory per report query, in bytes (QUERY_MAX_MEMORY; 0 = the default, 1 GiB).
 	QueryMaxMemory int64
+	// AppURL is the dashboard's address, linked from alert messages (APP_URL).
+	AppURL string
+	// AlertsAllowPrivate lets alert webhooks use plain HTTP and internal addresses (ALERT_WEBHOOK_ALLOW_PRIVATE=1).
+	AlertsAllowPrivate bool
 }
 
 func Load() (Config, error) {
@@ -46,6 +50,8 @@ func Load() (Config, error) {
 		CookieSecure:       strings.TrimSpace(os.Getenv("COOKIE_SECURE")),
 		AdminSecret:        os.Getenv("ADMIN_SECRET"),
 		DemoProject:        strings.TrimSpace(os.Getenv("DEMO_PROJECT_ID")),
+		AppURL:             strings.TrimRight(strings.TrimSpace(os.Getenv("APP_URL")), "/"),
+		AlertsAllowPrivate: os.Getenv("ALERT_WEBHOOK_ALLOW_PRIVATE") == "1",
 	}
 	var err error
 	if cfg.ReadKeys, err = parseKeys(os.Getenv("QUERY_READ_KEYS")); err != nil {

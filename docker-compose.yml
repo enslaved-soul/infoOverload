@@ -179,6 +179,7 @@ services:
       QUERY_CORS_ORIGINS: ${QUERY_CORS_ORIGINS:-*}
       POSTGRES_URL: postgres://infooverload:${POSTGRES_PASSWORD:-dev}@postgres:5432/infooverload?sslmode=disable
       # Setup code for creating the first owner account (and, with ADMIN_EMAIL, that owner's first password).
+      APP_URL: http://localhost:3000
       ADMIN_PASSWORD: ${ADMIN_PASSWORD:-admin}
       ADMIN_EMAIL: ${ADMIN_EMAIL:-}
       DEMO_PROJECT_ID: ${DEMO_PROJECT_ID:-}

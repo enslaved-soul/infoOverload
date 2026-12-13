@@ -17,6 +17,41 @@ type Q struct {
 	// Cohort returns a saved cohort of this project by id. Nil disables cohort filters.
 	Cohort func(ctx context.Context, id string) (*CohortDef, error)
 	Now    time.Time
+	// Merges maps a misspelled or old event name to the one it was merged into ("Sign Up" -> "signup").
+	// Every report then sees only the merged name, and picking it also reads the old one.
+	Merges map[string]string
+}
+
+// expandEvents adds every name merged into one of events, so the primary-key filter still finds them.
+func (q *Q) expandEvents(events []string) []string {
+	if len(q.Merges) == 0 || len(events) == 0 {
+		return events
+	}
+	want := map[string]bool{}
+	for _, e := range events {
+		want[e] = true
+	}
+	out := append([]string{}, events...)
+	for from, to := range q.Merges {
+		if want[to] && !want[from] {
+			out = append(out, from)
+			want[from] = true
+		}
+	}
+	return out
+}
+
+// eventNameSQL is the event name every report sees: the merged name where one is set.
+func (q *Q) eventNameSQL() (string, []any) {
+	if len(q.Merges) == 0 {
+		return "e.event_name", nil
+	}
+	from := make([]string, 0, len(q.Merges))
+	to := make([]string, 0, len(q.Merges))
+	for f, t := range q.Merges {
+		from, to = append(from, f), append(to, t)
+	}
+	return "transform(e.event_name, ?, ?, e.event_name)", []any{from, to}
 }
 
 func (q *Q) now() time.Time {
@@ -67,7 +102,9 @@ const personExpr = "if(e.user_id != '', e.user_id, if(m.uid != '', m.uid, e.anon
 // (project_id, event_name, ts); filters (including cohort membership) apply on the outside.
 func (q *Q) source(ctx context.Context, o srcOpts) (string, []any, error) {
 	inner := []string{"e.project_id = ?"}
-	args := []any{q.Project, q.Project}
+	nameExpr, args := q.eventNameSQL() // placeholders in the SELECT list come first
+	args = append(args, q.Project, q.Project)
+	o.events = q.expandEvents(o.events)
 	if !o.from.IsZero() {
 		inner = append(inner, "e.ts >= ?")
 		args = append(args, o.from)
@@ -104,7 +141,7 @@ func (q *Q) source(ctx context.Context, o srcOpts) (string, []any, error) {
 	}
 	sql := fmt.Sprintf(`(
 		SELECT * FROM (
-			SELECT e.event_name AS event_name, e.event_type AS event_type, e.ts AS ts,
+			SELECT %s AS event_name, e.event_type AS event_type, e.ts AS ts,
 			       e.user_id AS user_id, e.anon_id AS anon_id, e.session_id AS session_id,
 			       e.platform AS platform, e.app_version AS app_version, e.os_version AS os_version,
 			       e.device_model AS device_model, e.props AS props,
@@ -115,7 +152,7 @@ func (q *Q) source(ctx context.Context, o srcOpts) (string, []any, error) {
 			) AS m ON e.anon_id = m.aid
 			WHERE %s
 		)%s WHERE 1%s
-	)`, personExpr, strings.Join(inner, " AND "), join, where)
+	)`, nameExpr, personExpr, strings.Join(inner, " AND "), join, where)
 	return sql, append(append(args, joinArgs...), whereArgs...), nil
 }
 

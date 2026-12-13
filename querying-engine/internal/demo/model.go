@@ -94,6 +94,48 @@ type profile struct {
 	platform, os, device, ver string
 	tau, base, floor          float64 // activity on day `age`: base*exp(-age/tau) + floor
 	plan, country             string
+	source                    touch  // where a web visitor first came from
+	variant                   string // their arm of the "annual_discount" paywall test
+}
+
+// touch is where a web visit came from, as the web SDK reports it (utm tags and referring domain).
+type touch struct{ source, medium, campaign, domain string }
+
+// sources are first visits' origins, with weights.
+var sources = []struct {
+	t      touch
+	weight float64
+}{
+	{touch{"", "", "", "google.com"}, 0.32},
+	{touch{"", "", "", "direct"}, 0.24},
+	{touch{"google", "cpc", "winter_sale", "google.com"}, 0.12},
+	{touch{"newsletter", "email", "december_digest", "mail.google.com"}, 0.1},
+	{touch{"", "", "", "news.ycombinator.com"}, 0.08},
+	{touch{"twitter", "social", "launch_week", "t.co"}, 0.08},
+	{touch{"", "", "", "producthunt.com"}, 0.06},
+}
+
+// props is the JSON fragment the web SDK adds to a visit's events: this visit's source and the first one's.
+func (t touch) props(first touch) string {
+	var b []byte
+	add := func(k, v string) {
+		if v == "" {
+			return
+		}
+		if len(b) > 0 {
+			b = append(b, ',')
+		}
+		b = fmt.Appendf(b, "%q:%q", k, v)
+	}
+	add("utm_source", t.source)
+	add("utm_medium", t.medium)
+	add("utm_campaign", t.campaign)
+	add("referring_domain", t.domain)
+	add("initial_utm_source", first.source)
+	add("initial_utm_medium", first.medium)
+	add("initial_utm_campaign", first.campaign)
+	add("initial_referring_domain", first.domain)
+	return string(b)
 }
 
 var (
@@ -166,6 +208,20 @@ func (m Model) profile(idx, joinDay int) profile {
 			break
 		}
 	}
+	// Sources and the test arm came later still, from their own random stream, for the same reason.
+	a := rand.New(rand.NewPCG(uint64(idx), 0x51ed270b8a6f3c21))
+	p.source = sources[0].t
+	x = a.Float64()
+	for _, src := range sources {
+		if x -= src.weight; x <= 0 {
+			p.source = src.t
+			break
+		}
+	}
+	p.variant = "control"
+	if idx%2 == 1 {
+		p.variant = "annual_discount"
+	}
 	return p
 }
 
@@ -192,6 +248,7 @@ func (m Model) Generate(from, to time.Time, emit func(Event)) {
 
 type out struct {
 	p        profile
+	extra    string // JSON fragment added to this visit's events (its source), or ""
 	from, to time.Time
 	emit     func(Event)
 	seq      int
@@ -206,6 +263,13 @@ func (o *out) add(ts time.Time, typ, name, session string, props string) {
 	user := ""
 	if o.p.signs && !ts.Before(o.p.signupAt) {
 		user = fmt.Sprintf("user_%d", o.p.idx)
+	}
+	if o.extra != "" && typ != "identify" {
+		if props == "{}" || props == "" {
+			props = "{" + o.extra + "}"
+		} else {
+			props = props[:len(props)-1] + "," + o.extra + "}"
+		}
 	}
 	o.emit(Event{
 		ID: fmt.Sprintf("demo-%d-%d-%d", o.p.idx, o.day, o.seq), Type: typ, Name: name, TS: ts,
@@ -256,6 +320,9 @@ func (m Model) userDay(p profile, d int, from, to time.Time, emit func(Event)) {
 		props := `{"path":"/signup"}`
 		if p.platform != "web" {
 			page, pageType, props = "screen_view", "screen", `{"screen_name":"Signup"}`
+		} else {
+			o.extra = touch{}.props(p.source) // reached from within the site: only the first-visit source
+			defer func() { o.extra = "" }()
 		}
 		o.add(p.signupAt.Add(-time.Duration(60+r.IntN(180))*time.Second), pageType, page, s, props)
 		method := []string{"email", "google", "apple"}[r.IntN(3)]
@@ -269,6 +336,18 @@ func (m Model) userDay(p profile, d int, from, to time.Time, emit func(Event)) {
 // session simulates one visit: an opening event, some browsing, and (for signed-in people) maybe a checkout.
 func (m Model) session(o *out, r *rand.Rand, t time.Time, id string) {
 	p := o.p
+	if p.platform == "web" {
+		// The first visit comes from the person's source; later ones mostly come back directly.
+		visit := p.source
+		if !t.Equal(p.joinAt) {
+			a := rand.New(rand.NewPCG(uint64(p.idx), uint64(t.UnixNano())))
+			if a.Float64() < 0.55 {
+				visit = touch{domain: "direct"}
+			}
+		}
+		o.extra = visit.props(p.source)
+		defer func() { o.extra = "" }()
+	}
 	if p.platform == "web" {
 		o.add(t, "page", "page_view", id, fmt.Sprintf(`{"path":%q}`, paths[r.IntN(len(paths))]))
 	} else {
@@ -303,8 +382,14 @@ func (m Model) session(o *out, r *rand.Rand, t time.Time, id string) {
 	items := 1 + r.IntN(5)
 	value := math.Round((8+r.Float64()*140)*float64(items)*100) / 100
 	t = t.Add(time.Duration(30+r.IntN(240)) * time.Second)
+	// An A/B test on the paywall: half see an annual-plan discount, which converts about 30% better.
+	o.add(t.Add(-5*time.Second), "track", "paywall_view", id, fmt.Sprintf(`{"experiment":"annual_discount","variant":%q}`, p.variant))
 	o.add(t, "track", "checkout_started", id, fmt.Sprintf(`{"items":%d,"value":%.2f}`, items, value))
-	if r.Float64() < m.PurchaseP {
+	purchaseP := m.PurchaseP
+	if p.variant == "annual_discount" {
+		purchaseP = math.Min(1, purchaseP*1.3)
+	}
+	if r.Float64() < purchaseP {
 		t = t.Add(time.Duration(60+r.IntN(540)) * time.Second)
 		currency := []string{"USD", "EUR", "INR"}[r.IntN(3)]
 		o.add(t, "track", "purchase", id, fmt.Sprintf(`{"amount":%.2f,"currency":%q,"plan":%q}`, value, currency, p.plan))

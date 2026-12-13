@@ -1,4 +1,5 @@
 import { BaseClient, type Config, type Props, type Storage, type Transport } from "@infooverload/core";
+import { firstTouch, landingTouch, parseStored } from "./attribution";
 import { browserConnectivity } from "./connectivity";
 import { browserContext, pageProps } from "./context";
 import { browserStorage } from "./storage";
@@ -9,8 +10,14 @@ export interface ClientDeps {
   transport?: Transport;
 }
 
+const TOUCH_KEY = "infooverload:touch"; // { session, props }: the current session's source
+const FIRST_TOUCH_KEY = "infooverload:first_touch"; // initial_* props, set once per device
+
 export class Client extends BaseClient {
   private detachLifecycle: () => void = () => {};
+  private attribution: boolean | undefined;
+  private touch: { session: string; props: Props } | null = null;
+  private first: Props | null = null;
 
   constructor(config: Config, deps: ClientDeps = {}) {
     super(config, {
@@ -21,7 +28,30 @@ export class Client extends BaseClient {
       connectivity: browserConnectivity(),
       probeOpaque: true,
     });
+    this.attribution = config.attribution !== false;
     this.attachLifecycle();
+  }
+
+  /** Where this session came from (and the device's first visit), added to each of its events. */
+  protected override sessionProps(sessionId: string): Props {
+    if (!this.attribution || typeof location === "undefined") return {};
+    if (this.touch?.session !== sessionId) {
+      const stored = parseStored(this.storage.getItem(TOUCH_KEY));
+      if (stored && stored.session === sessionId && stored.props && typeof stored.props === "object") {
+        this.touch = { session: sessionId, props: stored.props as Props };
+      } else {
+        // A new session: it came from the page it starts on.
+        const props = landingTouch(location.href, typeof document !== "undefined" ? document.referrer : "");
+        this.touch = { session: sessionId, props };
+        this.storage.setItem(TOUCH_KEY, JSON.stringify(this.touch));
+        if (!this.first && !this.storage.getItem(FIRST_TOUCH_KEY)) {
+          this.first = firstTouch(props);
+          this.storage.setItem(FIRST_TOUCH_KEY, JSON.stringify(this.first));
+        }
+      }
+    }
+    if (!this.first) this.first = parseStored(this.storage.getItem(FIRST_TOUCH_KEY)) ?? {};
+    return { ...this.first, ...this.touch.props };
   }
 
   /** Records a page view; call on every route change in single-page apps. */

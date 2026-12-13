@@ -35,6 +35,9 @@ type TrendsSpec struct {
 	GroupBy     string   `json:"group_by"`
 	Granularity string   `json:"granularity"`
 	Compare     bool     `json:"compare"` // also return the previous period of the same length
+	// Leaderboard also ranks every breakdown value of the first metric (up to maxLeaderboard), with event
+	// and people counts: "which videos are watched most", beyond the top values drawn on the chart.
+	Leaderboard bool `json:"leaderboard"`
 
 	Event   string `json:"event"`   // legacy
 	Measure string `json:"measure"` // legacy
@@ -59,9 +62,22 @@ type Series struct {
 }
 
 type TrendsResult struct {
-	Series    []Series `json:"series"`
-	Truncated bool     `json:"truncated"` // a breakdown had more than maxSeries values
+	Series      []Series    `json:"series"`
+	Truncated   bool        `json:"truncated"` // a breakdown had more than maxSeries values
+	Leaderboard []LeaderRow `json:"leaderboard,omitempty"`
+	LeaderMore  bool        `json:"leaderboard_more,omitempty"` // more values than maxLeaderboard
 }
+
+// LeaderRow is one breakdown value of the first metric over the whole range.
+type LeaderRow struct {
+	Group  string   `json:"group"`
+	Value  float64  `json:"value"`  // the metric's measure (e.g. total watch time)
+	Events uint64   `json:"events"` // events behind it
+	People uint64   `json:"people"` // distinct people
+	Prev   *float64 `json:"prev,omitempty"`
+}
+
+const maxLeaderboard = 500
 
 // measureSQL returns the aggregate for a metric. Every measure is returned as Float64.
 func measureSQL(m Metric) (string, []any, error) {
@@ -272,7 +288,87 @@ func (q *Q) Trends(ctx context.Context, s TrendsSpec, from, to time.Time) (*Tren
 		f, _ := parseFormula(s.Formula, len(s.Series))
 		res.Series = append(res.Series, formulaSeries(f, s, cur, prev, all, prevBuckets)...)
 	}
+	if s.Leaderboard && s.GroupBy != "" {
+		if res.Leaderboard, res.LeaderMore, err = q.leaderboard(ctx, s, from, to); err != nil {
+			return nil, err
+		}
+	}
 	return res, nil
+}
+
+// leaderboard ranks the first metric's breakdown values, with the previous period's value when comparing.
+func (q *Q) leaderboard(ctx context.Context, s TrendsSpec, from, to time.Time) ([]LeaderRow, bool, error) {
+	m := s.Series[0]
+	rank := func(from, to time.Time, only []string) ([]LeaderRow, error) {
+		measure, margs, err := measureSQL(m)
+		if err != nil {
+			return nil, err
+		}
+		groupExpr, gargs, err := stringExpr(s.GroupBy)
+		if err != nil {
+			return nil, err
+		}
+		var events []string
+		if m.Event != "" {
+			events = []string{m.Event}
+		}
+		src, sargs, err := q.source(ctx, srcOpts{from: from, to: to, events: events, filters: append(append([]Filter{}, s.Filters...), m.Filters...), fields: []string{s.GroupBy}})
+		if err != nil {
+			return nil, err
+		}
+		args := append(append(append([]any{}, gargs...), margs...), sargs...)
+		sql := fmt.Sprintf(`SELECT %s AS grp, %s AS v, count() AS n, uniqExact(person) AS p FROM %s`, groupExpr, measure, src)
+		if only != nil {
+			sql += fmt.Sprintf(" WHERE %s IN ?", groupExpr)
+			args = append(append(args, gargs...), only)
+		}
+		sql += fmt.Sprintf(" GROUP BY grp ORDER BY v DESC, grp LIMIT %d", maxLeaderboard+1)
+		rows, err := q.Conn.Query(ctx, sql, args...)
+		if err != nil {
+			return nil, err
+		}
+		defer rows.Close()
+		var out []LeaderRow
+		for rows.Next() {
+			var r LeaderRow
+			if err := rows.Scan(&r.Group, &r.Value, &r.Events, &r.People); err != nil {
+				return nil, err
+			}
+			out = append(out, r)
+		}
+		return out, rows.Err()
+	}
+	cur, err := rank(from, to, nil)
+	if err != nil {
+		return nil, false, err
+	}
+	more := len(cur) > maxLeaderboard
+	if more {
+		cur = cur[:maxLeaderboard]
+	}
+	if s.Compare && len(cur) > 0 {
+		span := to.Sub(from)
+		raw := make([]string, len(cur))
+		for i, r := range cur {
+			raw[i] = r.Group
+		}
+		prev, err := rank(from.Add(-span), from, raw)
+		if err != nil {
+			return nil, false, err
+		}
+		byGroup := map[string]float64{}
+		for _, r := range prev {
+			byGroup[r.Group] = r.Value
+		}
+		for i := range cur {
+			v := byGroup[cur[i].Group]
+			cur[i].Prev = &v
+		}
+	}
+	for i := range cur {
+		cur[i].Group = groupName(cur[i].Group, s.GroupBy)
+	}
+	return cur, more, nil
 }
 
 func (q *Q) runMetrics(ctx context.Context, s TrendsSpec, from, to time.Time) ([]*metricData, error) {

@@ -11,8 +11,42 @@ import (
 )
 
 type EventInfo struct {
-	Name  string `json:"name"`
-	Count uint64 `json:"count"`
+	Name        string   `json:"name"`
+	Count       uint64   `json:"count"`
+	Description string   `json:"description,omitempty"`
+	Hidden      bool     `json:"hidden,omitempty"`
+	Merged      []string `json:"merged,omitempty"` // names merged into this one
+}
+
+// FoldMerged moves the counts of merged names onto the name they were merged into, and keeps the list sorted
+// by count. A merged-into name nobody sends any more still appears while its old names do.
+func FoldMerged(events []EventInfo, merges map[string]string) []EventInfo {
+	if len(merges) == 0 {
+		return events
+	}
+	idx := map[string]int{}
+	out := []EventInfo{}
+	add := func(name string, n uint64, from string) {
+		i, ok := idx[name]
+		if !ok {
+			i = len(out)
+			idx[name] = i
+			out = append(out, EventInfo{Name: name})
+		}
+		out[i].Count += n
+		if from != "" {
+			out[i].Merged = append(out[i].Merged, from)
+		}
+	}
+	for _, e := range events {
+		if to, ok := merges[e.Name]; ok {
+			add(to, e.Count, e.Name)
+		} else {
+			add(e.Name, e.Count, "")
+		}
+	}
+	sort.SliceStable(out, func(i, j int) bool { return out[i].Count > out[j].Count })
+	return out
 }
 
 // EventNames lists the most common event names seen in the last 30 days, for the builder's pickers.

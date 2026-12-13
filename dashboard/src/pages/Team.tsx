@@ -101,6 +101,8 @@ const ACTIONS: Record<string, string> = {
   "password.changed": "changed their password", "password.reset_link": "created a password reset link for", "password.reset": "reset their password",
   "logout.everywhere": "signed out everywhere", "project.created": "created project", "project.renamed": "renamed project",
   "project.deleted": "deleted project", "key.created": "created a key in", "key.revoked": "revoked a key in", "demo.rebuilt": "rebuilt the demo",
+  "definition.updated": "updated the definition of", "person.deleted": "deleted the data of person",
+  "alert.created": "created the alert", "alert.updated": "changed the alert", "alert.deleted": "deleted the alert",
 };
 
 export function Team({ me, projects, toast }: { me: User; projects: Project[]; toast: (m: string) => void }) {

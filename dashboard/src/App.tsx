@@ -1,6 +1,7 @@
 import { Component, useCallback, useEffect, useState, type ReactNode } from "react";
 import { api, getSavedProject, setSavedProject, setUnauthorizedHandler, type Me } from "./api";
 import { Account } from "./pages/Account";
+import { Alerts } from "./pages/Alerts";
 import { LinkPage, Login, Mark } from "./pages/Auth";
 import { Cohorts } from "./pages/Cohorts";
 import { Dashboards } from "./pages/Dashboards";
@@ -12,10 +13,10 @@ import { Settings } from "./pages/Settings";
 import { Team } from "./pages/Team";
 import { defaultReport, normalizeReport, type PeopleQuery, type Project, type Report } from "./types";
 
-type Page = "overview" | "insights" | "people" | "events" | "cohorts" | "dashboards" | "settings" | "team" | "account";
+type Page = "overview" | "insights" | "people" | "events" | "cohorts" | "dashboards" | "alerts" | "settings" | "team" | "account";
 
 const PAGE_TITLES: Record<Page, string> = {
-  overview: "Overview", insights: "Insights", people: "People", events: "Events", cohorts: "Cohorts", dashboards: "Dashboards",
+  overview: "Overview", insights: "Insights", people: "People", events: "Events", cohorts: "Cohorts", dashboards: "Dashboards", alerts: "Alerts",
   settings: "Settings", team: "Team", account: "Account",
 };
 
@@ -136,6 +137,7 @@ export default function App() {
   const pick = (id: string) => { setProjectId(id); setSavedProject(id); };
   const navItems: [Page, string][] = [
     ["overview", "Overview"], ["insights", "Insights"], ["people", "People"], ["events", "Events"], ["cohorts", "Cohorts"], ["dashboards", "Dashboards"],
+    ...(role === "admin" && !isDemo ? [["alerts", "Alerts"] as [Page, string]] : []),
     ...(role === "admin" ? [["settings", "Settings"] as [Page, string]] : []),
     ...(instanceAdmin ? [["team", "Team"] as [Page, string]] : []),
   ];
@@ -182,9 +184,10 @@ export default function App() {
               {current === "overview" && <Overview key={project.id} project={project.id} explore={explore} />}
               {current === "cohorts" && <Cohorts key={project.id} project={project.id} readOnly={readOnly} explore={explore} openPeople={openPeople} toast={toast} />}
               {current === "insights" && <Insights key={project.id} project={project.id} report={report} setReport={setReport} toast={toast} readOnly={readOnly} openPeople={openPeople} />}
-              {current === "people" && <People key={project.id} project={project.id} query={peopleQuery} setQuery={setPeopleQuery} readOnly={readOnly} toast={toast} />}
-              {current === "events" && <Events project={project.id} explore={explore} />}
+              {current === "people" && <People key={project.id} project={project.id} query={peopleQuery} setQuery={setPeopleQuery} readOnly={readOnly} toast={toast} canDelete={role === "admin" && !isDemo} />}
+              {current === "events" && <Events project={project.id} explore={explore} canEdit={!readOnly} toast={toast} />}
               {current === "dashboards" && <Dashboards project={project.id} readOnly={readOnly} openInInsights={explore} openPeople={openPeople} />}
+              {current === "alerts" && role === "admin" && <Alerts key={project.id} project={project.id} toast={toast} />}
               {current === "settings" && role === "admin" && (
                 <Settings project={project} projects={projects} instanceAdmin={instanceAdmin} toast={toast} onChanged={loadProjects}
                   onCreated={(p) => { setProjects((ps) => [...ps, p]); pick(p.id); toast(`Created project “${p.name}”`); }} />

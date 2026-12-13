@@ -7,6 +7,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/enslaved-soul/infoOverload/querying-engine/internal/alerts"
 	"github.com/enslaved-soul/infoOverload/querying-engine/internal/auth"
 	"github.com/enslaved-soul/infoOverload/querying-engine/internal/meta"
 )
@@ -14,7 +15,8 @@ import (
 // These tests need no database: they exercise the paths where access is refused or resolved before any query runs.
 func testHandler(demo string) (*Handler, *auth.Signer) {
 	s := auth.NewSigner("secret")
-	return NewHandler(nil, nil, nil, s, "setup-code").WithDemoProject(demo), s
+	h := NewHandler(nil, nil, nil, s, "setup-code").WithDemoProject(demo).WithAlerts(&alerts.Runner{Notifier: alerts.NewNotifier(false)})
+	return h, s
 }
 
 func serve(h *Handler, method, path string, cookies map[string]string, hdr map[string]string) *httptest.ResponseRecorder {
@@ -55,7 +57,15 @@ func TestDemoVisitorCannotChangeAnything(t *testing.T) {
 		{"GET", "/v1/admin/audit", 401},
 		{"POST", "/v1/admin/demo", 401},
 		{"POST", "/v1/auth/password", 401},
-		{"GET", "/v1/admin/projects/p_other/dashboards", 403}, // another project
+		{"GET", "/v1/admin/projects/p_other/dashboards", 403},      // another project
+		{"PUT", "/v1/admin/projects/p_demo/definitions", 403},      // editors
+		{"DELETE", "/v1/admin/projects/p_demo/people/user_1", 403}, // project admins, signed in
+		{"GET", "/v1/admin/projects/p_demo/alerts", 403},           // alerts: project admins only
+		{"POST", "/v1/admin/projects/p_demo/alerts", 403},
+		{"PUT", "/v1/admin/alerts/al_1", 403},
+		{"DELETE", "/v1/admin/alerts/al_1", 403},
+		{"POST", "/v1/admin/alerts/al_1/test", 403},
+		{"GET", "/v1/admin/alerts/al_1/events", 403},
 	} {
 		if rec := serve(h, tc.method, tc.path, demo, xrw); rec.Code != tc.want {
 			t.Errorf("%s %s as demo visitor = %d (%s), want %d", tc.method, tc.path, rec.Code, strings.TrimSpace(rec.Body.String()), tc.want)

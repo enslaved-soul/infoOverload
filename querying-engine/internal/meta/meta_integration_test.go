@@ -263,3 +263,50 @@ func TestIntegrationLinksAreRevoked(t *testing.T) {
 		t.Fatalf("delete unknown user = %v", err)
 	}
 }
+
+func TestIntegrationDefinitions(t *testing.T) {
+	s := testStore(t)
+	ctx := context.Background()
+	p, _ := s.CreateProject(ctx, "Defs")
+	set := func(d Definition) error { return s.SetDefinition(ctx, p.ID, "", d) }
+
+	if err := set(Definition{Kind: "event", Name: "signup", Description: "Account created"}); err != nil {
+		t.Fatal(err)
+	}
+	if err := set(Definition{Kind: "event", Name: "Sign Up", MergedInto: "signup"}); err != nil {
+		t.Fatal(err)
+	}
+	if m, _ := s.Merges(ctx, p.ID); len(m) != 1 || m["Sign Up"] != "signup" {
+		t.Fatalf("merges = %v", m)
+	}
+	for _, bad := range []Definition{
+		{Kind: "event", Name: "x", MergedInto: "x"},               // into itself
+		{Kind: "event", Name: "sign-up", MergedInto: "Sign Up"},   // into a merged-away name (a chain)
+		{Kind: "event", Name: "signup", MergedInto: "registered"}, // others are merged into signup
+		{Kind: "property", Name: "plan", MergedInto: "tier"},      // properties can't merge
+		{Kind: "thing", Name: "x"},
+		{Kind: "event", Name: ""},
+		{Kind: "event", Name: "y", Description: strings.Repeat("d", 1001)},
+	} {
+		if err := set(bad); !errors.Is(err, ErrInvalid) {
+			t.Errorf("%+v: %v, want ErrInvalid", bad, err)
+		}
+	}
+	if err := set(Definition{Kind: "property", Name: "plan", Description: "Billing plan", Hidden: true}); err != nil {
+		t.Fatal(err)
+	}
+	defs, _ := s.Definitions(ctx, p.ID)
+	if len(defs) != 3 {
+		t.Fatalf("definitions = %+v", defs)
+	}
+	// Clearing everything removes the row; unmerging updates the cached merges at once.
+	if err := set(Definition{Kind: "event", Name: "Sign Up"}); err != nil {
+		t.Fatal(err)
+	}
+	if m, _ := s.Merges(ctx, p.ID); len(m) != 0 {
+		t.Fatalf("merges after unmerging = %v", m)
+	}
+	if defs, _ := s.Definitions(ctx, p.ID); len(defs) != 2 {
+		t.Fatalf("definitions after clearing = %+v", defs)
+	}
+}

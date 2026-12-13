@@ -14,6 +14,7 @@ import (
 	"github.com/ClickHouse/clickhouse-go/v2/lib/driver"
 	"github.com/ClickHouse/clickhouse-go/v2/lib/proto"
 
+	"github.com/enslaved-soul/infoOverload/querying-engine/internal/alerts"
 	"github.com/enslaved-soul/infoOverload/querying-engine/internal/auth"
 	"github.com/enslaved-soul/infoOverload/querying-engine/internal/demo"
 	"github.com/enslaved-soul/infoOverload/querying-engine/internal/meta"
@@ -39,8 +40,13 @@ const DefaultQueryMemory = 1 << 30
 // anonymous, via the public demo) report can't take the server's memory or write anything. Big GROUP BYs
 // and sorts spill to disk at half the cap instead of failing.
 func (h *Handler) analyticsCtx(r *http.Request) (context.Context, context.CancelFunc) {
-	ctx := clickhouse.Context(r.Context(), clickhouse.WithSettings(reportSettings(h.queryMemory)))
-	return context.WithTimeout(ctx, queryTimeout)
+	return context.WithTimeout(h.ReportContext(r.Context()), queryTimeout)
+}
+
+// ReportContext carries the ClickHouse limits every report runs with (read-only, memory cap), for report
+// queries that don't come from a request (alerts).
+func (h *Handler) ReportContext(ctx context.Context) context.Context {
+	return clickhouse.Context(ctx, clickhouse.WithSettings(reportSettings(h.queryMemory)))
 }
 
 func reportSettings(mem int64) clickhouse.Settings {
@@ -60,6 +66,7 @@ func reportSettings(mem int64) clickhouse.Settings {
 type Handler struct {
 	conn        driver.Conn
 	queryMemory int64 // per-report ClickHouse memory cap in bytes (DefaultQueryMemory when 0)
+	alerts      *alerts.Runner
 	meta        *meta.Store
 	// readKeys are static keys from QUERY_READ_KEYS; keys created in the dashboard live in Postgres.
 	readKeys map[string]string
@@ -118,6 +125,7 @@ func (h *Handler) Register(mux *http.ServeMux) {
 	mux.HandleFunc("GET /v1/meta/values", h.handleMetaValues)
 	mux.HandleFunc("GET /v1/meta/schema", h.handleMetaSchema)
 	mux.HandleFunc("GET /v1/meta/person-properties", h.handleMetaPersonProperties)
+	mux.HandleFunc("GET /v1/meta/definitions", h.handleDefinitions)
 	mux.HandleFunc("POST /v1/cohorts/preview", h.handleCohortPreview)
 	mux.HandleFunc("POST /v1/people", h.handlePeople)
 	mux.HandleFunc("GET /v1/people/{person}", h.handlePerson)
@@ -151,6 +159,14 @@ func (h *Handler) Register(mux *http.ServeMux) {
 	mux.HandleFunc("POST /v1/admin/projects/{id}/cohorts", h.handleCreateCohort)
 	mux.HandleFunc("PUT /v1/admin/cohorts/{id}", h.handleUpdateCohort)
 	mux.HandleFunc("DELETE /v1/admin/cohorts/{id}", h.handleDeleteCohort)
+	mux.HandleFunc("PUT /v1/admin/projects/{id}/definitions", h.handleSetDefinition)
+	mux.HandleFunc("DELETE /v1/admin/projects/{id}/people/{person}", h.handleDeletePerson)
+	mux.HandleFunc("GET /v1/admin/projects/{id}/alerts", h.handleListAlerts)
+	mux.HandleFunc("POST /v1/admin/projects/{id}/alerts", h.handleCreateAlert)
+	mux.HandleFunc("PUT /v1/admin/alerts/{aid}", h.handleUpdateAlert)
+	mux.HandleFunc("DELETE /v1/admin/alerts/{aid}", h.handleDeleteAlert)
+	mux.HandleFunc("POST /v1/admin/alerts/{aid}/test", h.handleTestAlert)
+	mux.HandleFunc("GET /v1/admin/alerts/{aid}/events", h.handleAlertEvents)
 	mux.HandleFunc("GET /v1/admin/demo", h.instanceAdmin(h.handleDemoStatus))
 	mux.HandleFunc("POST /v1/admin/demo", h.instanceAdmin(h.handleDemoCreate))
 
@@ -175,7 +191,7 @@ func (h *Handler) handleHealth(w http.ResponseWriter, _ *http.Request) {
 // queryRequest is the body of POST /v1/query. Fields are shared between report types where the meaning is the
 // same (filters, group_by, compare); each type reads what it needs.
 type queryRequest struct {
-	Type string `json:"type"` // trends | funnel | retention | active | flows
+	Type string `json:"type"` // trends | funnel | retention | active | flows | lifecycle | frequency | sessions | experiment
 	From string `json:"from"`
 	To   string `json:"to"`
 
@@ -185,10 +201,11 @@ type queryRequest struct {
 	Granularity string         `json:"granularity"`
 
 	// trends
-	Series  []query.Metric `json:"series"`
-	Formula string         `json:"formula"`
-	Event   string         `json:"event"`   // legacy single-metric trends
-	Measure string         `json:"measure"` // legacy single-metric trends
+	Series      []query.Metric `json:"series"`
+	Formula     string         `json:"formula"`
+	Leaderboard bool           `json:"leaderboard"`
+	Event       string         `json:"event"`   // legacy single-metric trends; frequency; flows anchor
+	Measure     string         `json:"measure"` // legacy single-metric trends
 
 	// funnel
 	Steps         []string `json:"steps"`
@@ -211,13 +228,32 @@ type queryRequest struct {
 	Collapse  bool   `json:"collapse"`
 	Within    string `json:"within"`
 	Top       int    `json:"top"`
+
+	// sessions
+	EntryBy string `json:"entry_by"`
+
+	// experiment
+	ExposureEvent   string `json:"exposure_event"`
+	VariantBy       string `json:"variant_by"`
+	ConversionEvent string `json:"conversion_event"`
+	WindowDays      int    `json:"window_days"`
+	Control         string `json:"control"`
 }
 
-// newQ binds a query to a project; cohort filters may only use that project's cohorts.
-func (h *Handler) newQ(projectID string) *query.Q {
+// NewQ binds a query to a project: cohort filters may only use that project's cohorts, and the project's
+// merged event names apply.
+func (h *Handler) NewQ(ctx context.Context, projectID string) *query.Q {
+	var merges map[string]string
+	if h.meta != nil {
+		var err error
+		if merges, err = h.meta.Merges(ctx, projectID); err != nil {
+			log.Printf("event merges for %s: %v (reporting without them)", projectID, err)
+		}
+	}
 	return &query.Q{
 		Conn:    h.conn,
 		Project: projectID,
+		Merges:  merges,
 		Cohort: func(ctx context.Context, id string) (*query.CohortDef, error) {
 			c, err := h.meta.Cohort(ctx, projectID, id)
 			if err != nil {
@@ -249,7 +285,7 @@ func (h *Handler) handleQuery(w http.ResponseWriter, r *http.Request) {
 	}
 	ctx, cancel := h.analyticsCtx(r)
 	defer cancel()
-	q := h.newQ(projectID)
+	q := h.NewQ(ctx, projectID)
 
 	var result any
 	err = retryOnMemoryPressure(ctx, func() (err error) {
@@ -269,6 +305,7 @@ func (h *Handler) runQuery(ctx context.Context, q *query.Q, body queryRequest, f
 		result, err = q.Trends(ctx, query.TrendsSpec{
 			Series: body.Series, Formula: body.Formula, Filters: body.Filters, GroupBy: body.GroupBy,
 			Granularity: body.Granularity, Compare: body.Compare, Event: body.Event, Measure: body.Measure,
+			Leaderboard: body.Leaderboard,
 		}, from, to)
 	case "funnel":
 		result, err = q.Funnel(ctx, query.FunnelSpec{Steps: body.Steps, WindowSeconds: body.WindowSeconds, Filters: body.Filters, GroupBy: body.GroupBy, Exclude: body.Exclude}, from, to)
@@ -283,8 +320,19 @@ func (h *Handler) runQuery(ctx context.Context, q *query.Q, body queryRequest, f
 		result, err = q.Flows(ctx, query.FlowsSpec{
 			Event: body.Event, Direction: body.Direction, Depth: body.Depth, Collapse: body.Collapse, Within: body.Within, Top: body.Top, Filters: body.Filters,
 		}, from, to)
+	case "lifecycle":
+		result, err = q.Lifecycle(ctx, query.LifecycleSpec{Events: body.Events, Filters: body.Filters, Period: body.Period}, from, to)
+	case "frequency":
+		result, err = q.Frequency(ctx, query.FrequencySpec{Event: body.Event, Filters: body.Filters, Measure: body.Measure}, from, to)
+	case "sessions":
+		result, err = q.Sessions(ctx, query.SessionsSpec{Filters: body.Filters, Granularity: body.Granularity, EntryBy: body.EntryBy}, from, to)
+	case "experiment":
+		result, err = q.Experiment(ctx, query.ExperimentSpec{
+			Exposure: body.ExposureEvent, Variant: body.VariantBy, Conversion: body.ConversionEvent,
+			WindowDays: body.WindowDays, Control: body.Control, Filters: body.Filters,
+		}, from, to)
 	default:
-		err = errors.Join(query.ErrInvalid, errors.New("type must be trends, funnel, retention, active or flows"))
+		err = errors.Join(query.ErrInvalid, errors.New("type must be trends, funnel, retention, active, flows, lifecycle, frequency, sessions or experiment"))
 	}
 	return result, err
 }
@@ -322,7 +370,7 @@ func (h *Handler) handleCohortPreview(w http.ResponseWriter, r *http.Request) {
 	}
 	ctx, cancel := h.analyticsCtx(r)
 	defer cancel()
-	q := h.newQ(projectID)
+	q := h.NewQ(ctx, projectID)
 	def := body.Definition
 	if def == nil {
 		if body.CohortID == "" {
@@ -376,7 +424,7 @@ func (h *Handler) handleCounts(w http.ResponseWriter, r *http.Request) {
 
 	ctx, cancel := h.analyticsCtx(r)
 	defer cancel()
-	res, err := h.newQ(projectID).Trends(ctx, query.TrendsSpec{Event: eventName, Granularity: granularity}, from, to)
+	res, err := h.NewQ(ctx, projectID).Trends(ctx, query.TrendsSpec{Event: eventName, Granularity: granularity}, from, to)
 	if err != nil {
 		h.fail(w, err)
 		return
@@ -409,7 +457,7 @@ func (h *Handler) handleDAU(w http.ResponseWriter, r *http.Request) {
 	}
 	ctx, cancel := h.analyticsCtx(r)
 	defer cancel()
-	res, err := h.newQ(projectID).Active(ctx, query.ActiveSpec{}, from, to)
+	res, err := h.NewQ(ctx, projectID).Active(ctx, query.ActiveSpec{}, from, to)
 	if err != nil {
 		h.fail(w, err)
 		return
@@ -452,7 +500,7 @@ func (h *Handler) handleFunnel(w http.ResponseWriter, r *http.Request) {
 	}
 	ctx, cancel := h.analyticsCtx(r)
 	defer cancel()
-	res, err := h.newQ(projectID).Funnel(ctx, query.FunnelSpec{Steps: body.Steps, WindowSeconds: body.WindowSeconds}, from, to)
+	res, err := h.NewQ(ctx, projectID).Funnel(ctx, query.FunnelSpec{Steps: body.Steps, WindowSeconds: body.WindowSeconds}, from, to)
 	if err != nil {
 		h.fail(w, err)
 		return
@@ -463,21 +511,6 @@ func (h *Handler) handleFunnel(w http.ResponseWriter, r *http.Request) {
 }
 
 // ---- metadata for the query builder ----
-
-func (h *Handler) handleMetaEvents(w http.ResponseWriter, r *http.Request) {
-	projectID, ok := h.projectFor(w, r)
-	if !ok {
-		return
-	}
-	ctx, cancel := h.analyticsCtx(r)
-	defer cancel()
-	events, err := query.EventNames(ctx, h.conn, projectID)
-	if err != nil {
-		h.fail(w, err)
-		return
-	}
-	writeJSON(w, map[string]any{"events": events})
-}
 
 func (h *Handler) handleMetaProperties(w http.ResponseWriter, r *http.Request) {
 	projectID, ok := h.projectFor(w, r)
@@ -526,7 +559,7 @@ func (h *Handler) handleMetaSchema(w http.ResponseWriter, r *http.Request) {
 	from := time.Now().UTC().Add(-time.Duration(days) * 24 * time.Hour)
 	ctx, cancel := h.analyticsCtx(r)
 	defer cancel()
-	events, err := h.newQ(projectID).Schema(ctx, from)
+	events, err := h.NewQ(ctx, projectID).Schema(ctx, from)
 	if err != nil {
 		h.fail(w, err)
 		return

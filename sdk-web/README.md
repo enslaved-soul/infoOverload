@@ -48,7 +48,9 @@ Pin a version in the URL (`@infooverload/web@0.1.0`) for production pages.
 | `reset()` | Forgets the user and starts a new anonymous identity and session. |
 | `flush()` | Sends queued events now (returns a promise). |
 
-Config: `writeKey`, `endpoint`, `appVersion`, `batchSize` (20), `flushInterval` (5000 ms), `maxQueueSize` (1000), `sessionTimeout` (30 min), `debug`.
+Config: `writeKey`, `endpoint`, `appVersion`, `batchSize` (20), `flushInterval` (5000 ms), `maxQueueSize` (1000), `sessionTimeout` (30 min), `attribution` (true), `debug`.
+
+**Where visits come from.** Each session's events carry the `utm_source`, `utm_medium`, `utm_campaign`, `utm_term` and `utm_content` tags and the `referring_domain` (`direct` with no referrer) of the page the session started on, and every event carries `initial_utm_source`, `initial_utm_medium`, `initial_utm_campaign` and `initial_referring_domain` from the first visit on this device. A property you pass to `track` wins over these; `identify` traits never get them. Set `attribution: false` to leave them out.
 
 ## Delivery
 

@@ -34,7 +34,7 @@ func (h *Handler) handlePeople(w http.ResponseWriter, r *http.Request) {
 	defer cancel()
 	var res *query.PeopleResult
 	err = retryOnMemoryPressure(ctx, func() (err error) {
-		res, err = h.newQ(projectID).People(ctx, body.PeopleSpec, from, to)
+		res, err = h.NewQ(ctx, projectID).People(ctx, body.PeopleSpec, from, to)
 		return err
 	})
 	if err != nil {
@@ -52,7 +52,7 @@ func (h *Handler) handlePerson(w http.ResponseWriter, r *http.Request) {
 	}
 	ctx, cancel := h.analyticsCtx(r)
 	defer cancel()
-	p, err := h.newQ(projectID).Person(ctx, r.PathValue("person"))
+	p, err := h.NewQ(ctx, projectID).Person(ctx, r.PathValue("person"))
 	if err != nil {
 		h.fail(w, err)
 		return
@@ -82,7 +82,7 @@ func (h *Handler) handlePersonEvents(w http.ResponseWriter, r *http.Request) {
 	limit, _ := strconv.Atoi(r.URL.Query().Get("limit"))
 	ctx, cancel := h.analyticsCtx(r)
 	defer cancel()
-	evs, err := h.newQ(projectID).PersonEvents(ctx, r.PathValue("person"), before, limit)
+	evs, err := h.NewQ(ctx, projectID).PersonEvents(ctx, r.PathValue("person"), before, limit)
 	if err != nil {
 		h.fail(w, err)
 		return

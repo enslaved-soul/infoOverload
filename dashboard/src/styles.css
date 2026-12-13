@@ -348,3 +348,40 @@ table.access td:last-child { text-align: right; }
   .me-text { display: none; }
   .me { padding: 2px; }
 }
+
+/* breakdown ranking */
+table.ranking td.grp, table.kv td.grp, table.experiment td.grp { max-width: 340px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; text-align: left; }
+table.ranking th:nth-child(2) { text-align: left; }
+table.data th.num, table.data td.num { width: 1%; white-space: nowrap; }
+table.data th button.sort { background: none; border: 0; padding: 0; font: inherit; color: inherit; cursor: pointer; }
+table.data th button.sort:hover { color: var(--text); }
+
+/* sessions, experiments */
+.grid-2 { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 12px; }
+@media (max-width: 760px) { .grid-2 { grid-template-columns: minmax(0, 1fr); } }
+.card.flat { box-shadow: none; background: var(--surface-2); border-color: transparent; padding: 12px 14px; }
+.verdict { margin: 0 0 12px; padding: 9px 12px; border-radius: 7px; background: var(--surface-2); border-left: 3px solid var(--text-3); }
+.verdict.good { border-left-color: var(--ok); }
+.verdict.bad { border-left-color: var(--danger); }
+.ci { position: relative; height: 10px; background: var(--surface-2); border-radius: 5px; margin: 3px 0 2px; min-width: 140px; }
+.ci .range { position: absolute; top: 2px; height: 6px; border-radius: 3px; background: var(--accent); opacity: .35; }
+.ci .mid { position: absolute; top: 0; width: 2px; height: 10px; margin-left: -1px; background: var(--accent); }
+table.experiment td, table.experiment th { vertical-align: middle; }
+table.experiment .chip { margin-left: 6px; }
+
+/* data hygiene */
+.desc { margin-top: 2px; max-width: 520px; white-space: normal; }
+.describe { display: flex; gap: 6px; margin-top: 4px; max-width: 560px; }
+.describe input { flex: 1; min-width: 0; }
+.event-settings { padding: 4px 2px; max-width: 560px; }
+tr.is-hidden > td { opacity: .6; }
+td.actions { white-space: nowrap; }
+td.actions .btn + .btn { margin-left: 6px; }
+
+/* alerts */
+.alert-form { margin-bottom: 16px; max-width: 760px; }
+.alert-list { display: grid; gap: 12px; }
+.card.alert.firing { border-left: 3px solid var(--danger); }
+.card.alert.off { opacity: .7; }
+.chip.state.firing { color: var(--danger); border-color: var(--danger); }
+.chip.state.ok { color: var(--ok); }

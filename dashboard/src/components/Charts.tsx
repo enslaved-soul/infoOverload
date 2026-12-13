@@ -1,6 +1,7 @@
 import { useMemo, useState } from "react";
 import { Bar, BarChart, CartesianGrid, Line, LineChart, ResponsiveContainer, Tooltip, XAxis, YAxis } from "recharts";
-import type { ActiveResult, ActiveSummary, FunnelResult, FunnelStep, Granularity, RetentionCohort, Series, TrendsResult } from "../types";
+import type { ActiveResult, ActiveSummary, FunnelResult, FunnelStep, Granularity, RetentionCohort, Series, TrendsResult, TrendsView } from "../types";
+import { Leaderboard } from "./Analysis";
 import { FUNNEL_SLOT, RETENTION_SLOT, inkOn, mixWithSurface, useColorFor, useDark, type ColorMap, type OnColor } from "../theme";
 import { ColorPick } from "./ColorPick";
 
@@ -48,7 +49,7 @@ export function Tile({ label, value, prev, hint, format = fmt, color }: { label:
 
 interface TipProps { active?: boolean; label?: string; payload?: { name: string; value: number; color: string; strokeDasharray?: string }[] }
 
-function Tip({ active, label, payload }: TipProps) {
+export function Tip({ active, label, payload }: TipProps) {
   if (!active || !payload?.length) return null;
   return (
     <div className="tip">
@@ -69,7 +70,7 @@ const PREV = " (previous)";
 export const seriesColorKey = (s: Series) => (s.group ? s.name : s.key);
 
 /** One legend entry; with `onColor` its swatch opens the colour picker. */
-function Key({ name, k, color, colors, onColor, children }: { name: string; k: string; color: string; colors?: ColorMap; onColor?: OnColor; children?: React.ReactNode }) {
+export function Key({ name, k, color, colors, onColor, children }: { name: string; k: string; color: string; colors?: ColorMap; onColor?: OnColor; children?: React.ReactNode }) {
   return (
     <li>
       {onColor ? <ColorPick label={name} value={colors?.[k]} current={color} onPick={(c) => onColor(k, c)} /> : <i style={{ background: color }} />}
@@ -78,11 +79,19 @@ function Key({ name, k, color, colors, onColor, children }: { name: string; k: s
   );
 }
 
-interface Paint { colors?: ColorMap; onColor?: OnColor }
+export interface Paint { colors?: ColorMap; onColor?: OnColor }
 
-export function TrendChart({ data, granularity, compact, colors: picks, onColor }: { data: TrendsResult; granularity: Granularity; compact?: boolean } & Paint) {
+/** With a breakdown, the ranking view lists every value (its labels come from the report). */
+export interface Ranking { valueLabel: string; perPerson: boolean; groupLabel: string }
+
+export function TrendChart({ data, granularity, compact, colors: picks, onColor, view: shownView, onView, ranking }: {
+  data: TrendsResult; granularity: Granularity; compact?: boolean; view?: TrendsView; onView?: (v: TrendsView) => void; ranking?: Ranking;
+} & Paint) {
   const colorFor = useColorFor(picks);
-  const [view, setView] = useState<"line" | "bar" | "table">("line");
+  const [ownView, setOwnView] = useState<TrendsView>("line");
+  const view: TrendsView = shownView === "ranking" && !ranking ? "line" : shownView ?? ownView;
+  const setView = (v: TrendsView) => (onView ? onView(v) : setOwnView(v));
+  const views: TrendsView[] = ranking ? ["line", "bar", "table", "ranking"] : ["line", "bar", "table"];
 
   // With a formula, the formula is the answer: chart it alone; the metrics behind it stay in the tiles.
   const hasFormula = data.series.some((s) => s.key === "formula");
@@ -110,6 +119,23 @@ export function TrendChart({ data, granularity, compact, colors: picks, onColor 
   const tiles: Series[] = data.series.filter((s) => !s.group).slice(0, 6);
 
   if (!data.series.length) return <div className="empty">No matching events in this range.</div>;
+  const viewSwitch = (
+    <div className="seg" role="group" aria-label="Chart view">
+      {views.map((v) => (
+        <button key={v} aria-pressed={view === v} onClick={() => setView(v)} title={v === "ranking" ? "Every breakdown value, ranked" : undefined}>{v[0].toUpperCase() + v.slice(1)}</button>
+      ))}
+    </div>
+  );
+  if (view === "ranking" && ranking) {
+    const rows = data.leaderboard;
+    return (
+      <div>
+        {!compact && <div className="toolbar"><span className="muted small">Ranked over the whole range.</span><span className="grow" />{viewSwitch}</div>}
+        {!rows ? <div className="empty">Loading…</div>
+          : <Leaderboard rows={compact ? rows.slice(0, 8) : rows} more={data.leaderboard_more} compact={compact} {...ranking} />}
+      </div>
+    );
+  }
   return (
     <div>
       {!compact && tiles.length > 0 && (
@@ -121,11 +147,7 @@ export function TrendChart({ data, granularity, compact, colors: picks, onColor 
         <div className="toolbar">
           <span className="muted small">{tiles.length ? "Totals are for the whole range (unique counts are not summed across days)." : ""}</span>
           <span className="grow" />
-          <div className="seg" role="group" aria-label="Chart view">
-            {(["line", "bar", "table"] as const).map((v) => (
-              <button key={v} aria-pressed={view === v} onClick={() => setView(v)}>{v[0].toUpperCase() + v.slice(1)}</button>
-            ))}
-          </div>
+          {viewSwitch}
         </div>
       )}
       {compact && tiles.length === 1 && (

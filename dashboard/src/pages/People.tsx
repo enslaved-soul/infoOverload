@@ -27,8 +27,10 @@ function PropChips({ props, max = 3 }: { props: Record<string, string>; max?: nu
 }
 
 /** Everyone active in a range, or the people behind a funnel step or cohort; click one for their profile. */
-export function People({ project, query, setQuery, readOnly, toast }: {
+export function People({ project, query, setQuery, readOnly, toast, canDelete = false }: {
   project: string; query: PeopleQuery; setQuery: (q: PeopleQuery) => void; readOnly: boolean; toast: (m: string) => void;
+  /** Project admins can erase a person's data (privacy requests). */
+  canDelete?: boolean;
 }) {
   const { cohorts } = useProjectMeta(project);
   const [search, setSearch] = useState("");
@@ -66,7 +68,7 @@ export function People({ project, query, setQuery, readOnly, toast }: {
     try { await api.createCohort(project, name, query.cohort.def); toast(`Saved cohort “${name}”`); } catch (e) { setErr((e as Error).message); }
   };
 
-  if (open) return <Profile project={project} id={open} onBack={() => setOpen(null)} />;
+  if (open) return <Profile project={project} id={open} onBack={() => setOpen(null)} canDelete={canDelete} toast={toast} />;
 
   return (
     <>
@@ -166,7 +168,20 @@ function EventRow({ e }: { e: PersonEvent }) {
   );
 }
 
-function Profile({ project, id, onBack }: { project: string; id: string; onBack: () => void }) {
+function Profile({ project, id, onBack, canDelete, toast }: { project: string; id: string; onBack: () => void; canDelete: boolean; toast: (m: string) => void }) {
+  const [deleting, setDeleting] = useState(false);
+  const erase = async () => {
+    const typed = prompt(`This permanently deletes every event, device link and property of ${id} in this project (for privacy requests). ` +
+      `New events from their devices would start a new record. Type the person's id to confirm.`);
+    if (typed === null) return;
+    if (typed.trim() !== id) { toast("The id didn't match; nothing was deleted"); return; }
+    setDeleting(true);
+    try {
+      const r = await api.deletePerson(project, id);
+      toast(`Deleted ${id}'s data${r.devices ? ` (and ${r.devices} linked device id${r.devices === 1 ? "" : "s"})` : ""}`);
+      onBack();
+    } catch (e) { toast((e as Error).message); setDeleting(false); }
+  };
   const [p, setP] = useState<Person | null>(null);
   const [evs, setEvs] = useState<PersonEvent[]>([]);
   const [done, setDone] = useState(false);
@@ -201,6 +216,7 @@ function Profile({ project, id, onBack }: { project: string; id: string; onBack:
           <h1 className="mono person-id">{id}</h1>
           {p && <div className="muted small">First seen {when(p.first_seen)} · last seen {when(p.last_seen)} ({ago(p.last_seen)})</div>}
         </div>
+        {canDelete && p && <button className="btn small danger" onClick={erase} disabled={deleting}>{deleting ? "Deleting…" : "Delete this person's data"}</button>}
       </div>
       {err && <div className="card empty error">{err}</div>}
       {!p && !err && <div className="card empty">Loading…</div>}

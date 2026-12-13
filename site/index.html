@@ -218,14 +218,18 @@ footer .grow { flex: 1; }
       <header><div class="sticky"><span class="label">Reports</span><h2>The questions product teams ask</h2><p>Defined the way Mixpanel and Amplitude define them, so the numbers mean what people expect.</p></div></header>
       <div>
         <dl class="reports">
-          <div><dt>Trends</dt><dd>Up to five metrics per chart: counts, unique people, events per person, sessions, or the sum, average and percentiles of a property. Combine them with formulas such as <code>B / A * 100</code> and compare with the previous period.</dd></div>
+          <div><dt>Trends</dt><dd>Up to five metrics per chart: counts, unique people, events per person, sessions, or the sum, average and percentiles of a property. Combine them with formulas such as <code>B / A * 100</code> and compare with the previous period. Rank every value of a breakdown: which video is watched most, which page brings sign-ups.</dd></div>
           <div><dt>Funnels</dt><dd>People who completed steps in order within a window, where they dropped off, how long each step took, how conversion changes over time, and a breakdown by any event or person property.</dd></div>
           <div><dt>Retention</dt><dd>People grouped by the first time they ever did something, and the share who came back each following day, week or month.</dd></div>
           <div><dt>Active users</dt><dd>Daily actives, rolling 7- and 30-day actives, stickiness and new users, with your own definition of what counts as active.</dd></div>
           <div><dt>Flows</dt><dd>What people do right after (or right before) any event, drawn as paths: the most common next steps in the same session and where people stop.</dd></div>
+          <div><dt>Lifecycle and frequency</dt><dd>Whether growth comes from new people or from keeping existing ones (new, returning, resurrected, dormant), and how many days a week your core users really come back.</dd></div>
+          <div><dt>Sessions and sources</dt><dd>Session length, bounce rate, entry and exit pages, and where visits come from: the web SDK records utm tags and the referring site, for the visit and the first visit ever.</dd></div>
+          <div><dt>A/B tests</dt><dd>Conversion per variant with confidence intervals, lift against the control and whether the difference is significant.</dd></div>
+          <div><dt>Alerts</dt><dd>A Slack message (or any webhook) when signups drop 30% below a normal day, or a number crosses a line. Sent when it starts and when it ends.</dd></div>
           <div><dt>People</dt><dd>Search anyone and see their profile and every session. Click a funnel step to see who dropped off. Properties are whatever your app sends with <code>identify()</code>.</dd></div>
-                    <div><dt>Cohorts</dt><dd>Groups defined by behaviour, like “bought twice in 60 days” or “active this month but not this week”, usable as a filter in every report.</dd></div>
-          <div><dt>Dashboards</dt><dd>An overview board that works with no setup, plus your own boards of saved reports and an explorer for every event and property.</dd></div>
+          <div><dt>Cohorts</dt><dd>Groups defined by behaviour, like “bought twice in 60 days” or “active this month but not this week”, usable as a filter in every report.</dd></div>
+          <div><dt>Dashboards</dt><dd>An overview board that works with no setup, plus your own boards of saved reports and an explorer for every event and property, with descriptions, hidden test events and merged misspellings. Every report exports to CSV.</dd></div>
         </dl>
       </div>
     </section>
