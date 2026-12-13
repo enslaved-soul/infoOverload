@@ -136,7 +136,7 @@ How it is protected:
 |---|---|---|---|
 | `ADMIN_PASSWORD` | query | `admin` (compose) | Setup code for creating the owner account. If unset outside compose, a random one is logged at startup. |
 | `ADMIN_EMAIL` | query | – | Creates the owner at start (first password = `ADMIN_PASSWORD`) instead of the setup screen. |
-| `ADMIN_SECRET` | query | derived from `ADMIN_PASSWORD` | Signs the public demo's read-only passes. |
+| `ADMIN_SECRET` | query | random per start | Signs the public demo's read-only passes. Without it, demo visits end when the service restarts. |
 | `POSTGRES_URL` | query, ingest-api | the compose `postgres` service | App data and write keys. Migrations run when the query service starts. |
 | `POSTGRES_PASSWORD` | compose | `dev` | |
 | `COOKIE_SECURE` | query | auto (HTTPS) | `1` always sets the `Secure` flag (the prod stack does), `0` never. |
@@ -144,6 +144,9 @@ How it is protected:
 | `QUERY_READ_KEYS` / `INGESTOR_WRITE_KEYS` | query / ingest-api | – | Optional static `key:project_id,…` lists, in addition to keys created in the dashboard. |
 | `KAFKA_PARTITIONS` | compose | 6 | Partitions of the `events` topic (max parallel workers). |
 | `INGESTOR_BATCH_SIZE`, `INGESTOR_FLUSH_INTERVAL` | worker | 1000, 5s | |
+| `INGEST_MAX_EVENT_AGE` | ingest-api | `720h` (30 days) | Events with an older `time_stamp` are dropped (the response says how many in `X-Events-Dropped`); timestamps more than 5 minutes ahead are set to the arrival time. |
+| `QUERY_MAX_MEMORY` | query | 1 GiB | ClickHouse memory cap per report query, in bytes. Reports run read-only and cover at most 2 years. |
+| `DEV_BIND` | compose | `127.0.0.1` | Interface the local stack's ports listen on. `0.0.0.0` opens them to your network: set your own passwords first. |
 | `*_CORS_ORIGINS` | both APIs | `*` | |
 
 ## Delivery, duplicates and rate limits
@@ -215,7 +218,7 @@ Operating notes:
 
 ### Public read-only demo
 
-Set `DEMO_PROJECT_ID` to a project id and the login page gets an **Explore the live demo** button. Visitors need no password and get a 4-hour, view-only session pinned to that one project: they can build trends, funnels and retention reports and browse events, but cannot see other projects or API keys, create or delete anything, or save dashboards. This is enforced on the server (the demo pass is a signed, project-bound, read-only cookie that every write and admin endpoint refuses), not just hidden in the UI. The dashboard's API is rate limited to 10 requests/s per client IP.
+Set `DEMO_PROJECT_ID` to a project id and the login page gets an **Explore the live demo** button. Visitors need no password and get a 4-hour, view-only session pinned to that one project: they can build trends, funnels and retention reports and browse events, but cannot see other projects or API keys, create or delete anything, or save dashboards. This is enforced on the server (the demo pass is a signed, project-bound, read-only cookie that every write and admin endpoint refuses), not just hidden in the UI. The dashboard's API is rate limited to 10 requests/s and 8 concurrent requests per client IP, and every report runs read-only in ClickHouse with a memory cap (`QUERY_MAX_MEMORY`) over at most 2 years.
 
 ### Demo project
 
@@ -254,6 +257,8 @@ npm publish -w @infooverload/react-native
 - Properties are JSON text in one column; very property-heavy queries will be slower than typed columns.
 - Identity stitching maps each anonymous id to the user it was most recently identified as; a shared device that two people sign in on is attributed to the later one. Merging two different user ids into one person is not supported.
 - Days and weeks are UTC.
+- Events can be sent up to 30 days after they happened (`INGEST_MAX_EVENT_AGE`); there is no bulk import of older history yet.
+- Breakdowns load the 200 largest values per metric (10 are shown); a formula or the previous period can read 0 for a value that ranks outside one metric's top 200. Flows read the 5,000 most common paths.
 
 ## Develop
 

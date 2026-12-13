@@ -121,6 +121,18 @@ func (q *Q) source(ctx context.Context, o srcOpts) (string, []any, error) {
 
 // filterSQL is whereClause plus cohort membership filters ({field: "cohort", op: "in"|"not_in", value: id}).
 func (q *Q) filterSQL(ctx context.Context, filters []Filter) (string, []any, error) {
+	if len(filters) > maxFilters {
+		return "", nil, invalid("at most %d filters", maxFilters)
+	}
+	cohorts := 0
+	for _, f := range filters {
+		if f.Field == "cohort" {
+			cohorts++
+		}
+	}
+	if cohorts > maxCohortFilters {
+		return "", nil, invalid("at most %d cohort filters", maxCohortFilters)
+	}
 	var plain []Filter
 	var sb strings.Builder
 	var args []any

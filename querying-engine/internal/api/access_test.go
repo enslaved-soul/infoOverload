@@ -13,7 +13,7 @@ import (
 
 // These tests need no database: they exercise the paths where access is refused or resolved before any query runs.
 func testHandler(demo string) (*Handler, *auth.Signer) {
-	s := auth.NewSigner("secret", "")
+	s := auth.NewSigner("secret")
 	return NewHandler(nil, nil, nil, s, "setup-code").WithDemoProject(demo), s
 }
 
@@ -77,7 +77,7 @@ func TestForgedExpiredOrForeignTokensAreRejected(t *testing.T) {
 	h, s := testHandler("p_demo")
 	for name, tok := range map[string]string{
 		"other project":  s.IssueViewer("p_other", time.Minute),
-		"other secret":   auth.NewSigner("different", "").IssueViewer("p_demo", time.Minute),
+		"other secret":   auth.NewSigner("different").IssueViewer("p_demo", time.Minute),
 		"expired":        s.IssueViewer("p_demo", -time.Minute),
 		"garbage":        "v.p_demo.1.abc",
 		"session forged": "",

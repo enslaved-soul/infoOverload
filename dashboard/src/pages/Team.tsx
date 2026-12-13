@@ -96,7 +96,7 @@ function InviteForm({ projects, canOwner, onCreated }: { projects: Project[]; ca
 
 const ACTIONS: Record<string, string> = {
   "login": "signed in", "login.failed": "failed sign-in", "setup.owner_created": "created the owner account",
-  "invite.created": "invited", "invite.revoked": "revoked an invite for", "invite.accepted": "accepted their invite",
+  "invite.created": "invited", "invite.revoked": "revoked a link", "invite.accepted": "accepted their invite",
   "user.updated": "changed", "user.deleted": "removed", "member.updated": "changed project access of",
   "password.changed": "changed their password", "password.reset_link": "created a password reset link for", "password.reset": "reset their password",
   "logout.everywhere": "signed out everywhere", "project.created": "created project", "project.renamed": "renamed project",
@@ -200,18 +200,22 @@ export function Team({ me, projects, toast }: { me: User; projects: Project[]; t
           )}
           {invites.length > 0 && (
             <>
-              <h3 style={{ margin: "18px 0 8px" }}>Pending invites</h3>
+              <h3 style={{ margin: "18px 0 8px" }}>Open links</h3>
               <table className="data team">
                 <tbody>
-                  {invites.map((i) => (
-                    <tr key={i.id}>
-                      <td>{i.email}</td><td>{i.role}</td>
-                      <td className="muted small">expires {when(i.expires_at)}</td>
-                      <td className="actions"><button className="btn ghost small danger" onClick={() => act(() => api.deleteInvite(i.id), `Revoked the invite for ${i.email}`)}>Revoke</button></td>
-                    </tr>
-                  ))}
+                  {invites.map((i) => {
+                    const what = i.kind === "reset" ? "password reset" : `invite as ${i.role}`;
+                    return (
+                      <tr key={i.id}>
+                        <td>{i.email}</td><td>{what}</td>
+                        <td className="muted small">expires {when(i.expires_at)}</td>
+                        <td className="actions"><button className="btn ghost small danger" onClick={() => act(() => api.deleteInvite(i.id), `Revoked the ${what} link for ${i.email}`)}>Revoke</button></td>
+                      </tr>
+                    );
+                  })}
                 </tbody>
               </table>
+              <p className="muted small" style={{ margin: "6px 0 0" }}>Links stop working when used, revoked, or when the person's role changes or they are disabled.</p>
             </>
           )}
         </div>

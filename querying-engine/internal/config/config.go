@@ -3,6 +3,7 @@ package config
 import (
 	"fmt"
 	"os"
+	"strconv"
 	"strings"
 )
 
@@ -27,6 +28,8 @@ type Config struct {
 	CookieSecure string
 	// DemoProject, when set, enables the public read-only demo ("View live demo" on the login page) for that project id.
 	DemoProject string
+	// QueryMaxMemory caps ClickHouse memory per report query, in bytes (QUERY_MAX_MEMORY; 0 = the default, 1 GiB).
+	QueryMaxMemory int64
 }
 
 func Load() (Config, error) {
@@ -47,6 +50,11 @@ func Load() (Config, error) {
 	var err error
 	if cfg.ReadKeys, err = parseKeys(os.Getenv("QUERY_READ_KEYS")); err != nil {
 		return Config{}, err
+	}
+	if v := strings.TrimSpace(os.Getenv("QUERY_MAX_MEMORY")); v != "" {
+		if cfg.QueryMaxMemory, err = strconv.ParseInt(v, 10, 64); err != nil || cfg.QueryMaxMemory < 64<<20 {
+			return Config{}, fmt.Errorf("QUERY_MAX_MEMORY: want bytes, at least 67108864 (64 MiB)")
+		}
 	}
 	return cfg, nil
 }

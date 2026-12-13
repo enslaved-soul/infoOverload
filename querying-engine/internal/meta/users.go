@@ -203,26 +203,59 @@ func (s *Store) UpdateUser(ctx context.Context, id string, role, name *string, d
 		return err
 	}
 	defer tx.Rollback(ctx) //nolint:errcheck
-	tag, err := tx.Exec(ctx, `
-		UPDATE users SET role = COALESCE($2, role), name = COALESCE($3, name),
-		       disabled_at = CASE WHEN $4::bool IS NULL THEN disabled_at WHEN $4 THEN COALESCE(disabled_at, now()) ELSE NULL END
-		WHERE id = $1`, id, role, name, disabled)
-	if err != nil {
+	var oldRole string
+	if err := tx.QueryRow(ctx, `SELECT role FROM users WHERE id = $1 FOR UPDATE`, id).Scan(&oldRole); err != nil {
+		if errors.Is(err, pgx.ErrNoRows) {
+			return ErrNotFound
+		}
 		return err
 	}
-	if tag.RowsAffected() == 0 {
-		return ErrNotFound
+	if _, err := tx.Exec(ctx, `
+		UPDATE users SET role = COALESCE($2, role), name = COALESCE($3, name),
+		       disabled_at = CASE WHEN $4::bool IS NULL THEN disabled_at WHEN $4 THEN COALESCE(disabled_at, now()) ELSE NULL END
+		WHERE id = $1`, id, role, name, disabled); err != nil {
+		return err
 	}
-	if disabled != nil && *disabled {
+	disabling := disabled != nil && *disabled
+	if disabling {
 		if _, err := tx.Exec(ctx, `DELETE FROM sessions WHERE user_id = $1`, id); err != nil {
+			return err
+		}
+	}
+	// A role change or disabling voids the person's open links: a reset link made earlier must not become a
+	// way into an account that has since been promoted, and links they created must not outlive their access.
+	if disabling || (role != nil && *role != oldRole) {
+		if err := revokeLinksOf(ctx, tx, id); err != nil {
 			return err
 		}
 	}
 	return tx.Commit(ctx)
 }
 
+// revokeLinksOf deletes unused invite and reset links for, or created by, a user.
+func revokeLinksOf(ctx context.Context, tx pgx.Tx, userID string) error {
+	_, err := tx.Exec(ctx, `DELETE FROM invites WHERE used_at IS NULL AND (user_id = $1 OR created_by = $1)`, userID)
+	return err
+}
+
+// DeleteUser removes the account; sessions and reset links for it cascade, and links it created are revoked.
 func (s *Store) DeleteUser(ctx context.Context, id string) error {
-	return exec(ctx, s.db, `DELETE FROM users WHERE id = $1`, id)
+	tx, err := s.db.Begin(ctx)
+	if err != nil {
+		return err
+	}
+	defer tx.Rollback(ctx) //nolint:errcheck
+	if err := revokeLinksOf(ctx, tx, id); err != nil {
+		return err
+	}
+	tag, err := tx.Exec(ctx, `DELETE FROM users WHERE id = $1`, id)
+	if err != nil {
+		return err
+	}
+	if tag.RowsAffected() == 0 {
+		return ErrNotFound
+	}
+	return tx.Commit(ctx)
 }
 
 // SetPassword replaces a password and signs out every other session (keep = the session to leave signed in, or "").
@@ -340,11 +373,24 @@ func (s *Store) CreateInvite(ctx context.Context, inv Invite, tokenHash string) 
 	if inv.CreatedBy != "" {
 		createdBy = inv.CreatedBy
 	}
-	_, err := s.db.Exec(ctx, `
+	tx, err := s.db.Begin(ctx)
+	if err != nil {
+		return err
+	}
+	defer tx.Rollback(ctx) //nolint:errcheck
+	if inv.Kind == "reset" {
+		// Only the newest reset link for a person works.
+		if _, err := tx.Exec(ctx, `DELETE FROM invites WHERE kind = 'reset' AND user_id = $1 AND used_at IS NULL`, inv.UserID); err != nil {
+			return err
+		}
+	}
+	if _, err := tx.Exec(ctx, `
 		INSERT INTO invites (id, token_hash, kind, email, role, projects, user_id, created_by, expires_at)
 		VALUES ($1, $2, $3, $4, $5, $6::jsonb, $7, $8, $9)`,
-		inv.ID, tokenHash, inv.Kind, NormalizeEmail(inv.Email), inv.Role, string(ps), userID, createdBy, inv.ExpiresAt)
-	return notFound(err)
+		inv.ID, tokenHash, inv.Kind, NormalizeEmail(inv.Email), inv.Role, string(ps), userID, createdBy, inv.ExpiresAt); err != nil {
+		return notFound(err)
+	}
+	return tx.Commit(ctx)
 }
 
 const inviteCols = `id, kind, email, role, projects::text, COALESCE(user_id, ''), COALESCE(created_by, ''), created_at, expires_at`
@@ -371,9 +417,9 @@ func (s *Store) InviteByToken(ctx context.Context, tokenHash string) (Invite, er
 	return inv, nil
 }
 
-// PendingInvites lists invitations not yet accepted and not expired.
+// PendingInvites lists open links, invitations and password resets alike, so either kind can be revoked.
 func (s *Store) PendingInvites(ctx context.Context) ([]Invite, error) {
-	rows, err := s.db.Query(ctx, `SELECT `+inviteCols+` FROM invites WHERE kind = 'invite' AND used_at IS NULL AND expires_at > now() ORDER BY created_at DESC`)
+	rows, err := s.db.Query(ctx, `SELECT `+inviteCols+` FROM invites WHERE used_at IS NULL AND expires_at > now() ORDER BY created_at DESC`)
 	if err != nil {
 		return nil, err
 	}

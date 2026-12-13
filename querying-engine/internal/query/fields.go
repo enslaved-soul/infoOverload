@@ -66,10 +66,16 @@ func numberExpr(field string) (string, []any, error) {
 	return "JSONExtractFloat(props, ?)", []any{key}, nil
 }
 
+const (
+	maxFilters = 10
+	// maxCohortFilters: each cohort filter embeds that cohort's whole definition as a subquery.
+	maxCohortFilters = 3
+)
+
 // whereClause turns filters into " AND ..." SQL with args in placeholder order.
 func whereClause(filters []Filter) (string, []any, error) {
-	if len(filters) > 10 {
-		return "", nil, invalid("at most 10 filters")
+	if len(filters) > maxFilters {
+		return "", nil, invalid("at most %d filters", maxFilters)
 	}
 	var sb strings.Builder
 	var args []any

@@ -1,7 +1,9 @@
 package query
 
 import (
+	"context"
 	"errors"
+	"strings"
 	"testing"
 )
 
@@ -68,5 +70,29 @@ func TestReplaceTs(t *testing.T) {
 	}
 	if got := replaceTs("toStartOfDay(ts)", "min(ts)"); got != "toStartOfDay(min(ts))" {
 		t.Fatal(got)
+	}
+}
+
+// Cohort filters count toward the filter cap and have a smaller cap of their own (each embeds a subquery).
+func TestCohortFilterCaps(t *testing.T) {
+	q := &Q{}
+	cohort := Filter{Field: "cohort", Op: "in", Value: "c_1"}
+	plain := Filter{Field: "event_name", Op: "eq", Value: "x"}
+	many := func(f Filter, n int) []Filter {
+		out := make([]Filter, n)
+		for i := range out {
+			out[i] = f
+		}
+		return out
+	}
+	if _, _, err := q.filterSQL(context.Background(), many(cohort, maxCohortFilters+1)); err == nil || !strings.Contains(err.Error(), "cohort filters") {
+		t.Fatalf("%d cohort filters: %v", maxCohortFilters+1, err)
+	}
+	mixed := append(many(plain, maxFilters), cohort)
+	if _, _, err := q.filterSQL(context.Background(), mixed); err == nil || !strings.Contains(err.Error(), "at most 10 filters") {
+		t.Fatalf("10 plain + 1 cohort: %v", err)
+	}
+	if _, _, err := q.filterSQL(context.Background(), many(plain, maxFilters)); err != nil {
+		t.Fatalf("10 plain filters: %v", err)
 	}
 }

@@ -58,7 +58,7 @@ func TestTokensAreRandomAndStoredHashed(t *testing.T) {
 }
 
 func TestViewerTokenIsBoundToProject(t *testing.T) {
-	s := NewSigner("secret", "")
+	s := NewSigner("secret")
 	tok := s.IssueViewer("p_demo", time.Minute)
 	if p, ok := s.Viewer(tok); !ok || p != "p_demo" {
 		t.Fatalf("Viewer(%q) = %q, %v", tok, p, ok)
@@ -76,15 +76,16 @@ func TestViewerTokenIsBoundToProject(t *testing.T) {
 	if _, ok := s.Viewer(s.IssueViewer("p_demo", -time.Minute)); ok {
 		t.Fatal("expired viewer token accepted")
 	}
-	if _, ok := NewSigner("other", "").Viewer(tok); ok {
+	if _, ok := NewSigner("other").Viewer(tok); ok {
 		t.Fatal("token signed with a different secret accepted")
 	}
-	// Without a secret, one is derived from the fallback: stable, and different per fallback.
-	if _, ok := NewSigner("", "pw").Viewer(NewSigner("", "pw").IssueViewer("p", time.Minute)); !ok {
-		t.Fatal("derived secret not stable")
+	// Without a secret each signer gets its own random key: never one an attacker could derive.
+	noSecret := NewSigner("")
+	if _, ok := noSecret.Viewer(noSecret.IssueViewer("p", time.Minute)); !ok {
+		t.Fatal("random key not stable within a signer")
 	}
-	if _, ok := NewSigner("", "pw2").Viewer(NewSigner("", "pw").IssueViewer("p", time.Minute)); ok {
-		t.Fatal("derived secrets should differ")
+	if _, ok := NewSigner("").Viewer(noSecret.IssueViewer("p", time.Minute)); ok {
+		t.Fatal("two signers without a secret share a key")
 	}
 	for _, bad := range []string{"v.", "v..", "v.p.1", "v.p.x.sig", "v", "", "abc.def"} {
 		if _, ok := s.Viewer(bad); ok {

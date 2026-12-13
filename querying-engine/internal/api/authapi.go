@@ -109,6 +109,17 @@ func (h *Handler) handleSetup(w http.ResponseWriter, r *http.Request) {
 	if !decode(w, r, &b) {
 		return
 	}
+	ctx, cancel := h.adminCtx(r)
+	defer cancel()
+	// Answer "already done" before looking at the code, so after setup this endpoint can't be used to test
+	// guesses of the setup code (which is also the owner's first password with ADMIN_EMAIL).
+	if n, err := h.meta.CountUsers(ctx); err != nil {
+		h.adminFail(w, err)
+		return
+	} else if n > 0 {
+		http.Error(w, "setup is already done; sign in instead", http.StatusConflict)
+		return
+	}
 	if !auth.SameSecret(b.SetupCode, h.setupSecret) {
 		time.Sleep(wrongCredentialsDelay)
 		http.Error(w, "wrong setup code: it is ADMIN_PASSWORD in the server's settings (.env)", http.StatusUnauthorized)
@@ -128,8 +139,6 @@ func (h *Handler) handleSetup(w http.ResponseWriter, r *http.Request) {
 		h.adminFail(w, err)
 		return
 	}
-	ctx, cancel := h.adminCtx(r)
-	defer cancel()
 	u, err := h.meta.CreateFirstOwner(ctx, auth.NewID("u_"), email, b.Name, hash)
 	if errors.Is(err, meta.ErrConflict) {
 		http.Error(w, "setup is already done; sign in instead", http.StatusConflict)

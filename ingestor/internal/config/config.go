@@ -21,9 +21,11 @@ type Config struct {
 	CORSOrigins   []string
 	BatchSize     int
 	FlushInterval time.Duration
-	KafkaBrokers  []string
-	KafkaTopic    string
-	KafkaGroup    string
+	// MaxEventAge: events whose time_stamp is older than this are dropped at ingest (INGEST_MAX_EVENT_AGE).
+	MaxEventAge  time.Duration
+	KafkaBrokers []string
+	KafkaTopic   string
+	KafkaGroup   string
 }
 
 func Load() (Config, error) {
@@ -49,6 +51,9 @@ func Load() (Config, error) {
 	}
 	if cfg.FlushInterval, err = time.ParseDuration(getenv("INGESTOR_FLUSH_INTERVAL", "5s")); err != nil {
 		return Config{}, fmt.Errorf("INGESTOR_FLUSH_INTERVAL: %w", err)
+	}
+	if cfg.MaxEventAge, err = time.ParseDuration(getenv("INGEST_MAX_EVENT_AGE", "720h")); err != nil || cfg.MaxEventAge <= 0 {
+		return Config{}, fmt.Errorf("INGEST_MAX_EVENT_AGE: want a positive duration like 720h")
 	}
 	if len(cfg.KafkaBrokers) == 0 {
 		return Config{}, fmt.Errorf("KAFKA_BROKERS must not be empty")

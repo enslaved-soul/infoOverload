@@ -133,6 +133,8 @@ services:
       INGESTOR_WRITE_KEYS: ${INGESTOR_WRITE_KEYS:-}
       # Write keys are public by design (they ship inside apps), so "*" is the usual choice. Restrict to your sites if you prefer.
       INGESTOR_CORS_ORIGINS: ${INGESTOR_CORS_ORIGINS:-*}
+      # Events older than this are dropped; unbounded timestamps would let a write key stall ClickHouse inserts.
+      INGEST_MAX_EVENT_AGE: ${INGEST_MAX_EVENT_AGE:-720h}
     expose:
       - "8082"
     deploy:
@@ -227,6 +229,8 @@ services:
       ADMIN_SECRET: ${ADMIN_SECRET:?set ADMIN_SECRET in .env.prod}
       # Session cookies always get the Secure flag in production (HTTPS only).
       COOKIE_SECURE: ${COOKIE_SECURE:-1}
+      # ClickHouse memory cap per report query (bytes). Empty = 1 GiB.
+      QUERY_MAX_MEMORY: ${QUERY_MAX_MEMORY:-}
     expose:
       - "8083"
     depends_on:

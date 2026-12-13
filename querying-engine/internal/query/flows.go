@@ -48,6 +48,9 @@ const OtherEvents = "Other"
 // sessionlessGap bounds a path when events carry no session id.
 const sessionlessGap = time.Hour
 
+// maxFlowPaths: the most common distinct paths fetched per flows report.
+const maxFlowPaths = 5000
+
 func (s *FlowsSpec) normalize() error {
 	if s.Event == "" {
 		return invalid("flows need an event to start from")
@@ -107,8 +110,10 @@ func (q *Q) Flows(ctx context.Context, s FlowsSpec, from, to time.Time) (*FlowsR
 	if s.Collapse {
 		collapse = "arrayFilter((n, i) -> i = 1 OR n != names[i - 1], names, arrayEnumerate(names))"
 	}
+	// Distinct paths can number in the millions (events^depth); the long tail only ever lands in "Other", so
+	// the most common maxFlowPaths are fetched and the people on the rest are counted from the window total.
 	sql := fmt.Sprintf(`
-		SELECT path, count() AS people FROM (
+		SELECT path, count() AS people, sum(count()) OVER () AS total FROM (
 			SELECT arraySlice(%s, 1, ?) AS path FROM (
 				SELECT %s AS names FROM (
 					SELECT arrayFirstIndex(x -> x.2 = ? AND x.1 >= ? AND x.1 < ?, ev) AS a, ev FROM (
@@ -121,7 +126,9 @@ func (q *Q) Flows(ctx context.Context, s FlowsSpec, from, to time.Time) (*FlowsR
 				)
 			)
 		)
-		GROUP BY path`, collapse, slice, src)
+		GROUP BY path
+		ORDER BY people DESC, path
+		LIMIT %d`, collapse, slice, src, maxFlowPaths)
 	all := append([]any{s.Depth, gap, s.Event, from.UnixMilli(), to.UnixMilli(), s.Event}, args...)
 	all = append(all, s.Event, from, to)
 	rows, err := q.Conn.Query(ctx, sql, all...)
@@ -133,11 +140,10 @@ func (q *Q) Flows(ctx context.Context, s FlowsSpec, from, to time.Time) (*FlowsR
 	var total uint64
 	for rows.Next() {
 		var p flowPath
-		if err := rows.Scan(&p.steps, &p.people); err != nil {
+		if err := rows.Scan(&p.steps, &p.people, &total); err != nil {
 			return nil, err
 		}
 		paths = append(paths, p)
-		total += p.people
 	}
 	if err := rows.Err(); err != nil {
 		return nil, err

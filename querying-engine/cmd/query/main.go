@@ -60,12 +60,11 @@ func main() {
 	if err := store.ImportFromClickHouse(initCtx); err != nil {
 		log.Fatalf("moving app data from ClickHouse to Postgres: %v", err)
 	}
-	if created, p, wk, rk, err := store.Bootstrap(initCtx); err != nil {
+	if created, p, _, _, err := store.Bootstrap(initCtx); err != nil {
 		log.Fatalf("bootstrap: %v", err)
 	} else if created {
-		log.Printf("created default project %s (%s)", p.ID, p.Name)
-		log.Printf("  write key: %s", wk.Key)
-		log.Printf("  read key:  %s", rk.Key)
+		// Keys stay out of the logs (log shippers, shared terminals); they are shown in Settings.
+		log.Printf("created default project %s (%s) with a write key and a read key; see Settings → API keys", p.ID, p.Name)
 	}
 
 	setupCode := cfg.AdminPassword
@@ -107,8 +106,8 @@ func main() {
 		return
 	}
 
-	handler := api.NewHandler(conn, store, cfg.ReadKeys, auth.NewSigner(cfg.AdminSecret, setupCode), setupCode).
-		WithDemoProject(cfg.DemoProject).WithSeeder(seeder).WithCookieSecure(cfg.CookieSecure)
+	handler := api.NewHandler(conn, store, cfg.ReadKeys, auth.NewSigner(cfg.AdminSecret), setupCode).
+		WithDemoProject(cfg.DemoProject).WithSeeder(seeder).WithCookieSecure(cfg.CookieSecure).WithQueryMemory(cfg.QueryMaxMemory)
 	if cfg.DemoProject != "" {
 		log.Printf("public read-only demo enabled for project %s", cfg.DemoProject)
 	}
@@ -116,6 +115,9 @@ func main() {
 		Addr:              cfg.Addr,
 		Handler:           api.CORS(cfg.CORSOrigins, handler.Routes()),
 		ReadHeaderTimeout: 5 * time.Second,
+		ReadTimeout:       30 * time.Second,
+		WriteTimeout:      3 * time.Minute, // deleting a big project's events can take up to 2 minutes
+		IdleTimeout:       120 * time.Second,
 	}
 
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)

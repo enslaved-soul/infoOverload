@@ -11,8 +11,11 @@ import (
 )
 
 const (
-	maxSeries  = 10 // breakdown values per metric
-	maxMetrics = 5  // A..E
+	maxSeries = 10 // breakdown values per metric
+	// maxGroupsFetched bounds how many breakdown values a metric loads (by size). The chart shows maxSeries;
+	// the extra room keeps formulas and the previous period lined up when metrics rank groups differently.
+	maxGroupsFetched = 200
+	maxMetrics       = 5 // A..E
 )
 
 // Metric is one line in a trends report (Mixpanel's "A", "B", ...).
@@ -159,19 +162,54 @@ func (q *Q) runMetric(ctx context.Context, s TrendsSpec, m Metric, from, to time
 		return nil, err
 	}
 	d := &metricData{byGroup: map[string]map[int64]float64{}, totals: map[string]float64{}}
+	head := append(append([]any{}, gargs...), margs...) // placeholders in the SELECT list come before the FROM (source)
 
-	// Placeholders appear in the SELECT list (group, measure) before the FROM (source).
-	args := append(append(append([]any{}, gargs...), margs...), sargs...)
-	rows, err := q.Conn.Query(ctx, fmt.Sprintf(`SELECT %s AS bucket, %s AS grp, %s AS v FROM %s GROUP BY bucket, grp`, bucket, groupExpr, measure, src), args...)
+	// The headline needs its own aggregate over the whole range: summing daily unique users or daily
+	// averages gives a wrong number. With a breakdown it also picks which groups are worth fetching per
+	// bucket: a breakdown by session or user id can have millions of values, only the top few are shown.
+	totalsSQL := fmt.Sprintf(`SELECT %s AS grp, %s AS v FROM %s GROUP BY grp`, groupExpr, measure, src)
+	if s.GroupBy != "" {
+		totalsSQL += fmt.Sprintf(" ORDER BY v DESC, grp LIMIT %d", maxGroupsFetched)
+	}
+	trows, err := q.Conn.Query(ctx, totalsSQL, append(head, sargs...)...)
 	if err != nil {
 		return nil, err
 	}
+	var raw []string
+	for trows.Next() {
+		var g string
+		var v float64
+		if err := trows.Scan(&g, &v); err != nil {
+			trows.Close()
+			return nil, err
+		}
+		raw = append(raw, g)
+		d.totals[groupName(g, s.GroupBy)] = v
+	}
+	trows.Close()
+	if err := trows.Err(); err != nil {
+		return nil, err
+	}
+	if len(raw) == 0 {
+		return d, nil
+	}
+
+	bucketSQL := fmt.Sprintf(`SELECT %s AS bucket, %s AS grp, %s AS v FROM %s`, bucket, groupExpr, measure, src)
+	args := append(head, sargs...)
+	if s.GroupBy != "" {
+		bucketSQL += fmt.Sprintf(" WHERE %s IN ?", groupExpr)
+		args = append(append(args, gargs...), raw)
+	}
+	rows, err := q.Conn.Query(ctx, bucketSQL+" GROUP BY bucket, grp", args...)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
 	for rows.Next() {
 		var b time.Time
 		var g string
 		var v float64
 		if err := rows.Scan(&b, &g, &v); err != nil {
-			rows.Close()
 			return nil, err
 		}
 		g = groupName(g, s.GroupBy)
@@ -180,27 +218,7 @@ func (q *Q) runMetric(ctx context.Context, s TrendsSpec, m Metric, from, to time
 		}
 		d.byGroup[g][b.Unix()] = v
 	}
-	rows.Close()
-	if err := rows.Err(); err != nil {
-		return nil, err
-	}
-
-	// The headline needs its own aggregate over the whole range: summing daily unique users or daily
-	// averages gives a wrong number.
-	trows, err := q.Conn.Query(ctx, fmt.Sprintf(`SELECT %s AS grp, %s AS v FROM %s GROUP BY grp`, groupExpr, measure, src), args...)
-	if err != nil {
-		return nil, err
-	}
-	defer trows.Close()
-	for trows.Next() {
-		var g string
-		var v float64
-		if err := trows.Scan(&g, &v); err != nil {
-			return nil, err
-		}
-		d.totals[groupName(g, s.GroupBy)] = v
-	}
-	return d, trows.Err()
+	return d, rows.Err()
 }
 
 func groupName(g, groupBy string) string {

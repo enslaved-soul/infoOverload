@@ -10,6 +10,7 @@ import (
 	"strconv"
 	"time"
 
+	"github.com/ClickHouse/clickhouse-go/v2"
 	"github.com/ClickHouse/clickhouse-go/v2/lib/driver"
 	"github.com/ClickHouse/clickhouse-go/v2/lib/proto"
 
@@ -26,9 +27,40 @@ const (
 
 var errRange = errors.New("from must be before to")
 
+// maxRange is the longest span a report may cover (the dashboard's custom ranges go up to 730 days).
+const maxRange = 731 * 24 * time.Hour
+
+var errRangeTooLong = errors.New("the time range can be at most 2 years")
+
+// DefaultQueryMemory is ClickHouse's per-query memory cap for reports, unless QUERY_MAX_MEMORY says otherwise.
+const DefaultQueryMemory = 1 << 30
+
+// analyticsCtx bounds one report request: the query timeout, plus ClickHouse settings so a single (possibly
+// anonymous, via the public demo) report can't take the server's memory or write anything. Big GROUP BYs
+// and sorts spill to disk at half the cap instead of failing.
+func (h *Handler) analyticsCtx(r *http.Request) (context.Context, context.CancelFunc) {
+	ctx := clickhouse.Context(r.Context(), clickhouse.WithSettings(reportSettings(h.queryMemory)))
+	return context.WithTimeout(ctx, queryTimeout)
+}
+
+func reportSettings(mem int64) clickhouse.Settings {
+	if mem <= 0 {
+		mem = DefaultQueryMemory
+	}
+	return clickhouse.Settings{
+		"readonly":                           2,
+		"max_memory_usage":                   mem,
+		"max_bytes_before_external_group_by": mem / 2,
+		"max_bytes_before_external_sort":     mem / 2,
+		"max_result_rows":                    500_000,
+		"result_overflow_mode":               "throw",
+	}
+}
+
 type Handler struct {
-	conn driver.Conn
-	meta *meta.Store
+	conn        driver.Conn
+	queryMemory int64 // per-report ClickHouse memory cap in bytes (DefaultQueryMemory when 0)
+	meta        *meta.Store
 	// readKeys are static keys from QUERY_READ_KEYS; keys created in the dashboard live in Postgres.
 	readKeys map[string]string
 	// signer issues the demo's read-only tokens; setupSecret (ADMIN_PASSWORD) unlocks first-run setup.
@@ -48,6 +80,12 @@ func NewHandler(conn driver.Conn, store *meta.Store, readKeys map[string]string,
 // WithCookieSecure overrides when cookies get the Secure flag (COOKIE_SECURE).
 func (h *Handler) WithCookieSecure(v string) *Handler {
 	h.cookieSecure = v
+	return h
+}
+
+// WithQueryMemory sets the per-report ClickHouse memory cap (QUERY_MAX_MEMORY, bytes).
+func (h *Handler) WithQueryMemory(bytes int64) *Handler {
+	h.queryMemory = bytes
 	return h
 }
 
@@ -209,7 +247,7 @@ func (h *Handler) handleQuery(w http.ResponseWriter, r *http.Request) {
 		http.Error(w, err.Error(), http.StatusBadRequest)
 		return
 	}
-	ctx, cancel := context.WithTimeout(r.Context(), queryTimeout)
+	ctx, cancel := h.analyticsCtx(r)
 	defer cancel()
 	q := h.newQ(projectID)
 
@@ -282,7 +320,7 @@ func (h *Handler) handleCohortPreview(w http.ResponseWriter, r *http.Request) {
 		http.Error(w, "invalid JSON body", http.StatusBadRequest)
 		return
 	}
-	ctx, cancel := context.WithTimeout(r.Context(), queryTimeout)
+	ctx, cancel := h.analyticsCtx(r)
 	defer cancel()
 	q := h.newQ(projectID)
 	def := body.Definition
@@ -336,7 +374,7 @@ func (h *Handler) handleCounts(w http.ResponseWriter, r *http.Request) {
 	}
 	eventName := r.URL.Query().Get("event_name")
 
-	ctx, cancel := context.WithTimeout(r.Context(), queryTimeout)
+	ctx, cancel := h.analyticsCtx(r)
 	defer cancel()
 	res, err := h.newQ(projectID).Trends(ctx, query.TrendsSpec{Event: eventName, Granularity: granularity}, from, to)
 	if err != nil {
@@ -369,7 +407,7 @@ func (h *Handler) handleDAU(w http.ResponseWriter, r *http.Request) {
 		http.Error(w, err.Error(), http.StatusBadRequest)
 		return
 	}
-	ctx, cancel := context.WithTimeout(r.Context(), queryTimeout)
+	ctx, cancel := h.analyticsCtx(r)
 	defer cancel()
 	res, err := h.newQ(projectID).Active(ctx, query.ActiveSpec{}, from, to)
 	if err != nil {
@@ -412,7 +450,7 @@ func (h *Handler) handleFunnel(w http.ResponseWriter, r *http.Request) {
 		http.Error(w, err.Error(), http.StatusBadRequest)
 		return
 	}
-	ctx, cancel := context.WithTimeout(r.Context(), queryTimeout)
+	ctx, cancel := h.analyticsCtx(r)
 	defer cancel()
 	res, err := h.newQ(projectID).Funnel(ctx, query.FunnelSpec{Steps: body.Steps, WindowSeconds: body.WindowSeconds}, from, to)
 	if err != nil {
@@ -431,7 +469,7 @@ func (h *Handler) handleMetaEvents(w http.ResponseWriter, r *http.Request) {
 	if !ok {
 		return
 	}
-	ctx, cancel := context.WithTimeout(r.Context(), queryTimeout)
+	ctx, cancel := h.analyticsCtx(r)
 	defer cancel()
 	events, err := query.EventNames(ctx, h.conn, projectID)
 	if err != nil {
@@ -446,7 +484,7 @@ func (h *Handler) handleMetaProperties(w http.ResponseWriter, r *http.Request) {
 	if !ok {
 		return
 	}
-	ctx, cancel := context.WithTimeout(r.Context(), queryTimeout)
+	ctx, cancel := h.analyticsCtx(r)
 	defer cancel()
 	keys, err := query.PropertyKeys(ctx, h.conn, projectID, r.URL.Query().Get("event"))
 	if err != nil {
@@ -461,7 +499,7 @@ func (h *Handler) handleMetaValues(w http.ResponseWriter, r *http.Request) {
 	if !ok {
 		return
 	}
-	ctx, cancel := context.WithTimeout(r.Context(), queryTimeout)
+	ctx, cancel := h.analyticsCtx(r)
 	defer cancel()
 	vals, err := query.PropertyValues(ctx, h.conn, projectID, r.URL.Query().Get("event"), r.URL.Query().Get("field"))
 	if err != nil {
@@ -486,7 +524,7 @@ func (h *Handler) handleMetaSchema(w http.ResponseWriter, r *http.Request) {
 		days = n
 	}
 	from := time.Now().UTC().Add(-time.Duration(days) * 24 * time.Hour)
-	ctx, cancel := context.WithTimeout(r.Context(), queryTimeout)
+	ctx, cancel := h.analyticsCtx(r)
 	defer cancel()
 	events, err := h.newQ(projectID).Schema(ctx, from)
 	if err != nil {
@@ -523,6 +561,9 @@ func parseTimes(fromStr, toStr string) (time.Time, time.Time, error) {
 	}
 	if !from.Before(to) {
 		return time.Time{}, time.Time{}, errRange
+	}
+	if to.Sub(from) > maxRange {
+		return time.Time{}, time.Time{}, errRangeTooLong
 	}
 	return from.UTC(), to.UTC(), nil
 }

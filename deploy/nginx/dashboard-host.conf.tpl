@@ -23,6 +23,9 @@ server {
         # Overwrite, never append: the dashboard's rate limits trust this header, so a client must not be able to forge it.
         proxy_set_header X-Forwarded-For $remote_addr;
         proxy_set_header X-Forwarded-Proto https;
+        # The dashboard container sends these too (for installs without the gateway); keep one copy, this server's.
+        proxy_hide_header X-Content-Type-Options;
+        proxy_hide_header Referrer-Policy;
         proxy_read_timeout 30s;
     }
 }

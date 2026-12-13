@@ -4,7 +4,6 @@ import (
 	"context"
 	"fmt"
 	"math"
-	"sort"
 	"strings"
 	"time"
 )
@@ -193,29 +192,25 @@ func (q *Q) Funnel(ctx context.Context, s FunnelSpec, from, to time.Time) (*Funn
 		timesDone <- q.Conn.QueryRow(ctx, fmt.Sprintf("SELECT [%s] FROM %s", strings.Join(qs, ", "), people), args...).Scan(&times)
 	}()
 
+	// Over time and overall: bounded by buckets x steps, however many breakdown values there are.
 	rows, err := q.Conn.Query(ctx, fmt.Sprintf(`
-		SELECT grp, toDateTime(%s, 'UTC') AS b, level, count() AS people FROM %s GROUP BY grp, b, level`, bucket, people), args...)
+		SELECT toDateTime(%s, 'UTC') AS b, level, count() AS people FROM %s GROUP BY b, level`, bucket, people), args...)
 	if err != nil {
 		<-timesDone
 		return nil, err
 	}
-	defer rows.Close()
-
-	reached := map[string]map[uint8]uint64{}
+	overall := map[uint8]uint64{}
 	byBucket := map[int64][2]uint64{} // started, converted
 	for rows.Next() {
-		var grp string
 		var b time.Time
 		var level uint8
 		var c uint64
-		if err := rows.Scan(&grp, &b, &level, &c); err != nil {
+		if err := rows.Scan(&b, &level, &c); err != nil {
+			rows.Close()
+			<-timesDone
 			return nil, err
 		}
-		grp = groupName(grp, s.GroupBy)
-		if reached[grp] == nil {
-			reached[grp] = map[uint8]uint64{}
-		}
-		reached[grp][level] += c
+		overall[level] += c
 		v := byBucket[b.Unix()]
 		v[0] += c
 		if int(level) >= n {
@@ -223,17 +218,12 @@ func (q *Q) Funnel(ctx context.Context, s FunnelSpec, from, to time.Time) (*Funn
 		}
 		byBucket[b.Unix()] = v
 	}
+	rows.Close()
 	if err := rows.Err(); err != nil {
 		<-timesDone
 		return nil, err
 	}
 
-	overall := map[uint8]uint64{}
-	for _, byLevel := range reached {
-		for l, c := range byLevel {
-			overall[l] += c
-		}
-	}
 	res := &FunnelResult{Steps: funnelSteps(s.Steps, overall), Granularity: g, OverTime: []FunnelPoint{}}
 	all, err := buckets(from, to, g)
 	if err != nil {
@@ -249,18 +239,38 @@ func (q *Q) Funnel(ctx context.Context, s FunnelSpec, from, to time.Time) (*Funn
 		res.OverTime = append(res.OverTime, p)
 	}
 	if s.GroupBy != "" {
-		for grp, byLevel := range reached {
-			res.Breakdown = append(res.Breakdown, FunnelGroup{Group: grp, Steps: funnelSteps(s.Steps, byLevel)})
+		// The biggest groups only (by people who started), ranked in ClickHouse: a breakdown by a
+		// high-cardinality property must not ship every value back.
+		levels := make([]string, n)
+		for k := range levels {
+			levels[k] = fmt.Sprintf("countIf(level = %d)", k+1)
 		}
-		sort.Slice(res.Breakdown, func(i, j int) bool {
-			a, b := res.Breakdown[i].Steps[0].Users, res.Breakdown[j].Steps[0].Users
-			if a != b {
-				return a > b
+		brows, err := q.Conn.Query(ctx, fmt.Sprintf(`
+			SELECT grp, [%s] AS by_level, count() AS started FROM %s GROUP BY grp ORDER BY started DESC, grp LIMIT %d`,
+			strings.Join(levels, ", "), people, maxSeries), args...)
+		if err != nil {
+			<-timesDone
+			return nil, err
+		}
+		for brows.Next() {
+			var grp string
+			var byLevel []uint64
+			var started uint64
+			if err := brows.Scan(&grp, &byLevel, &started); err != nil {
+				brows.Close()
+				<-timesDone
+				return nil, err
 			}
-			return res.Breakdown[i].Group < res.Breakdown[j].Group
-		})
-		if len(res.Breakdown) > maxSeries {
-			res.Breakdown = res.Breakdown[:maxSeries]
+			reached := map[uint8]uint64{}
+			for k, c := range byLevel {
+				reached[uint8(k+1)] = c
+			}
+			res.Breakdown = append(res.Breakdown, FunnelGroup{Group: groupName(grp, s.GroupBy), Steps: funnelSteps(s.Steps, reached)})
+		}
+		brows.Close()
+		if err := brows.Err(); err != nil {
+			<-timesDone
+			return nil, err
 		}
 	}
 

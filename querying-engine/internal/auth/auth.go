@@ -115,11 +115,16 @@ func SameSecret(a, b string) bool {
 // Signer issues and checks the public demo's read-only tokens. They need no storage: any replica can check one.
 type Signer struct{ secret []byte }
 
-// NewSigner uses secret, or derives one from fallback (the setup password) when secret is empty.
-func NewSigner(secret, fallback string) *Signer {
+// NewSigner signs with secret (ADMIN_SECRET). Without one it uses a random key for this process: demo
+// links then last until a restart and don't work across replicas. It is never derived from a password,
+// because anyone can get a signed demo token and could then guess that password offline.
+func NewSigner(secret string) *Signer {
 	if secret == "" {
-		sum := sha256.Sum256([]byte("infooverload-viewer-token:" + fallback))
-		return &Signer{secret: sum[:]}
+		key := make([]byte, 32)
+		if _, err := rand.Read(key); err != nil {
+			panic(err)
+		}
+		return &Signer{secret: key}
 	}
 	return &Signer{secret: []byte(secret)}
 }

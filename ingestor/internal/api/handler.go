@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"log"
 	"net/http"
+	"strconv"
 	"time"
 
 	"github.com/google/uuid"
@@ -18,6 +19,13 @@ const (
 	maxBatchEvents = 500
 	publishTimeout = 10 * time.Second
 	maxEventIDLen  = 128
+
+	// DefaultMaxEventAge is how far back an event's time_stamp may be. ClickHouse stores events in one
+	// partition per day and refuses inserts that touch too many days at once, so an unbounded client
+	// timestamp lets anyone holding a (public) write key stall ingestion. Older events are dropped.
+	DefaultMaxEventAge = 30 * 24 * time.Hour
+	// maxClockSkew: timestamps further ahead than this are moved to the time the event arrived.
+	maxClockSkew = 5 * time.Minute
 )
 
 // Publisher is implemented by queue.Publisher.
@@ -33,10 +41,16 @@ type KeyResolver interface {
 type Handler struct {
 	publisher Publisher
 	keys      KeyResolver
+	maxAge    time.Duration
+	now       func() time.Time
 }
 
-func NewHandler(publisher Publisher, keys KeyResolver) *Handler {
-	return &Handler{publisher: publisher, keys: keys}
+// NewHandler accepts events up to maxAge old (DefaultMaxEventAge when zero or negative).
+func NewHandler(publisher Publisher, keys KeyResolver, maxAge time.Duration) *Handler {
+	if maxAge <= 0 {
+		maxAge = DefaultMaxEventAge
+	}
+	return &Handler{publisher: publisher, keys: keys, maxAge: maxAge, now: time.Now}
 }
 
 func (h *Handler) Register(mux *http.ServeMux) {
@@ -89,7 +103,10 @@ func (h *Handler) HandleBatch(w http.ResponseWriter, r *http.Request) {
 }
 
 func (h *Handler) accept(w http.ResponseWriter, projectID string, evs []event.Event) {
-	now := time.Now().UTC()
+	now := h.now().UTC()
+	oldest := now.Add(-h.maxAge)
+	kept := evs[:0]
+	tooOld := 0
 	for i := range evs {
 		if evs[i].EventName == "" {
 			http.Error(w, fmt.Sprintf("event %d: event_name is required", i), http.StatusBadRequest)
@@ -104,11 +121,26 @@ func (h *Handler) accept(w http.ResponseWriter, projectID string, evs []event.Ev
 		}
 		// Fix the timestamp now so a retried or redelivered event is identical to the original
 		// and the worker's duplicate check can bound its lookup by time.
-		if evs[i].TimeStamp.IsZero() {
+		switch ts := evs[i].TimeStamp; {
+		case ts.IsZero(), ts.After(now.Add(maxClockSkew)):
 			evs[i].TimeStamp = now
+		case ts.Before(oldest):
+			// Dropped rather than rejecting the batch: SDKs discard a whole rejected batch, and one device
+			// with a wrong clock or a months-old offline queue shouldn't cost the other events.
+			tooOld++
+			continue
 		}
 		evs[i].ProjectID = projectID
+		kept = append(kept, evs[i])
 	}
+	if tooOld > 0 {
+		w.Header().Set("X-Events-Dropped", strconv.Itoa(tooOld))
+	}
+	if len(kept) == 0 {
+		w.WriteHeader(http.StatusAccepted)
+		return
+	}
+	evs = kept
 
 	ctx, cancel := context.WithTimeout(context.Background(), publishTimeout)
 	defer cancel()

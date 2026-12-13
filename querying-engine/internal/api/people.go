@@ -1,7 +1,6 @@
 package api
 
 import (
-	"context"
 	"encoding/json"
 	"net/http"
 	"strconv"
@@ -31,7 +30,7 @@ func (h *Handler) handlePeople(w http.ResponseWriter, r *http.Request) {
 		http.Error(w, err.Error(), http.StatusBadRequest)
 		return
 	}
-	ctx, cancel := context.WithTimeout(r.Context(), queryTimeout)
+	ctx, cancel := h.analyticsCtx(r)
 	defer cancel()
 	var res *query.PeopleResult
 	err = retryOnMemoryPressure(ctx, func() (err error) {
@@ -51,7 +50,7 @@ func (h *Handler) handlePerson(w http.ResponseWriter, r *http.Request) {
 	if !ok {
 		return
 	}
-	ctx, cancel := context.WithTimeout(r.Context(), queryTimeout)
+	ctx, cancel := h.analyticsCtx(r)
 	defer cancel()
 	p, err := h.newQ(projectID).Person(ctx, r.PathValue("person"))
 	if err != nil {
@@ -81,7 +80,7 @@ func (h *Handler) handlePersonEvents(w http.ResponseWriter, r *http.Request) {
 		before = t
 	}
 	limit, _ := strconv.Atoi(r.URL.Query().Get("limit"))
-	ctx, cancel := context.WithTimeout(r.Context(), queryTimeout)
+	ctx, cancel := h.analyticsCtx(r)
 	defer cancel()
 	evs, err := h.newQ(projectID).PersonEvents(ctx, r.PathValue("person"), before, limit)
 	if err != nil {
@@ -97,7 +96,7 @@ func (h *Handler) handleMetaPersonProperties(w http.ResponseWriter, r *http.Requ
 	if !ok {
 		return
 	}
-	ctx, cancel := context.WithTimeout(r.Context(), queryTimeout)
+	ctx, cancel := h.analyticsCtx(r)
 	defer cancel()
 	props, err := query.PersonProperties(ctx, h.conn, projectID)
 	if err != nil {

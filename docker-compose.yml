@@ -1,5 +1,7 @@
 # Local stack: nginx → ingest-api → Redpanda → worker → ClickHouse; query API on :8083, dashboard on :3000
-# Dashboard login: ADMIN_PASSWORD (default "admin" — change it). Keys are created in the dashboard.
+# First run: open the dashboard and create the owner with the setup code ADMIN_PASSWORD (default "admin").
+# Ports listen on this machine only. DEV_BIND=0.0.0.0 opens them to your network (e.g. testing the SDK from a
+# phone): set your own ADMIN_PASSWORD, CLICKHOUSE_PASSWORD and POSTGRES_PASSWORD first, or use docker-compose.prod.yml.
 # Scale HTTP and writers: docker compose up -d --scale ingest-api=2 --scale worker=2
 services:
   clickhouse:
@@ -10,8 +12,8 @@ services:
       CLICKHOUSE_PASSWORD: ${CLICKHOUSE_PASSWORD:-dev}
       CLICKHOUSE_DEFAULT_ACCESS_MANAGEMENT: 1
     ports:
-      - "9001:9000"
-      - "8123:8123"
+      - "${DEV_BIND:-127.0.0.1}:9001:9000"
+      - "${DEV_BIND:-127.0.0.1}:8123:8123"
     volumes:
       - clickhouse-data:/var/lib/clickhouse
     ulimits:
@@ -34,7 +36,7 @@ services:
       POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:-dev}
       POSTGRES_DB: infooverload
     ports:
-      - "5433:5432"
+      - "${DEV_BIND:-127.0.0.1}:5433:5432"
     volumes:
       - postgres-data:/var/lib/postgresql/data
     healthcheck:
@@ -58,7 +60,7 @@ services:
       - --default-log-level=warn
       - --set redpanda.auto_create_topics_enabled=false
     ports:
-      - "19092:19092"
+      - "${DEV_BIND:-127.0.0.1}:19092:19092"
     volumes:
       - redpanda-data:/var/lib/redpanda/data
     healthcheck:
@@ -93,6 +95,7 @@ services:
       KAFKA_TOPIC: ${KAFKA_TOPIC:-events}
       INGESTOR_WRITE_KEYS: ${INGESTOR_WRITE_KEYS:-}
       INGESTOR_CORS_ORIGINS: ${INGESTOR_CORS_ORIGINS:-*}
+      INGEST_MAX_EVENT_AGE: ${INGEST_MAX_EVENT_AGE:-720h}
       # Write keys are managed in the dashboard and read from Postgres.
       POSTGRES_URL: postgres://infooverload:${POSTGRES_PASSWORD:-dev}@postgres:5432/infooverload?sslmode=disable
     expose:
@@ -139,8 +142,8 @@ services:
         soft: 65535
         hard: 65535
     ports:
-      - "8082:8082"
-      - "8443:8443"
+      - "${DEV_BIND:-127.0.0.1}:8082:8082"
+      - "${DEV_BIND:-127.0.0.1}:8443:8443"
     environment:
       RATE_LIMIT_IP_RPS: ${RATE_LIMIT_IP_RPS:-50}
       RATE_LIMIT_IP_BURST: ${RATE_LIMIT_IP_BURST:-100}
@@ -180,7 +183,7 @@ services:
       ADMIN_EMAIL: ${ADMIN_EMAIL:-}
       DEMO_PROJECT_ID: ${DEMO_PROJECT_ID:-}
     ports:
-      - "8083:8083"
+      - "${DEV_BIND:-127.0.0.1}:8083:8083"
     depends_on:
       clickhouse:
         condition: service_healthy
@@ -192,8 +195,8 @@ services:
   dashboard:
     build: ./dashboard
     ports:
-      - "3000:80"
-      - "3443:443"   # HTTPS when certs are present in deploy/certs
+      - "${DEV_BIND:-127.0.0.1}:3000:80"
+      - "${DEV_BIND:-127.0.0.1}:3443:443"   # HTTPS when certs are present in deploy/certs
     volumes:
       - ./deploy/certs:/etc/nginx/certs:ro
     depends_on:

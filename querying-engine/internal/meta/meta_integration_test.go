@@ -196,3 +196,70 @@ func TestIntegrationDashboardsAndCohorts(t *testing.T) {
 		t.Fatalf("deleting twice = %v", err)
 	}
 }
+
+// Open links can't outlive the situation they were made for: a role change, disabling, or removing the person
+// who made them voids them, and only the newest reset link for someone works.
+func TestIntegrationLinksAreRevoked(t *testing.T) {
+	s := testStore(t)
+	ctx := context.Background()
+	owner, _ := s.CreateFirstOwner(ctx, "u_owner", "owner@example.com", "", "h")
+	admin, _ := s.CreateUser(ctx, "u_admin", "admin@example.com", "", "h", RoleAdmin, nil)
+	member, _ := s.CreateUser(ctx, "u_member", "member@example.com", "", "h", RoleMember, nil)
+	reset := func(id, hash string, u User, by string) {
+		t.Helper()
+		inv := Invite{ID: id, Kind: "reset", Email: u.Email, Role: u.Role, Projects: []Membership{}, UserID: u.ID, CreatedBy: by, ExpiresAt: time.Now().Add(time.Hour)}
+		if err := s.CreateInvite(ctx, inv, hash); err != nil {
+			t.Fatal(err)
+		}
+	}
+	open := func(hash string) bool {
+		_, err := s.InviteByToken(ctx, hash)
+		return err == nil
+	}
+
+	// Reset links are listed with invites, so they can be revoked; a newer one replaces the older.
+	reset("i_r1", "r1", member, admin.ID)
+	reset("i_r2", "r2", member, admin.ID)
+	if open("r1") || !open("r2") {
+		t.Fatalf("older reset link open=%v, newer open=%v", open("r1"), open("r2"))
+	}
+	if pend, _ := s.PendingInvites(ctx); len(pend) != 1 || pend[0].Kind != "reset" {
+		t.Fatalf("pending = %+v, want the reset link", pend)
+	}
+
+	// Promoting the member voids the reset link the admin made for them (it would now open an admin account).
+	promoted := RoleAdmin
+	if err := s.UpdateUser(ctx, member.ID, &promoted, nil, nil); err != nil {
+		t.Fatal(err)
+	}
+	if open("r2") {
+		t.Fatal("reset link survived a role change")
+	}
+	// Renaming is not a role change: links stay.
+	reset("i_r3", "r3", member, owner.ID)
+	name := "Mem"
+	if err := s.UpdateUser(ctx, member.ID, nil, &name, nil); err != nil || !open("r3") {
+		t.Fatalf("rename: err=%v, link open=%v", err, open("r3"))
+	}
+
+	// Links an admin created die with the admin's access: demoted, disabled or removed.
+	inv := Invite{ID: "i_inv", Kind: "invite", Email: "new@example.com", Role: RoleAdmin, Projects: []Membership{}, CreatedBy: admin.ID, ExpiresAt: time.Now().Add(time.Hour)}
+	_ = s.CreateInvite(ctx, inv, "inv1")
+	reset("i_r4", "r4", owner, admin.ID)
+	if err := s.DeleteUser(ctx, admin.ID); err != nil {
+		t.Fatal(err)
+	}
+	if open("inv1") || open("r4") {
+		t.Fatalf("links by a removed admin still open: invite=%v reset=%v", open("inv1"), open("r4"))
+	}
+	if !open("r3") {
+		t.Fatal("a link made by someone else was revoked")
+	}
+	disabled := true
+	if err := s.UpdateUser(ctx, member.ID, nil, nil, &disabled); err != nil || open("r3") {
+		t.Fatalf("disable: err=%v, reset link open=%v", err, open("r3"))
+	}
+	if err := s.DeleteUser(ctx, "u_nobody"); !errors.Is(err, ErrNotFound) {
+		t.Fatalf("delete unknown user = %v", err)
+	}
+}

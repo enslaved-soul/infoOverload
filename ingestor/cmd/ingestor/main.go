@@ -58,11 +58,14 @@ func main() {
 	go resolver.Run(ctx)
 
 	mux := http.NewServeMux()
-	api.NewHandler(publisher, resolver).Register(mux)
+	api.NewHandler(publisher, resolver, cfg.MaxEventAge).Register(mux)
 	srv := &http.Server{
 		Addr:              cfg.Addr,
 		Handler:           api.CORS(cfg.CORSOrigins, mux),
 		ReadHeaderTimeout: 5 * time.Second,
+		ReadTimeout:       30 * time.Second,
+		WriteTimeout:      30 * time.Second,
+		IdleTimeout:       120 * time.Second,
 	}
 
 	go func() {
