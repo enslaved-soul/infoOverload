@@ -12,20 +12,24 @@ import (
 // Alert is a saved metric check. Definition is owned by the alerts package (what to measure, how often, and
 // the condition); the store only keeps it.
 type Alert struct {
-	ID           string          `json:"id"`
-	ProjectID    string          `json:"project_id"`
-	Name         string          `json:"name"`
-	Definition   json.RawMessage `json:"definition"`
-	WebhookURL   string          `json:"-"`
-	WebhookHint  string          `json:"webhook"` // scheme and host only: the full URL is a secret (Slack tokens)
-	Enabled      bool            `json:"enabled"`
-	State        string          `json:"state"` // ok | firing
-	LastValue    *float64        `json:"last_value"`
-	LastBaseline *float64        `json:"last_baseline"`
-	LastError    string          `json:"last_error"`
-	CheckedAt    *time.Time      `json:"checked_at"`
-	NextCheckAt  time.Time       `json:"next_check_at"`
-	CreatedAt    time.Time       `json:"created_at"`
+	ID          string          `json:"id"`
+	ProjectID   string          `json:"project_id"`
+	Name        string          `json:"name"`
+	Definition  json.RawMessage `json:"definition"`
+	WebhookURL  string          `json:"-"`
+	WebhookHint string          `json:"webhook"` // scheme and host only: the full URL is a secret (Slack tokens)
+	// Emails are accounts of this installation to email when the alert fires and resolves.
+	Emails []string `json:"emails"`
+	// ClearWebhook removes the webhook on update (emails only from then on).
+	ClearWebhook bool       `json:"-"`
+	Enabled      bool       `json:"enabled"`
+	State        string     `json:"state"` // ok | firing
+	LastValue    *float64   `json:"last_value"`
+	LastBaseline *float64   `json:"last_baseline"`
+	LastError    string     `json:"last_error"`
+	CheckedAt    *time.Time `json:"checked_at"`
+	NextCheckAt  time.Time  `json:"next_check_at"`
+	CreatedAt    time.Time  `json:"created_at"`
 }
 
 type AlertEvent struct {
@@ -37,12 +41,12 @@ type AlertEvent struct {
 	Error     string    `json:"error"`
 }
 
-const alertCols = `id, project_id, name, definition::text, webhook_url, enabled, state, last_value, last_baseline, last_error, checked_at, next_check_at, created_at`
+const alertCols = `id, project_id, name, definition::text, webhook_url, emails, enabled, state, last_value, last_baseline, last_error, checked_at, next_check_at, created_at`
 
 func scanAlert(row pgx.Row) (Alert, error) {
 	var a Alert
 	var def string
-	err := row.Scan(&a.ID, &a.ProjectID, &a.Name, &def, &a.WebhookURL, &a.Enabled, &a.State, &a.LastValue, &a.LastBaseline, &a.LastError, &a.CheckedAt, &a.NextCheckAt, &a.CreatedAt)
+	err := row.Scan(&a.ID, &a.ProjectID, &a.Name, &def, &a.WebhookURL, &a.Emails, &a.Enabled, &a.State, &a.LastValue, &a.LastBaseline, &a.LastError, &a.CheckedAt, &a.NextCheckAt, &a.CreatedAt)
 	a.Definition = json.RawMessage(def)
 	a.WebhookHint = hintURL(a.WebhookURL)
 	return a, err
@@ -89,21 +93,22 @@ func (s *Store) CreateAlert(ctx context.Context, a Alert, createdBy string) (Ale
 		by = createdBy
 	}
 	_, err := s.db.Exec(ctx, `
-		INSERT INTO alerts (id, project_id, name, definition, webhook_url, enabled, created_by)
-		VALUES ($1, $2, $3, $4::jsonb, $5, $6, $7)`, a.ID, a.ProjectID, a.Name, string(a.Definition), a.WebhookURL, a.Enabled, by)
+		INSERT INTO alerts (id, project_id, name, definition, webhook_url, emails, enabled, created_by)
+		VALUES ($1, $2, $3, $4::jsonb, $5, $6, $7, $8)`, a.ID, a.ProjectID, a.Name, string(a.Definition), a.WebhookURL, emptyIfNil(a.Emails), a.Enabled, by)
 	if err != nil {
 		return a, notFound(err)
 	}
 	return s.Alert(ctx, a.ID)
 }
 
-// UpdateAlert changes an alert; an empty webhook keeps the current one. Any change re-checks it soon and
-// forgets whether it was firing.
+// UpdateAlert changes an alert; an empty webhook keeps the current one (unless ClearWebhook) and nil emails
+// keep the current recipients. Any change re-checks it soon and forgets whether it was firing.
 func (s *Store) UpdateAlert(ctx context.Context, a Alert) (Alert, error) {
 	tag, err := s.db.Exec(ctx, `
-		UPDATE alerts SET name = $2, definition = $3::jsonb, webhook_url = COALESCE(NULLIF($4, ''), webhook_url), enabled = $5,
-		       state = 'ok', last_error = '', next_check_at = now()
-		WHERE id = $1`, a.ID, a.Name, string(a.Definition), a.WebhookURL, a.Enabled)
+		UPDATE alerts SET name = $2, definition = $3::jsonb,
+		       webhook_url = CASE WHEN $7 THEN '' ELSE COALESCE(NULLIF($4, ''), webhook_url) END,
+		       emails = COALESCE($6, emails), enabled = $5, state = 'ok', last_error = '', next_check_at = now()
+		WHERE id = $1`, a.ID, a.Name, string(a.Definition), a.WebhookURL, a.Enabled, a.Emails, a.ClearWebhook)
 	if err != nil {
 		return a, err
 	}
@@ -182,4 +187,12 @@ func (s *Store) AlertEvents(ctx context.Context, alertID string, limit int) ([]A
 		out = append(out, e)
 	}
 	return out, rows.Err()
+}
+
+// emptyIfNil stores a missing list as an empty array (the columns are NOT NULL).
+func emptyIfNil(s []string) []string {
+	if s == nil {
+		return []string{}
+	}
+	return s
 }

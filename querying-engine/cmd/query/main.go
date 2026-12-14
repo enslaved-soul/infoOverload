@@ -126,12 +126,12 @@ func main() {
 	}
 
 	handler := api.NewHandler(conn, store, cfg.ReadKeys, auth.NewSigner(cfg.AdminSecret), setupCode).
-		WithDemoProject(cfg.DemoProject).WithSeeder(seeder).WithCookieSecure(cfg.CookieSecure).WithQueryMemory(cfg.QueryMaxMemory).WithAI(cfg.AIAllowPrivate)
+		WithDemoProject(cfg.DemoProject).WithSeeder(seeder).WithCookieSecure(cfg.CookieSecure).WithQueryMemory(cfg.QueryMaxMemory).WithAI(cfg.AIAllowPrivate).WithMail(cfg.Mail, cfg.AppURL)
 	if cfg.DemoProject != "" {
 		log.Printf("public read-only demo enabled for project %s", cfg.DemoProject)
 	}
 	runner := &alerts.Runner{Store: store, NewQ: handler.NewQ, Notifier: alerts.NewNotifier(cfg.AlertsAllowPrivate),
-		QueryCtx: handler.ReportContext, AppURL: cfg.AppURL, Enabled: func() bool { return handler.Tuning().AlertsEnabled }}
+		QueryCtx: handler.ReportContext, AppURL: cfg.AppURL, Mail: cfg.Mail.Enabled(), Enabled: func() bool { return handler.Tuning().AlertsEnabled }}
 	handler.WithAlerts(runner)
 	srv := &http.Server{
 		Addr:              cfg.Addr,
@@ -148,6 +148,7 @@ func main() {
 	go store.ResumeDeletions(ctx) // bulk deletions a restart interrupted
 	go store.RunRetention(ctx)    // projects' "keep data for N days"
 	go handler.RunDigests(ctx)    // dashboards posted to Slack on a schedule
+	go handler.RunMail(ctx)       // the email outbox (invites, resets, alerts, digests)
 
 	// When the built-in Demo project is the public demo, keep its data current: the simulation is continued
 	// from the newest stored event every few minutes, so charts never end in the past. With several replicas,
@@ -186,6 +187,9 @@ func main() {
 			pctx, cancel := context.WithTimeout(ctx, 30*time.Second)
 			if err := store.PruneSessions(pctx); err != nil {
 				log.Printf("prune sessions: %v", err)
+			}
+			if err := store.PruneEmails(pctx); err != nil {
+				log.Printf("prune emails: %v", err)
 			}
 			cancel()
 			select {

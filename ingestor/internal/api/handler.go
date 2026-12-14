@@ -157,6 +157,7 @@ func (h *Handler) accept(w http.ResponseWriter, projectID string, evs []event.Ev
 			continue
 		}
 		evs[i].ProjectID = projectID
+		evs[i].CleanGroups() // a bad group entry is dropped, not the event
 		kept = append(kept, evs[i])
 	}
 	if tooOld+blocked > 0 {

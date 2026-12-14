@@ -115,6 +115,36 @@ describe("wire format", () => {
   });
 });
 
+describe("groups", () => {
+  it("group() sends a $group event with one group and its traits; track() carries groups", async () => {
+    const { client, events } = setup();
+    client.group({ userId: "u1", groupType: "company", groupKey: "acme", traits: { name: "Acme Inc", plan: "pro" } });
+    client.track({ userId: "u1", event: "report_exported", groups: { company: "acme", workspace: "ws_81" } });
+    client.track({ userId: "u1", event: "no_groups" });
+    await client.flush();
+    const [g, t, n] = events();
+    expect(g).toMatchObject({ event_type: "group", event_name: "$group", user_id: "u1", groups: { company: "acme" }, props: { name: "Acme Inc", plan: "pro" } });
+    expect(t).toMatchObject({ event_type: "track", groups: { company: "acme", workspace: "ws_81" } });
+    expect(n).not.toHaveProperty("groups");
+  });
+
+  it("refuses invalid groups instead of sending wrong ones", async () => {
+    const { client, events, warnings } = setup();
+    client.group({ userId: "u1", groupType: "Company", groupKey: "acme" });
+    client.group({ userId: "u1", groupType: "company", groupKey: "" });
+    client.group({ userId: "u1", groupType: "company", groupKey: "é".repeat(101) }); // 202 bytes
+    client.track({ userId: "u1", event: "e", groups: { a: "1", b: "2", c: "3", d: "4", e: "5", f: "6" } });
+    client.track({ userId: "u1", event: "e", groups: { company: 7 as unknown as string } });
+    client.group({ groupType: "company", groupKey: "acme" }); // no person
+    await client.flush();
+    expect(events()).toHaveLength(0);
+    expect(warnings).toHaveLength(6);
+    client.group({ userId: "u1", groupType: "company", groupKey: "é".repeat(100) }); // exactly 200 bytes
+    await client.flush();
+    expect(events()).toHaveLength(1);
+  });
+});
+
 describe("timestamps", () => {
   it("accepts a Date, an ISO string with an offset, and epoch ms, all sent as UTC ISO", async () => {
     const { client, events } = setup();

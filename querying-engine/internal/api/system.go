@@ -3,6 +3,7 @@ package api
 import (
 	"context"
 	"encoding/json"
+	"github.com/enslaved-soul/infoOverload/querying-engine/internal/meta"
 	"net/http"
 	"sort"
 	"strconv"
@@ -35,7 +36,8 @@ type systemInfo struct {
 	Mutations  section[[]mutationInfo] `json:"mutations"`
 	Queries    section[queryStats]     `json:"queries"`
 	Jobs       section[jobsInfo]       `json:"jobs"`
-	Backup     json.RawMessage         `json:"backup"`  // the backup service's last outcome (null: it never ran)
+	Backup     json.RawMessage         `json:"backup"` // the backup service's last outcome (null: it never ran)
+	Email      section[emailInfo]      `json:"email"`
 	Cluster    string                  `json:"cluster"` // CLICKHOUSE_CLUSTER; "" on a single server
 	Replicas   section[[]replicaInfo]  `json:"replicas"`
 	Tuning     Tuning                  `json:"tuning"`
@@ -63,6 +65,14 @@ type diskInfo struct {
 	Name    string `json:"name"`
 	Free    uint64 `json:"free"`
 	Total   uint64 `json:"total"`
+}
+
+// emailInfo is the SMTP setup and the outbox.
+type emailInfo struct {
+	Enabled bool   `json:"enabled"`
+	Host    string `json:"host"`
+	From    string `json:"from"`
+	meta.EmailStats
 }
 
 // replicaInfo is one ClickHouse replica's health (cluster mode).
@@ -231,6 +241,12 @@ func (h *Handler) handleSystem(w http.ResponseWriter, r *http.Request, _ *princi
 		       (SELECT count(*) FROM data_deletions WHERE status = 'failed' AND created_at > now() - interval '7 days')`).
 		Scan(&j.Users, &j.ActiveSessions, &j.Alerts, &j.AlertsFiring, &j.AlertsFailing, &j.Digests, &j.DigestsFailing, &j.Shares, &j.DeletionsRunning, &j.DeletionsFailed)
 	fill(&out.Jobs, j, err)
+
+	ei := emailInfo{Enabled: h.mailOn(), Host: h.mail.Host, From: h.mail.From}
+	if ei.Enabled {
+		ei.EmailStats, err = h.meta.EmailStats(ctx)
+	}
+	fill(&out.Email, ei, err)
 
 	out.Backup = json.RawMessage("null")
 	if settings, err := h.meta.Settings(ctx); err == nil && settings["backup_status"] != nil {

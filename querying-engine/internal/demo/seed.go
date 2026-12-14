@@ -121,7 +121,7 @@ func (s *Seeder) TopUp(ctx context.Context, now time.Time) (int, error) {
 }
 
 func (s *Seeder) write(ctx context.Context, m Model, from, to time.Time) (int, error) {
-	const insert = `INSERT INTO events (project_id, event_id, event_type, event_name, ts, user_id, anon_id, session_id, platform, app_version, os_version, device_model, props)`
+	const insert = `INSERT INTO events (project_id, event_id, event_type, event_name, ts, user_id, anon_id, session_id, platform, app_version, os_version, device_model, props, groups)`
 	batch, err := s.Conn.PrepareBatch(ctx, insert)
 	if err != nil {
 		return 0, err
@@ -132,7 +132,7 @@ func (s *Seeder) write(ctx context.Context, m Model, from, to time.Time) (int, e
 		if werr != nil {
 			return
 		}
-		if werr = batch.Append(ProjectID, e.ID, e.Type, e.Name, e.TS, e.UserID, e.AnonID, e.SessionID, e.Platform, e.AppVersion, e.OS, e.Device, e.Props); werr != nil {
+		if werr = batch.Append(ProjectID, e.ID, e.Type, e.Name, e.TS, e.UserID, e.AnonID, e.SessionID, e.Platform, e.AppVersion, e.OS, e.Device, e.Props, groupsOf(e)); werr != nil {
 			return
 		}
 		total++
@@ -156,6 +156,14 @@ func (s *Seeder) write(ctx context.Context, m Model, from, to time.Time) (int, e
 		_ = batch.Abort()
 	}
 	return total, nil
+}
+
+// groupsOf is the event's groups for the Map column, which takes an empty map rather than nil.
+func groupsOf(e Event) map[string]string {
+	if e.Groups == nil {
+		return map[string]string{}
+	}
+	return e.Groups
 }
 
 // ---- saved cohorts and dashboard ----
@@ -183,6 +191,12 @@ func report(kind, rng string, sections map[string]map[string]any) map[string]any
 			sec[kk] = vv
 		}
 	}
+	return r
+}
+
+// withUnit makes a report count groups of that type (e.g. companies) instead of people.
+func withUnit(unit string, r map[string]any) map[string]any {
+	r["unit"] = unit
 	return r
 }
 
@@ -219,6 +233,8 @@ func (s *Seeder) saveReports(ctx context.Context) error {
 		{"New-user retention (weekly)", report("retention", "90d", nil)},
 		{"Revenue by plan", report("trends", "90d", map[string]map[string]any{"trends": {
 			"series": []any{metric("purchase", "sum", "props.amount")}, "group_by": "props.plan", "granularity": "week"}})},
+		{"Active companies by industry", withUnit("company", report("trends", "90d", map[string]map[string]any{"trends": {
+			"series": []any{metric("", "unique_users", "")}, "group_by": "group.company.industry", "granularity": "week"}}))},
 	}
 	d, err := s.Meta.CreateDashboard(ctx, ProjectID, "Growth")
 	if err != nil {

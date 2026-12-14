@@ -97,3 +97,45 @@ func ensurePersonProps(ctx context.Context, conn driver.Conn, replicated bool) e
 	log.Print("person_props: created materialized view and backfilled existing identify events")
 	return nil
 }
+
+// GroupPropsDDL is shared with the query service. One row per (project, group type, group key, property): the
+// latest value a group was given with the SDKs' group(type, key, traits). %s is the engine.
+const GroupPropsDDL = `
+	CREATE TABLE IF NOT EXISTS group_props (
+		project_id LowCardinality(String),
+		group_type LowCardinality(String),
+		group_key  String,
+		key        String,
+		value      String,
+		ts         DateTime64(3, 'UTC')
+	) ENGINE = %s
+	ORDER BY (project_id, group_type, group_key, key)`
+
+// groupPropsSelect turns group events (one group each, its traits in props) into group_props rows. A null value
+// clears the property.
+const groupPropsSelect = `
+	SELECT project_id, mapKeys(groups)[1] AS group_type, mapValues(groups)[1] AS group_key, kv.1 AS key,
+	       multiIf(kv.2 = 'null', '', JSONType(kv.2) = 'String', JSONExtractString(kv.2), kv.2) AS value, ts
+	FROM events ARRAY JOIN JSONExtractKeysAndValuesRaw(props) AS kv
+	WHERE event_type = 'group' AND length(groups) = 1 AND length(kv.1) <= 64`
+
+func ensureGroupProps(ctx context.Context, conn driver.Conn, replicated bool) error {
+	if err := conn.Exec(ctx, fmt.Sprintf(GroupPropsDDL, Engine("ReplacingMergeTree(ts)", replicated))); err != nil {
+		return err
+	}
+	var hadView uint64
+	if err := conn.QueryRow(ctx, `SELECT count() FROM system.tables WHERE database = currentDatabase() AND name = 'group_props_mv'`).Scan(&hadView); err != nil {
+		return err
+	}
+	if err := conn.Exec(ctx, `CREATE MATERIALIZED VIEW IF NOT EXISTS group_props_mv TO group_props AS`+groupPropsSelect); err != nil {
+		return err
+	}
+	if hadView > 0 {
+		return nil
+	}
+	if err := conn.Exec(ctx, `INSERT INTO group_props`+groupPropsSelect); err != nil {
+		return err
+	}
+	log.Print("group_props: created materialized view and backfilled existing group events")
+	return nil
+}

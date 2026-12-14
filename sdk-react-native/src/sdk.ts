@@ -100,6 +100,8 @@ export function createSDK(native: NativeModules) {
     trackDeepLink: (url: string, props?: Props) => call((c) => c.trackDeepLink(url, props)),
     identify: (userId: string, traits?: Props) => call((c) => c.identify(userId, traits)),
     setUserProperties: (props: Props) => call((c) => c.setUserProperties(props)),
+    group: (type: string, key: string, traits?: Props) => call((c) => c.group(type, key, traits)),
+    removeGroup: (type: string) => call((c) => c.removeGroup(type)),
     reset: () => call((c) => c.reset()),
     flush: async (): Promise<void> => {
       const c = client ?? (await starting?.catch(() => undefined));

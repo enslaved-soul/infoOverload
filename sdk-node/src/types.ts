@@ -16,6 +16,28 @@ export interface TrackParams {
   timestamp?: Timestamp;
   /** Stable id for this event (max 128 chars). The backend skips duplicates, so retries with the same id are safe. Defaults to a random uuid. */
   eventId?: string;
+  /**
+   * The groups this event counts toward, by type: `{ company: "acme" }`. Reports can then count companies instead of
+   * people. Types are lowercase (`^[a-z][a-z0-9_]{0,31}$`), keys at most 200 bytes, at most 5 types.
+   */
+  groups?: Groups;
+}
+
+/** Group type → group key, e.g. `{ company: "acme", workspace: "ws_81" }`. */
+export type Groups = Record<string, string>;
+
+export interface GroupParams {
+  /** The person doing it. At least one of userId and anonymousId is required. */
+  userId?: string;
+  anonymousId?: string;
+  /** e.g. "company", "team", "workspace". Lowercase letters, digits and `_`, starting with a letter, at most 32. */
+  groupType: string;
+  /** Your id for the group, e.g. the company's id. At most 200 bytes. */
+  groupKey: string;
+  /** Group properties to set (`name`, `plan`, `seats`...). Keys you leave out keep their values; `null` clears one. */
+  traits?: Properties;
+  timestamp?: Timestamp;
+  eventId?: string;
 }
 
 export interface IdentifyParams {
@@ -79,7 +101,7 @@ export interface EventContext {
 /** Wire format accepted by the ingestor's POST /v1/batch. */
 export interface EventPayload {
   event_id: string;
-  event_type: "track" | "identify";
+  event_type: "track" | "identify" | "group";
   event_name: string;
   time_stamp: string;
   user_id: string;
@@ -87,4 +109,5 @@ export interface EventPayload {
   session_id: string;
   context: EventContext;
   props: Properties;
+  groups?: Groups;
 }

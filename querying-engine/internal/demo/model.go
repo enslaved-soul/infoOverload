@@ -19,7 +19,8 @@ type Event struct {
 	TS                               time.Time
 	UserID, AnonID, SessionID        string
 	Platform, AppVersion, OS, Device string
-	Props                            string // JSON
+	Props                            string            // JSON
+	Groups                           map[string]string // the groups the event counts toward, or nil
 }
 
 // Model describes the simulated product. Launch is the first day of activity; every user joins on or after it.
@@ -96,6 +97,7 @@ type profile struct {
 	plan, country             string
 	source                    touch  // where a web visitor first came from
 	variant                   string // their arm of the "annual_discount" paywall test
+	company                   string // the company account they belong to once signed up ("co_<n>"), or ""
 }
 
 // touch is where a web visit came from, as the web SDK reports it (utm tags and referring domain).
@@ -222,7 +224,37 @@ func (m Model) profile(idx, joinDay int) profile {
 	if idx%2 == 1 {
 		p.variant = "annual_discount"
 	}
+	// Company accounts came last, from their own stream again. Team and enterprise users all belong to one, and
+	// some pro users. About ten companies start each week, and their people join that same week.
+	c := rand.New(rand.NewPCG(uint64(idx), 0x2545f4914f6cdd1d))
+	if p.signs && (p.plan == "team" || p.plan == "enterprise" || (p.plan == "pro" && c.Float64() < 0.3)) {
+		p.company = fmt.Sprintf("co_%d", joinDay/7*10+c.IntN(10))
+	}
 	return p
+}
+
+var (
+	companyWords = []string{"Amber", "Basalt", "Cedar", "Delta", "Ember", "Fjord", "Granite", "Harbor", "Indigo", "Juniper",
+		"Kestrel", "Lumen", "Meridian", "Nimbus", "Orchard", "Pioneer", "Quartz", "Ridge", "Summit", "Tidal"}
+	companyKinds = []string{"Labs", "Systems", "Health", "Logistics", "Studio", "Analytics", "Foods", "Robotics"}
+	industries   = []string{"SaaS", "Healthcare", "Logistics", "Media", "Retail", "Fintech", "Education", "Manufacturing"}
+)
+
+// companyTraits is what the app passes to group("company", key, traits): the same for every member.
+func companyTraits(key string) string {
+	var n int
+	fmt.Sscanf(key, "co_%d", &n)
+	r := rand.New(rand.NewPCG(uint64(n), 0x7f4a7c159e3779b9))
+	plan := "team"
+	if r.Float64() < 0.3 {
+		plan = "enterprise"
+	}
+	name := companyWords[r.IntN(len(companyWords))] + " " + companyKinds[r.IntN(len(companyKinds))]
+	employees := 10 + r.IntN(190)
+	if plan == "enterprise" {
+		employees = 500 + r.IntN(4500)
+	}
+	return fmt.Sprintf(`{"name":%q,"plan":%q,"industry":%q,"employees":%d}`, name, plan, industries[r.IntN(len(industries))], employees)
 }
 
 // Generate emits, in no particular order, every event with from < ts <= to.
@@ -261,10 +293,14 @@ func (o *out) add(ts time.Time, typ, name, session string, props string) {
 		return // outside the requested window; ids stay stable because seq still advances
 	}
 	user := ""
+	var groups map[string]string
 	if o.p.signs && !ts.Before(o.p.signupAt) {
 		user = fmt.Sprintf("user_%d", o.p.idx)
+		if o.p.company != "" {
+			groups = map[string]string{"company": o.p.company}
+		}
 	}
-	if o.extra != "" && typ != "identify" {
+	if o.extra != "" && typ != "identify" && typ != "group" {
 		if props == "{}" || props == "" {
 			props = "{" + o.extra + "}"
 		} else {
@@ -274,7 +310,7 @@ func (o *out) add(ts time.Time, typ, name, session string, props string) {
 	o.emit(Event{
 		ID: fmt.Sprintf("demo-%d-%d-%d", o.p.idx, o.day, o.seq), Type: typ, Name: name, TS: ts,
 		UserID: user, AnonID: fmt.Sprintf("anon_%d", o.p.idx), SessionID: session,
-		Platform: o.p.platform, AppVersion: o.p.ver, OS: o.p.os, Device: o.p.device, Props: props,
+		Platform: o.p.platform, AppVersion: o.p.ver, OS: o.p.os, Device: o.p.device, Props: props, Groups: groups,
 	})
 }
 
@@ -330,6 +366,10 @@ func (m Model) userDay(p profile, d int, from, to time.Time, emit func(Event)) {
 		// What the app passes to identify(userId, traits): the keys are the app's choice.
 		o.add(p.signupAt.Add(time.Second), "identify", "identify", s,
 			fmt.Sprintf(`{"plan":%q,"country":%q,"signup_method":%q}`, p.plan, p.country, method))
+		if p.company != "" {
+			// Then group("company", key, traits): every member's app sends the company's traits.
+			o.add(p.signupAt.Add(2*time.Second), "group", "$group", s, companyTraits(p.company))
+		}
 	}
 }
 

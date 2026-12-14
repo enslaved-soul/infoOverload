@@ -11,7 +11,7 @@ npm i react-native-get-random-values   # and `import "react-native-get-random-va
 ```
 
 ```ts
-import { init, track, screen, identify, setUserProperties, reset, trackDeepLink } from "@infooverload/react-native";
+import { init, track, screen, identify, setUserProperties, group, reset, trackDeepLink } from "@infooverload/react-native";
 
 init({
   writeKey: "wk_...",                      // Dashboard → Settings → API keys
@@ -23,10 +23,13 @@ track("checkout_started", { items: 3 });
 screen("Checkout");                        // event `screen_view`, property `screen_name`
 identify("user-42", { plan: "pro" });      // after login: your user id, plus any properties you like
 setUserProperties({ plan: "team" });       // later changes to the person (null clears a key)
-reset();                                   // on logout
+group("company", "acme", { name: "Acme Inc" });   // the account they belong to (see below)
+reset();                                   // on logout (also clears groups)
 ```
 
 **Identifying people is up to you.** Use whatever id your system already has (database id, a hash of the email). The traits are free-form: send the keys that matter to your product (`plan`, `company`, `role`, `country`...) and each one shows up in the dashboard as a person property (`user.<key>`) for filters, breakdowns, cohorts and the People page.
+
+**Groups (B2B accounts).** `group(type, key, traits?)` puts the user in a company, team or workspace so the dashboard can count companies instead of people and break down by company properties (`group.company.plan`). Every later event carries the user's groups, and they're saved on the device. A new key replaces the old one for that type, `removeGroup(type)` takes the user out, and `reset()` clears them. Types are lowercase letters, digits and `_`, up to 5; keys are up to 200 bytes. Events sent before `group()` don't move into the group.
 
 `init()` is async (it loads saved identity and unsent events first) but you don't need to await it: calls made before it finishes are buffered and replayed in order.
 

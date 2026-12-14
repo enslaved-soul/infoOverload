@@ -119,10 +119,23 @@ func (s *Store) EnsureClickHouse(ctx context.Context) error {
 		`CREATE TABLE IF NOT EXISTS person_props (
 			project_id LowCardinality(String), person String, key String, value String, ts DateTime64(3, 'UTC')
 		) ENGINE = ` + engine + ` ORDER BY (project_id, person, key)`,
+		`CREATE TABLE IF NOT EXISTS group_props (
+			project_id LowCardinality(String), group_type LowCardinality(String), group_key String, key String, value String,
+			ts DateTime64(3, 'UTC')
+		) ENGINE = ` + engine + ` ORDER BY (project_id, group_type, group_key, key)`,
 	} {
 		if err := s.ch.Exec(ctx, q); err != nil {
 			return err
 		}
+	}
+	// Reports read events.groups. The worker adds the column too; doing it here means an upgraded query service
+	// works even before the workers restart. The events table itself is the worker's to create.
+	var hasEvents uint64
+	if err := s.ch.QueryRow(ctx, `SELECT count() FROM system.tables WHERE database = currentDatabase() AND name = 'events'`).Scan(&hasEvents); err != nil {
+		return err
+	}
+	if hasEvents > 0 {
+		return s.ch.Exec(ctx, `ALTER TABLE events ADD COLUMN IF NOT EXISTS groups Map(LowCardinality(String), String)`)
 	}
 	return nil
 }
@@ -291,6 +304,7 @@ func (s *Store) ClearProjectContent(ctx context.Context, id string) error {
 		`ALTER TABLE events DELETE WHERE project_id = ? SETTINGS mutations_sync = 1`,
 		`ALTER TABLE identities DELETE WHERE project_id = ? SETTINGS mutations_sync = 1`,
 		`ALTER TABLE person_props DELETE WHERE project_id = ? SETTINGS mutations_sync = 1`,
+		`ALTER TABLE group_props DELETE WHERE project_id = ? SETTINGS mutations_sync = 1`,
 	} {
 		if err := s.ch.Exec(ctx, q, id); err != nil {
 			return err

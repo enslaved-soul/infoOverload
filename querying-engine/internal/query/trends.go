@@ -129,9 +129,14 @@ func (s *TrendsSpec) normalize() error {
 
 func metricKey(i int) string { return string(rune('A' + i)) }
 
-func metricLabel(m Metric) string {
+// metricLabel names a metric; unit is the group type being counted ("" = people).
+func metricLabel(m Metric, unit string) string {
 	if m.Label != "" {
 		return m.Label
+	}
+	who, per := "users", "user"
+	if unit != "" {
+		who, per = Plural(strings.ReplaceAll(unit, "_", " ")), strings.ReplaceAll(unit, "_", " ")
 	}
 	ev := m.Event
 	if ev == "" {
@@ -139,9 +144,9 @@ func metricLabel(m Metric) string {
 	}
 	switch m.Measure {
 	case "unique_users":
-		return ev + " · unique users"
+		return ev + " · unique " + who
 	case "per_user":
-		return ev + " · per user"
+		return ev + " · per " + per
 	case "sessions":
 		return ev + " · sessions"
 	case "", "total":
@@ -277,7 +282,7 @@ func (q *Q) Trends(ctx context.Context, s TrendsSpec, from, to time.Time) (*Tren
 			groups, res.Truncated = groups[:maxSeries], true
 		}
 		for _, g := range groups {
-			sr := buildSeries(metricKey(i), metricLabel(m), g, d, all)
+			sr := buildSeries(metricKey(i), metricLabel(m, q.Unit), g, d, all)
 			if prev != nil {
 				attachPrev(&sr, prev[i], g, prevBuckets, len(all))
 			}

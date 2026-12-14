@@ -312,7 +312,7 @@ func (s *Store) EraseEvents(ctx context.Context, projectID string, sc DataScope)
 		return err
 	}
 	if sc.Everything() {
-		for _, t := range []string{"identities", "person_props"} {
+		for _, t := range []string{"identities", "person_props", "group_props"} {
 			if err := s.mutate(ctx, t, "project_id = ?", []any{projectID}); err != nil {
 				return err
 			}

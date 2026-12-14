@@ -3,6 +3,8 @@ import type {
   EventContext,
   EventPayload,
   FetchLike,
+  GroupParams,
+  Groups,
   IdentifyParams,
   InfoOverloadOptions,
   Logger,
@@ -17,6 +19,10 @@ export const VERSION = "0.1.0";
 export const MAX_BATCH_EVENTS = 500;
 export const MAX_BATCH_BYTES = 1 << 20;
 const MAX_EVENT_ID_LENGTH = 128;
+/** Group limits, as the ingestor applies them (ingestor/internal/event/event.go). */
+export const MAX_GROUPS = 5;
+const MAX_GROUP_KEY_BYTES = 200;
+const GROUP_TYPE = /^[a-z][a-z0-9_]{0,31}$/;
 
 const BASE_RETRY_MS = 1000;
 const MAX_RETRY_MS = 30_000;
@@ -116,7 +122,24 @@ export class InfoOverload {
       this.logger.warn("track: `event` must be a non-empty string; ignoring");
       return;
     }
-    this.build("track", params.event, params, params.properties);
+    const groups = this.cleanGroups("track", params.groups);
+    if (groups === null) return;
+    this.build("track", params.event, params, params.properties, groups);
+  }
+
+  /**
+   * Puts a person in a group (a company, team or workspace) and sets the group's properties (`traits`). Events only
+   * count toward a group when they carry it, so also pass `groups` to `track()` for that person's events.
+   */
+  group(params: GroupParams): void {
+    if (!this.accepting("group")) return;
+    if (!params || typeof params !== "object") {
+      this.logger.warn("group: expected an object like { userId, groupType, groupKey, traits }; ignoring");
+      return;
+    }
+    const groups = this.cleanGroups("group", { [String(params.groupType)]: params.groupKey as string });
+    if (groups === null || groups === undefined) return;
+    this.build("group", "$group", params, params.traits, groups);
   }
 
   /**
@@ -167,11 +190,39 @@ export class InfoOverload {
     return !this.closed;
   }
 
+  /** Validates groups; logs and returns null if any entry is invalid, so the event isn't sent with wrong groups. */
+  private cleanGroups(method: string, groups: unknown): Groups | undefined | null {
+    if (groups === undefined || groups === null) return undefined;
+    if (typeof groups !== "object" || Array.isArray(groups)) {
+      this.logger.warn(`${method}: groups must be an object like { company: "acme" }; ignoring the event`);
+      return null;
+    }
+    const out: Groups = {};
+    const entries = Object.entries(groups as Record<string, unknown>);
+    if (entries.length > MAX_GROUPS) {
+      this.logger.warn(`${method}: at most ${MAX_GROUPS} group types per event; ignoring the event`);
+      return null;
+    }
+    for (const [type, key] of entries) {
+      if (!GROUP_TYPE.test(type)) {
+        this.logger.warn(`${method}: group type "${type}" must be lowercase letters, digits and _ (at most 32); ignoring the event`);
+        return null;
+      }
+      if (typeof key !== "string" || key === "" || Buffer.byteLength(key, "utf8") > MAX_GROUP_KEY_BYTES) {
+        this.logger.warn(`${method}: the ${type} key must be a non-empty string of at most ${MAX_GROUP_KEY_BYTES} bytes; ignoring the event`);
+        return null;
+      }
+      out[type] = key;
+    }
+    return entries.length ? out : undefined;
+  }
+
   private build(
     type: EventPayload["event_type"],
     name: string,
     params: { userId?: unknown; anonymousId?: unknown; timestamp?: Timestamp; eventId?: unknown },
     props: unknown,
+    groups?: Groups,
   ): void {
     const userId = normalizeId(params.userId);
     const anonId = normalizeId(params.anonymousId);
@@ -213,6 +264,7 @@ export class InfoOverload {
       context: this.context,
       props: (props as Properties | null | undefined) ?? {},
     };
+    if (groups) payload.groups = groups;
     this.enqueue(payload);
   }
 

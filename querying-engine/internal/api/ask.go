@@ -545,6 +545,19 @@ func (a *askRun) projectContext(ctx context.Context) (string, error) {
 	if listed == 0 {
 		sb.WriteString("(none yet: this project has received no events in the last 30 days)\n")
 	}
+	if groups, err := query.GroupTypes(qctx, a.h.conn, a.project.ID); err == nil && len(groups) > 0 {
+		sb.WriteString("\nGroups (count_by values; group.<type>.<key> properties with example values):\n")
+		for _, g := range groups {
+			fmt.Fprintf(&sb, "- %s: %d in the last 30 days", g.Type, g.Groups)
+			for i, p := range g.Properties {
+				if i == 15 {
+					break
+				}
+				fmt.Fprintf(&sb, "; group.%s.%s (e.g. %s)", g.Type, p.Key, truncate(strings.Join(p.Samples, ", "), 60))
+			}
+			sb.WriteString("\n")
+		}
+	}
 	props, err := query.PersonProperties(qctx, a.h.conn, a.project.ID)
 	if err != nil {
 		return "", err
@@ -848,6 +861,7 @@ func savedFromTool(name string, input json.RawMessage) (map[string]any, string, 
 		VariantBy   string         `json:"variant_by"`
 		Conversion  string         `json:"conversion_event"`
 		Control     string         `json:"control"`
+		CountBy     string         `json:"count_by"`
 	}
 	if err := json.Unmarshal(input, &in); err != nil {
 		return nil, "", nil, fmt.Errorf("the input doesn't match this tool's schema (%v); send every field with the type the schema gives", err)
@@ -863,6 +877,12 @@ func savedFromTool(name string, input json.RawMessage) (map[string]any, string, 
 	}
 	in.Title = truncate(or(in.Title, strings.ReplaceAll(name, "_", " ")), 120)
 	r := map[string]any{"range": or(in.Range, "30d")}
+	if in.CountBy != "" {
+		if !query.ValidGroupType(in.CountBy) {
+			return nil, "", nil, fmt.Errorf("count_by %q isn't a group type", in.CountBy)
+		}
+		r["unit"] = in.CountBy
+	}
 	var events []string
 	switch name {
 	case "trends":

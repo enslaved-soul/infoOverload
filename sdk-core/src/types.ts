@@ -1,6 +1,6 @@
 export type Props = Record<string, unknown>;
 
-export type EventType = "track" | "page" | "screen" | "identify";
+export type EventType = "track" | "page" | "screen" | "identify" | "group";
 
 export interface EventContext {
   platform: string;
@@ -20,6 +20,8 @@ export interface EventPayload {
   session_id: string;
   context: EventContext;
   props: Props;
+  /** The accounts (teams, workspaces…) the event belongs to: group type → key. Omitted when none. */
+  groups?: Record<string, string>;
 }
 
 export interface Config {

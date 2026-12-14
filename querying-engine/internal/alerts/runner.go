@@ -2,6 +2,7 @@ package alerts
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"log"
 	"time"
@@ -21,6 +22,8 @@ type Runner struct {
 	Now      func() time.Time
 	// Enabled, when set, can switch checking off (the control panel); alerts stay saved and resume later.
 	Enabled func() bool
+	// Mail says email is configured (SMTP_*): alerts with email recipients queue a message for each.
+	Mail bool
 }
 
 const (
@@ -146,9 +149,39 @@ func (r *Runner) Notify(ctx context.Context, a meta.Alert, def Definition, kind 
 		ID: a.ID, Name: a.Name, Project: project, State: kind, Condition: def.Describe(),
 		Value: c.Value, Baseline: c.Baseline, Threshold: def.Threshold, From: c.Start, To: c.End, URL: r.AppURL,
 	}}
-	sctx, cancel := context.WithTimeout(ctx, 15*time.Second)
-	defer cancel()
-	return r.Notifier.Send(sctx, a.WebhookURL, m)
+	var errs []error
+	if a.WebhookURL != "" {
+		sctx, cancel := context.WithTimeout(ctx, 15*time.Second)
+		if err := r.Notifier.Send(sctx, a.WebhookURL, m); err != nil {
+			errs = append(errs, fmt.Errorf("webhook: %w", err))
+		}
+		cancel()
+	}
+	if len(a.Emails) > 0 {
+		if err := r.email(ctx, a, kind, project, text); err != nil {
+			errs = append(errs, fmt.Errorf("email: %w", err))
+		}
+	}
+	return errors.Join(errs...)
+}
+
+// email queues the alert's message for each recipient (sent by the mail loop, with retries).
+func (r *Runner) email(ctx context.Context, a meta.Alert, kind, project, text string) error {
+	if !r.Mail {
+		return errors.New("email isn't set up on this server (SMTP_HOST, SMTP_FROM)")
+	}
+	subject := map[string]string{"firing": "Alert: ", "resolved": "Resolved: "}[kind]
+	if subject == "" {
+		subject = "Test alert: "
+	}
+	subject += a.Name + " (" + project + ")"
+	body := text + "\n\nYou get this because you're a recipient of this alert in infoOverload. A project admin can change who gets it on the Alerts page."
+	for _, to := range a.Emails {
+		if err := r.Store.EnqueueEmail(ctx, "alert", to, subject, body, ""); err != nil {
+			return err
+		}
+	}
+	return nil
 }
 
 func capitalize(s string) string {

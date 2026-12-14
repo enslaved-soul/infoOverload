@@ -23,9 +23,10 @@ Instrument web, mobile and backend apps with an SDK, then answer the questions p
 | **Ask AI** | Questions in plain language, answered with charts by the model of your choice (Claude, OpenAI, Gemini, or a local model) using your own API key. Save charts and answers to dashboards, or ask it to: it offers dashboards, cohorts and chart notes for you to confirm. |
 | **Analysis** | Trends with formulas and rankings, funnels, funnel correlation ("what converters do differently"), retention, flows, active users, lifecycle, frequency, sessions and traffic sources, A/B tests |
 | **People** | Profiles with full event history, person properties from `identify()`, behavioural and property cohorts usable as a filter in every report |
-| **Sharing and alerting** | Dashboards, read-only share links, scheduled digests to Slack or any webhook, threshold and anomaly alerts, chart annotations, CSV export |
+| **Accounts (B2B)** | Put people in companies, teams or workspaces with `group()`. Any report can count companies instead of people ("weekly active companies", funnels and retention per company), and company properties work as filters and breakdowns. A company page lists its properties, people and top events. |
+| **Sharing and alerting** | Dashboards, read-only share links, scheduled digests and threshold or anomaly alerts by email, Slack or any webhook, chart annotations, CSV export |
 | **Data management** | Event descriptions, hiding and merging; historical import (JSON, Mixpanel export, CSV); per-project time zones, retention, ingestion pause and blocklists; bulk and per-person deletion |
-| **Operations** | Roles and per-project access, audit log, a control panel for health and live tuning, daily incremental backups to S3 |
+| **Operations** | Roles and per-project access, invites and password resets by email (through your own SMTP server), audit log, a control panel for health and live tuning, daily incremental backups to S3 |
 
 The [product guide](docs/guide.md) explains how each report computes its numbers.
 
@@ -54,12 +55,14 @@ To explore every report before sending your own data, build the demo project: `d
 
 | SDK | Install | |
 |---|---|---|
-| Browser | `npm i @infooverload/web` | Page views, sessions, UTM and referrer attribution. [Docs](sdk-web/README.md) |
+| Browser | `npm i @infooverload/web` | Page views, sessions, UTM and referrer attribution; optional autocapture of page changes, clicks and form submits. [Docs](sdk-web/README.md) |
 | React Native | `npm i @infooverload/react-native` | iOS and Android: screens, app lifecycle, deep links, offline queue. [Docs](sdk-react-native/README.md) |
+| iOS and macOS (Swift) | Swift Package, from [`sdk-ios/`](sdk-ios/) | iOS 14+ and macOS 12+, SwiftUI, UIKit and AppKit; app lifecycle, offline queue, no dependencies. [Docs](sdk-ios/README.md) |
+| Android (Kotlin) | Gradle module or AAR, from [`sdk-android/`](sdk-android/) | minSdk 21, Kotlin or Java; app lifecycle, offline queue, no dependencies besides the Kotlin standard library. [Docs](sdk-android/README.md) |
 | Node.js | `npm i @infooverload/node` | Server-side events with explicit user ids and timestamps; `flush()` for serverless. [Docs](sdk-node/README.md) |
 | Python | `pip install infooverload` | Standard library only, thread-safe background sender. [Docs](sdk-python/README.md) |
 
-The client SDKs batch events in memory (`track()` costs about a microsecond and never blocks). Offline, they persist events on the device and resend them with their original timestamps. Every event carries a unique id, so retries can't double count. Anything that can make an HTTP request can also send to `POST /v1/batch` directly.
+Every SDK has `group()` for account-level analytics (companies, teams, workspaces). The client SDKs batch events in memory (`track()` costs about a microsecond and never blocks). Offline, they persist events on the device and resend them with their original timestamps. Every event carries a unique id, so retries can't double count. Anything that can make an HTTP request can also send to `POST /v1/batch` directly.
 
 ## Self-hosting
 
@@ -115,7 +118,9 @@ CPU is the limit. Past capacity, the gateway slows and sheds requests with `429`
 
 ## Limits
 
-- **Sign-in.** No email delivery (invites and password resets are links an admin passes on), no SSO, and no two-factor authentication yet.
+- **Sign-in.** No SSO and no two-factor authentication yet. Email needs an SMTP server you provide; without one, invites and password resets are links an admin passes on.
+- **Groups.** Up to 5 group types per event. A report counts one group type at a time, and can't combine that with cohorts or person properties. An event belongs to the groups the SDK knew when it was sent; calling `group()` doesn't move earlier events.
+- **Native SDKs** aren't in a package registry yet: install the Swift package from a checkout of this repository, and the Android SDK as a local module or Maven-local build.
 - **Late events.** The SDKs can send events up to 30 days late; older history goes in through import (200 MB per file).
 - **Properties** are stored as JSON text in one column. Very property-heavy queries are slower than typed columns would be.
 - **Identity stitching** maps each anonymous id to the user it was most recently identified as; a shared device is attributed to whoever signed in last. Merging two user ids isn't supported.
@@ -134,7 +139,7 @@ cd querying-engine && go test ./...
 npm install && npm test                       # SDKs (npm workspaces)
 ```
 
-Integration tests run against the dev stack's ClickHouse and Postgres. They load hand-built users and check every metric against hand-computed values, and run alerts end to end against a local webhook:
+Integration tests run against the dev stack's ClickHouse, Postgres and Mailpit (sent mail shows at <http://localhost:8025>). They load hand-built users and check every metric against hand-computed values, and run alerts end to end against a local webhook:
 
 ```sh
 cd querying-engine

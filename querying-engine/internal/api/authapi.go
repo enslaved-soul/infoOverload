@@ -94,7 +94,7 @@ func (h *Handler) handleAuthConfig(w http.ResponseWriter, r *http.Request) {
 		}
 		setup = n == 0
 	}
-	writeJSON(w, map[string]any{"demo": h.demo() != "", "setup_required": setup})
+	writeJSON(w, map[string]any{"demo": h.demo() != "", "setup_required": setup, "email": h.mailOn()})
 }
 
 // handleSetup creates the first owner. It needs the setup code (ADMIN_PASSWORD from the server's settings), so

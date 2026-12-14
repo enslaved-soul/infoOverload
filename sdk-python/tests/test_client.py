@@ -142,6 +142,39 @@ class WireFormatTest(Base):
         self.assertEqual(t.events[0]["user_id"], "42")
 
 
+class GroupsTest(Base):
+    def test_group_and_track_with_groups(self):
+        client, t, _ = self.make()
+        client.group(user_id="u1", group_type="company", group_key="acme", traits={"name": "Acme Inc", "plan": "pro"})
+        client.track(user_id="u1", event="report_exported", groups={"company": "acme", "workspace": "ws_81"})
+        client.track(user_id="u1", event="no_groups")
+        self.assertTrue(client.flush(timeout=5))
+        g, tr, n = t.events
+        self.assertEqual(g["event_type"], "group")
+        self.assertEqual(g["event_name"], "$group")
+        self.assertEqual(g["groups"], {"company": "acme"})
+        self.assertEqual(g["props"], {"name": "Acme Inc", "plan": "pro"})
+        self.assertEqual(tr["groups"], {"company": "acme", "workspace": "ws_81"})
+        self.assertNotIn("groups", n)
+
+    def test_invalid_groups_drop_the_event(self):
+        client, t, _ = self.make()
+        with self.assertLogs("infooverload", level="WARNING") as logs:
+            client.group(user_id="u1", group_type="Company", group_key="acme")
+            client.group(user_id="u1", group_type="company", group_key="")
+            client.group(user_id="u1", group_type="company", group_key="\u00e9" * 101)  # 202 bytes
+            client.track(user_id="u1", event="e", groups={k: "1" for k in "abcdef"})
+            client.track(user_id="u1", event="e", groups={"company": 7})
+            client.track(user_id="u1", event="e", groups=["company"])
+            client.group(group_type="company", group_key="acme")  # no person
+        self.assertTrue(client.flush(timeout=5))
+        self.assertEqual(t.calls, [])
+        self.assertEqual(len(logs.records), 7)
+        client.group(user_id="u1", group_type="company", group_key="\u00e9" * 100)  # exactly 200 bytes
+        self.assertTrue(client.flush(timeout=5))
+        self.assertEqual(len(t.events), 1)
+
+
 class TimestampTest(Base):
     def test_datetime_iso_string_and_epoch(self):
         client, t, _ = self.make()

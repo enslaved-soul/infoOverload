@@ -1,9 +1,18 @@
 import { BaseClient, type Config, type Props, type Storage, type Transport } from "@infooverload/core";
 import { firstTouch, landingTouch, parseStored } from "./attribution";
+import { startAutocapture, type AutocaptureOptions } from "./autocapture";
 import { browserConnectivity } from "./connectivity";
 import { browserContext, pageProps } from "./context";
 import { browserStorage } from "./storage";
 import { KEEPALIVE_LIMIT_BYTES, sendBeacon } from "./transport";
+
+export interface WebConfig extends Config {
+  /**
+   * Records page views, clicks and form submits without tracking code (see AutocaptureOptions). Off by default.
+   * Never reads what people type; mark private areas with data-io-ignore.
+   */
+  autocapture?: AutocaptureOptions;
+}
 
 export interface ClientDeps {
   storage?: Storage;
@@ -15,11 +24,12 @@ const FIRST_TOUCH_KEY = "infooverload:first_touch"; // initial_* props, set once
 
 export class Client extends BaseClient {
   private detachLifecycle: () => void = () => {};
+  private stopAutocapture: () => void = () => {};
   private attribution: boolean | undefined;
   private touch: { session: string; props: Props } | null = null;
   private first: Props | null = null;
 
-  constructor(config: Config, deps: ClientDeps = {}) {
+  constructor(config: WebConfig, deps: ClientDeps = {}) {
     super(config, {
       storage: deps.storage ?? browserStorage(),
       transport: deps.transport,
@@ -30,6 +40,7 @@ export class Client extends BaseClient {
     });
     this.attribution = config.attribution !== false;
     this.attachLifecycle();
+    if (config.autocapture) this.stopAutocapture = startAutocapture(this, config.autocapture);
   }
 
   /** Where this session came from (and the device's first visit), added to each of its events. */
@@ -60,6 +71,7 @@ export class Client extends BaseClient {
   }
 
   override shutdown(): void {
+    this.stopAutocapture();
     this.detachLifecycle();
     super.shutdown();
   }

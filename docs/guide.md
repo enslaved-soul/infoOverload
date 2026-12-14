@@ -6,6 +6,7 @@ What each part of infoOverload does and how it computes its numbers. For the HTT
 - [Reports](#reports)
 - [Ask AI](#ask-ai)
 - [People and cohorts](#people-and-cohorts)
+- [Companies and other groups](#companies-and-other-groups)
 - [Dashboards, sharing and alerts](#dashboards-sharing-and-alerts)
 - [Managing data](#managing-data)
 - [Accounts, roles and security](#accounts-roles-and-security)
@@ -26,9 +27,18 @@ What each part of infoOverload does and how it computes its numbers. For the HTT
 
 **Person properties.** `identify(userId, traits)` and `setUserProperties(props)` describe a person with keys you choose (`{ plan: "pro", company: "Acme", seats: 12 }`); `null` clears a key. The latest value of each key is kept per person, and every report can filter or break down by it as `user.<key>`. Nothing is predefined: the dashboard lists whatever keys your app has sent.
 
+**Groups.** `group(type, key, traits)` puts the current user in an account such as a company, team or workspace (`group("company", "acme", { name: "Acme Inc", plan: "enterprise" })`). Every later event from that device carries the user's groups in a `groups` field, so reports can count companies instead of people. See [Companies and other groups](#companies-and-other-groups).
+
 **Time zones.** Each project has one (Settings → Project settings; UTC by default). Days, weeks and hours in every report, alert, digest and date picker start at that zone's midnight, whatever the viewer's own time zone. Half-hour offsets and daylight-saving changes are handled.
 
-**Traffic sources.** The web SDK adds the landing page's `utm_source`, `utm_medium`, `utm_campaign`, `utm_term` and `utm_content` tags, and its `referring_domain`, to every event in that session. It also adds `initial_utm_*` and `initial_referring_domain` (the device's first visit ever) to every event. `init({ attribution: false })` turns this off. The React Native SDK does the same from deep links; see [its docs](../sdk-react-native/README.md#deep-links-and-traffic-sources).
+**Traffic sources.** The web SDK adds the landing page's `utm_source`, `utm_medium`, `utm_campaign`, `utm_term` and `utm_content` tags, and its `referring_domain`, to every event in that session. It also adds `initial_utm_*` and `initial_referring_domain` (the device's first visit ever) to every event. `init({ attribution: false })` turns this off. The React Native, iOS and Android SDKs does the same from deep links; see [its docs](../sdk-react-native/README.md#deep-links-and-traffic-sources).
+
+**Autocapture** (web SDK, off by default). `init({ autocapture: true })` records events without calling `track()`:
+- `page_view` on load and on every client-side route change (History API and hash changes), for single-page apps;
+- `element_clicked` on links, buttons and anything marked `data-io-event`, with the element's text, tag and id, the link target and the page path;
+- `form_submitted` with the form's id, name and action.
+
+It never records what people type: field values aren't read, password fields are skipped, and query strings and fragments are dropped from links. Mark an element (or a whole region) `data-io-ignore` to leave it out. Name the event yourself with `data-io-event="add_to_cart"` and add properties with `data-io-prop-plan="pro"`. Each kind can be switched off on its own: `autocapture: { clicks: false }`. Details are in [the web SDK docs](../sdk-web/README.md#autocapture).
 
 ## Reports
 
@@ -107,6 +117,20 @@ Turn off **Share report numbers with the model** and it only chooses and runs re
 
 **Cohorts** are groups defined by behaviour or properties, such as "bought twice in 60 days", "active this month but not this week", "on the pro plan", or "dropped off at checkout". They're evaluated at query time, so membership is always current, and every report can filter by them. You can save a cohort straight from a funnel's drop-off list.
 
+## Companies and other groups
+
+For B2B products the question is often about accounts, not people: how many companies are active this week, which ones stopped using a feature, whether an enterprise customer's team is still onboarding. Groups answer those.
+
+**Sending.** After sign-in, call `group("company", companyId, traits)` in any SDK (the type is your choice: `company`, `team`, `workspace`...). The SDK remembers it, and every later event carries `groups: { company: "acme" }`. A user can be in one group of each type, up to 5 types; calling `group` again with a new key replaces the old one, `removeGroup(type)` takes them out, and `reset()` on logout clears all groups. Traits (`name`, `plan`, `seats`...) work like person properties: the latest value of each key is kept per group, and `null` clears one. Types are lowercase letters, digits and `_`; keys are up to 200 bytes. Server-side SDKs and `POST /v1/batch` can send `groups` on any event directly.
+
+**Counting groups.** In Insights, **Count → Companies** (shown once a group type has data) makes the report count companies instead of people. Unique users become unique companies, "per user" becomes per company, a funnel is complete when anyone in the company did each step in order, retention follows companies, and active users becomes daily, weekly and monthly active companies. Lifecycle, frequency and A/B tests count companies the same way. Events without a company don't count. Saved reports and dashboards keep this setting, and Ask AI can use it too ("weekly active companies by plan").
+
+**Group properties** appear in every filter and breakdown as `group.company` (the key itself) and `group.company.<trait>` (for example `group.company.plan`). They work whether the report counts people or companies. One report can use the traits of one group type.
+
+**Companies page.** The page is named after the first group type (**Companies**, **Workspaces**). It lists every group with its name, people, events and last activity, searchable, and each group opens a profile: its properties, top events, and the people in it with links to their profiles. **Explore in Insights** opens a report filtered to that group.
+
+A report that counts companies can't also use cohorts, person properties (`user.*`) or a single person's filter, because those describe people. Events belong to the groups the SDK knew when they were sent: calling `group()` doesn't move a user's earlier events into the company.
+
 ## Dashboards, sharing and alerts
 
 **Dashboards.** Save any report from Insights (or a chart or answer from Ask AI) to a board. Answers become text cards.
@@ -115,9 +139,11 @@ Turn off **Share report numbers with the model** and it only chooses and runs re
 
 **Share links** (Dashboards → **Share**, editors). A read-only link shows one dashboard to anyone who has it, without signing in. Viewers can change the time range but can only run that dashboard's saved cards: the server runs each card by its id, so the link can't be turned into other queries. Only a SHA-256 hash of the token is stored. The link works until it's revoked and records when it was last opened.
 
-**Digests** (project admins). These post each card's headline number, with the change against the previous period, to Slack or any webhook, daily or weekly at an hour in the project's time zone.
+**Digests** (project admins). These send each card's headline number, with the change against the previous period, by email, to Slack or to any webhook, daily or weekly at an hour in the project's time zone.
 
-**Alerts** (project admins). An alert watches an event's count, or its distinct people, each hour or day. It fires when the value crosses a threshold, or moves by a percentage against the usual value. The usual value is the same hour on each of the previous 7 days, or the previous 7 days' average. Each window is checked once it closes (plus 5 minutes for late events). The webhook is called when the alert starts firing and when it resolves, not on every check.
+**Alerts** (project admins). An alert watches an event's count, or its distinct people, each hour or day. It fires when the value crosses a threshold, or moves by a percentage against the usual value. The usual value is the same hour on each of the previous 7 days, or the previous 7 days' average. Each window is checked once it closes (plus 5 minutes for late events). The alert notifies when it starts firing and when it resolves, not on every check.
+
+**Where alerts and digests go.** A webhook, a list of email addresses, or both. Emails go only to people with an enabled account on this installation (at most 10 per alert or digest), so an alert can't be pointed at an outside address. Email needs an SMTP server; see [Self-hosting](self-hosting.md#email).
 
 Slack incoming webhooks work as they are (as do Mattermost and Google Chat); anything else receives the same JSON with an `alert` object. **Send test** posts one now, and each alert keeps its last 100 messages.
 
@@ -156,7 +182,7 @@ It runs in the background, one at a time per project, and resumes if the service
 
 ## Accounts, roles and security
 
-People sign in with an email and password. The first account (the owner) is created in the dashboard with the setup code `ADMIN_PASSWORD`, or at start with `ADMIN_EMAIL`. After that, owners and admins invite people from **Team**. An invite is a one-time link (valid 7 days) that the inviter passes on, and the invited person chooses their own password. Nothing is sent by email.
+People sign in with an email and password. The first account (the owner) is created in the dashboard with the setup code `ADMIN_PASSWORD`, or at start with `ADMIN_EMAIL`. After that, owners and admins invite people from **Team**. An invite is a one-time link (valid 7 days), and the invited person chooses their own password. With [email set up](self-hosting.md#email), the link is emailed to them; otherwise the inviter copies it and passes it on (the link is always shown, so it can be resent by hand).
 
 | Role | Can |
 |---|---|
@@ -173,7 +199,7 @@ Security:
 - **Sessions** are random tokens in `HttpOnly`, `SameSite=Lax` cookies (`Secure` over HTTPS). Only their SHA-256 hash is stored, so the database holds nothing usable.
 - **Ending sessions:** sessions last 14 days. Sign-out, **Sign out everywhere**, a password change or reset, or an admin disabling the account ends them immediately.
 - **CSRF:** every state-changing request from the dashboard must carry `X-Requested-With`.
-- **Password resets** are one-time links (valid 24 hours) created by an admin. Using one signs out the person's other sessions.
+- **Password resets** are one-time links (valid 24 hours). An admin can create one from **Team**, and with email set up people can ask for one themselves with **Forgot your password?** on the sign-in page. That form answers the same way, in the same time, whether or not the address has an account, sends at most 3 links per account per hour, and shares the sign-in rate limit. Using a link signs out the person's other sessions.
 - **Activity log:** **Team** shows sign-ins and failed attempts, invites, role and access changes, key and project changes, and data deletions.
 - **Public demo:** a separate signed, read-only pass for one project. Every write and admin endpoint refuses it.
 
@@ -184,6 +210,7 @@ For owners and admins, one page shows how the installation is doing:
 - disk free (on every ClickHouse replica in a cluster);
 - ClickHouse, replica and Postgres health;
 - backup status;
+- email: the SMTP server, messages sent and waiting, and failures, with **Send me a test email**;
 - table sizes and usage per project;
 - alerts, digests, share links and deletions, including failing ones;
 - the day's report latency (median, p95, and the 10 slowest queries with their SQL).

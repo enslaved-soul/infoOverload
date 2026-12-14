@@ -154,6 +154,12 @@ func PropertyValues(ctx context.Context, conn driver.Conn, projectID, event, fie
 		}
 		return personPropertyValues(ctx, conn, projectID, key)
 	}
+	if typ, key, ok := groupField(field); ok && key != "" {
+		if !ValidGroupType(typ) || !propKeyRe.MatchString(key) {
+			return nil, invalid("unknown field %q", field)
+		}
+		return groupPropertyValues(ctx, conn, projectID, typ, key)
+	}
 	expr, exprArgs, err := stringExpr(field)
 	if err != nil {
 		return nil, err

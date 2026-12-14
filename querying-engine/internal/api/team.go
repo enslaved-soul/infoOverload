@@ -99,9 +99,11 @@ func (h *Handler) handleCreateInvite(w http.ResponseWriter, r *http.Request, p *
 		h.adminFail(w, err)
 		return
 	}
-	h.audit(ctx, p, "invite.created", email, map[string]any{"role": b.Role, "projects": b.Projects})
-	// The token is shown once, to whoever created it, to pass on; only its hash is stored.
-	writeJSON(w, map[string]any{"invite": inv, "token": token})
+	emailed := h.emailInvite(ctx, "invite", email, p.user.Name, token, inv.ExpiresAt)
+	h.audit(ctx, p, "invite.created", email, map[string]any{"role": b.Role, "projects": b.Projects, "emailed": emailed})
+	// The token is shown once, to whoever created it, to pass on (and emailed when email is set up); only its
+	// hash is stored.
+	writeJSON(w, map[string]any{"invite": inv, "token": token, "emailed": emailed})
 }
 
 func (h *Handler) handleDeleteInvite(w http.ResponseWriter, r *http.Request, p *principal) {
@@ -303,8 +305,9 @@ func (h *Handler) handleResetLink(w http.ResponseWriter, r *http.Request, p *pri
 		h.adminFail(w, err)
 		return
 	}
-	h.audit(ctx, p, "password.reset_link", u.Email, nil)
-	writeJSON(w, map[string]any{"token": token, "expires_at": inv.ExpiresAt})
+	emailed := h.emailInvite(ctx, "reset", u.Email, "", token, inv.ExpiresAt)
+	h.audit(ctx, p, "password.reset_link", u.Email, map[string]any{"emailed": emailed})
+	writeJSON(w, map[string]any{"token": token, "expires_at": inv.ExpiresAt, "emailed": emailed})
 }
 
 func (h *Handler) handleAudit(w http.ResponseWriter, r *http.Request, _ *principal) {

@@ -4,7 +4,7 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>infoOverload</title>
-<meta name="description" content="Open-source, self-hosted product analytics: trends, funnels, retention, cohorts and A/B tests over raw events in ClickHouse, with web, React Native, Node and Python SDKs. Runs on one server or a replicated cluster.">
+<meta name="description" content="Open-source, self-hosted product analytics: trends, funnels, retention, cohorts and A/B tests over raw events in ClickHouse, with web, React Native, iOS, Android, Node and Python SDKs. Runs on one server or a replicated cluster.">
 <meta property="og:title" content="infoOverload">
 <meta property="og:description" content="Open-source product analytics on infrastructure you own. Live demo, no sign-up.">
 <meta property="og:url" content="https://infooverload.in/">
@@ -235,7 +235,8 @@ footer .grow { flex: 1; }
           <div><dt>Sessions and sources</dt><dd><b>Where do visits come from?</b> Session length, bounce rate, entry and exit pages, and UTM and referrer attribution for each visit and the first visit ever.</dd></div>
           <div><dt>A/B tests</dt><dd><b>Did the variant win?</b> Conversion per variant with 95% Wilson intervals, lift against the control, and a two-proportion z-test.</dd></div>
           <div><dt>People and cohorts</dt><dd><b>Who exactly?</b> Profiles with full event history, and cohorts like “bought twice in 60 days” or “dropped off at checkout”, usable as a filter in every report.</dd></div>
-          <div><dt>Alerts and digests</dt><dd><b>Tell me when it moves.</b> Threshold alerts, and anomaly alerts against the usual value for that hour or day, plus scheduled dashboard digests, to Slack or any webhook.</dd></div>
+          <div><dt>Companies and accounts</dt><dd><b>Which customers are engaged?</b> Put people in companies, teams or workspaces with <code>group()</code>, then count companies instead of people in any report: weekly active companies, funnels and retention per account, breakdowns by company plan.</dd></div>
+          <div><dt>Alerts and digests</dt><dd><b>Tell me when it moves.</b> Threshold alerts, and anomaly alerts against the usual value for that hour or day, plus scheduled dashboard digests, by email, to Slack or to any webhook.</dd></div>
           <div><dt>Dashboards and sharing</dt><dd><b>Share it with the team.</b> Boards of saved reports, chart annotations, and read-only links that can run only that board's cards.</dd></div>
         </dl>
       </div>
@@ -329,7 +330,7 @@ footer .grow { flex: 1; }
     </section>
 
     <section id="sdk" class="split">
-      <header><div class="sticky"><span class="label">SDKs</span><h2>Instrument any app</h2><p>Browser, React Native (iOS and Android), Node.js and Python, or plain HTTP.</p></div></header>
+      <header><div class="sticky"><span class="label">SDKs</span><h2>Instrument any app</h2><p>Browser, React Native, native iOS (Swift) and Android (Kotlin), Node.js and Python, or plain HTTP.</p></div></header>
       <div class="prose">
 <pre><code><span class="k">import</span> { init, track, identify } <span class="k">from</span> <span class="s">"@infooverload/web"</span>;
 
@@ -337,8 +338,8 @@ init({ writeKey: <span class="s">"wk_..."</span>, endpoint: <span class="s">"htt
 
 track(<span class="s">"checkout_started"</span>, { items: <span class="n">3</span>, value: <span class="n">49.9</span> });
 identify(<span class="s">"user-42"</span>, { plan: <span class="s">"pro"</span> });  <span class="c">// earlier anonymous events now belong to user-42</span></code></pre>
-        <p><code>track()</code> appends to an in-memory queue: about a microsecond, never blocking. Every event carries a unique id, so retries after a network failure can't double count. Server SDKs take explicit user ids and timestamps for backfills, and <code>flush()</code> for serverless functions.</p>
-        <p><a href="https://www.npmjs.com/package/@infooverload/web">@infooverload/web</a> · <a href="https://www.npmjs.com/package/@infooverload/react-native">@infooverload/react-native</a> · <a href="https://github.com/enslaved-soul/infoOverload/tree/main/sdk-node">@infooverload/node</a> · <a href="https://github.com/enslaved-soul/infoOverload/tree/main/sdk-python">infooverload (Python)</a></p>
+        <p><code>track()</code> appends to an in-memory queue: about a microsecond, never blocking. Every event carries a unique id, so retries after a network failure can't double count. The browser SDK can record page changes, clicks and form submits on its own (autocapture, off by default), without ever reading what people type. Server SDKs take explicit user ids and timestamps for backfills, and <code>flush()</code> for serverless functions.</p>
+        <p><a href="https://www.npmjs.com/package/@infooverload/web">@infooverload/web</a> · <a href="https://www.npmjs.com/package/@infooverload/react-native">@infooverload/react-native</a> · <a href="https://github.com/enslaved-soul/infoOverload/tree/main/sdk-node">@infooverload/node</a> · <a href="https://github.com/enslaved-soul/infoOverload/tree/main/sdk-python">infooverload (Python)</a> · <a href="https://github.com/enslaved-soul/infoOverload/tree/main/sdk-ios">iOS (Swift)</a> · <a href="https://github.com/enslaved-soul/infoOverload/tree/main/sdk-android">Android (Kotlin)</a></p>
       </div>
     </section>
 

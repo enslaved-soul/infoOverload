@@ -1,5 +1,6 @@
 import {
   PROPERTY_MEASURES, type Alert, type AlertDefinition, type Annotation, type SystemInfo, type Tuning, type ImportReport, type Digest, type DigestInput, type Share, type SharedDashboard, type CorrelationResult, type AlertEvent, type DataDeletion, type DataScope, type DeletionPreview, type Definition, type ApiKey, type AuditEntry, type InstanceRole, type Invite, type Membership, type ProjectRole, type User, type Cohort, type CohortDef, type CohortPreview, type Dashboard, type DashboardItem, type EventInfo,
+  type GroupProfile, type GroupsResult, type GroupType,
   type AIConnection, type AIConnectionInput, type AIStatus, type AskEvent, type AskTurn,
   type EventSchema, type Filter, type PeopleQuery, type PeopleResult, type Person, type PersonEvent, type PersonProperty, type Project, type ProjectSettings, type Report,
 } from "./types";
@@ -82,8 +83,23 @@ async function ask(project: string, body: { question: string; connection_id?: st
   }
 }
 
+export interface AlertInput {
+  name: string; definition: AlertDefinition; webhook_url: string; enabled: boolean;
+  /** Recipients (accounts of this installation); omit to keep the current ones. */
+  emails?: string[]; remove_webhook?: boolean;
+}
+
+// Whether this server sends email (SMTP set up): asked once per page load.
+let emailOn: Promise<boolean> | null = null;
+export const emailEnabled = () => (emailOn ??= call<{ email?: boolean }>("GET", "/v1/auth/config").then((c) => !!c.email).catch(() => false));
+
+/** "a@x.com, b@y.com" → ["a@x.com", "b@y.com"]. */
+export const splitEmails = (s: string) => s.split(/[\s,;]+/).map((x) => x.trim()).filter(Boolean);
+
 export const api = {
-  authConfig: () => call<{ demo: boolean; setup_required: boolean }>("GET", "/v1/auth/config"),
+  authConfig: () => call<{ demo: boolean; setup_required: boolean; email?: boolean }>("GET", "/v1/auth/config"),
+  forgotPassword: (email: string) => call<void>("POST", "/v1/auth/forgot", { email }),
+  testEmail: () => call<{ ok: boolean; to?: string; error?: string }>("POST", "/v1/admin/system/test-email"),
   me: () => call<Me>("GET", "/v1/auth/me"),
   login: (email: string, password: string) => call<{ user: User }>("POST", "/v1/auth/login", { email, password }),
   setup: (setup_code: string, email: string, name: string, password: string) => call<{ user: User }>("POST", "/v1/auth/setup", { setup_code, email, name, password }),
@@ -95,12 +111,12 @@ export const api = {
   acceptLink: (token: string, name: string, password: string) => call<{ user: User }>("POST", `/v1/auth/links/${encodeURIComponent(token)}`, { name, password }),
 
   users: () => call<{ users: User[]; invites: Invite[] }>("GET", "/v1/admin/users"),
-  invite: (email: string, role: InstanceRole, projects: Membership[]) => call<{ invite: Invite; token: string }>("POST", "/v1/admin/invites", { email, role, projects }),
+  invite: (email: string, role: InstanceRole, projects: Membership[]) => call<{ invite: Invite; token: string; emailed?: boolean }>("POST", "/v1/admin/invites", { email, role, projects }),
   deleteInvite: (id: string) => call<void>("DELETE", `/v1/admin/invites/${id}`),
   updateUser: (id: string, patch: { role?: InstanceRole; disabled?: boolean; name?: string; can_delete_data?: boolean; can_manage_ai?: boolean }) => call<User>("PATCH", `/v1/admin/users/${id}`, patch),
   deleteUser: (id: string) => call<void>("DELETE", `/v1/admin/users/${id}`),
   setMembership: (userId: string, projectId: string, role: ProjectRole | "") => call<void>("PUT", `/v1/admin/users/${userId}/projects/${projectId}`, { role }),
-  resetLink: (id: string) => call<{ token: string; expires_at: string }>("POST", `/v1/admin/users/${id}/reset`),
+  resetLink: (id: string) => call<{ token: string; expires_at: string; emailed?: boolean }>("POST", `/v1/admin/users/${id}/reset`),
   audit: (limit = 100) => call<{ entries: AuditEntry[] }>("GET", `/v1/admin/audit?limit=${limit}`).then((r) => r.entries),
   renameProject: (id: string, name: string) => call<void>("PATCH", `/v1/admin/projects/${id}`, { name }),
   updateProject: (id: string, patch: ProjectSettings) => call<void>("PATCH", `/v1/admin/projects/${id}`, patch),
@@ -138,6 +154,11 @@ export const api = {
   previewCohort: (project: string, def: { definition?: CohortDef; cohort_id?: string }) =>
     call<CohortPreview>("POST", "/v1/cohorts/preview", def, project),
 
+  groupTypes: (project: string) => call<{ types: GroupType[] }>("GET", "/v1/meta/groups", undefined, project).then((r) => r.types),
+  groups: (project: string, b: { type: string; search?: string; filters?: Filter[]; limit?: number; offset?: number; from: string; to: string }) =>
+    call<GroupsResult>("POST", "/v1/groups", b, project),
+  groupProfile: (project: string, type: string, key: string) =>
+    call<GroupProfile>("GET", `/v1/groups/${encodeURIComponent(type)}/${encodeURIComponent(key)}`, undefined, project),
   personProperties: (project: string) =>
     call<{ properties: PersonProperty[] }>("GET", "/v1/meta/person-properties", undefined, project).then((r) => r.properties),
   people: (project: string, q: PeopleQuery, search: string, offset = 0, limit = 50) => {
@@ -191,9 +212,9 @@ export const api = {
   deleteData: (project: string, scope: DataScope, confirm: string) =>
     call<DataDeletion>("POST", `/v1/admin/projects/${project}/deletions`, { ...scope, confirm }),
   alerts: (project: string) => call<{ alerts: Alert[] }>("GET", `/v1/admin/projects/${project}/alerts`).then((r) => r.alerts),
-  createAlert: (project: string, a: { name: string; definition: AlertDefinition; webhook_url: string; enabled: boolean }) =>
+  createAlert: (project: string, a: AlertInput) =>
     call<Alert>("POST", `/v1/admin/projects/${project}/alerts`, a),
-  updateAlert: (id: string, a: { name: string; definition: AlertDefinition; webhook_url: string; enabled: boolean }) =>
+  updateAlert: (id: string, a: AlertInput) =>
     call<Alert>("PUT", `/v1/admin/alerts/${id}`, a),
   deleteAlert: (id: string) => call<void>("DELETE", `/v1/admin/alerts/${id}`),
   testAlert: (id: string) =>
@@ -205,6 +226,10 @@ export const api = {
 export const resolveRange = (r: Report["range"], now = new Date()) => resolveISO(r, now);
 
 export function toQueryBody(r: Report) {
+  return { ...queryBody(r), ...(r.unit ? { unit: r.unit } : {}) };
+}
+
+function queryBody(r: Report) {
   const { from, to } = resolveRange(r.range);
   switch (r.type) {
     case "trends": {

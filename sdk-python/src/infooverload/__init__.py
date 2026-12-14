@@ -3,6 +3,7 @@
 from .client import (
     MAX_BATCH_BYTES,
     MAX_BATCH_EVENTS,
+    MAX_GROUPS,
     Client,
     Response,
     Timestamp,
@@ -19,5 +20,6 @@ __all__ = [
     "urllib_transport",
     "MAX_BATCH_BYTES",
     "MAX_BATCH_EVENTS",
+    "MAX_GROUPS",
     "__version__",
 ]

@@ -49,7 +49,8 @@ function PasswordField({ id, label, value, onChange, autoComplete = "new-passwor
 
 /** Sign-in page: email and password, the public demo, or (on a fresh install) creating the owner account. */
 export function Login({ onSignedIn }: { onSignedIn: () => void }) {
-  const [cfg, setCfg] = useState<{ demo: boolean; setup_required: boolean } | null>(null);
+  const [cfg, setCfg] = useState<{ demo: boolean; setup_required: boolean; email?: boolean } | null>(null);
+  const [forgot, setForgot] = useState(false);
   const [email, setEmail] = useState("");
   const [pw, setPw] = useState("");
   const [showForm, setShowForm] = useState(false);
@@ -63,6 +64,7 @@ export function Login({ onSignedIn }: { onSignedIn: () => void }) {
   // A fresh install goes straight to creating the owner, unless the public demo is on: then visitors still get the
   // demo button, and whoever runs the server opens setup from the link below it.
   if (cfg?.setup_required && (setup || !cfg.demo)) return <Setup onDone={onSignedIn} onBack={cfg.demo ? () => setSetup(false) : undefined} />;
+  if (forgot) return <Forgot initialEmail={email} onBack={() => setForgot(false)} />;
   return (
     <Shell foot={cfg?.demo && <p className="login-foot"><a href="https://infooverload.in/">What is infoOverload?</a> · <a href="https://github.com/enslaved-soul/infoOverload">Source on GitHub</a></p>}>
       <p className="small muted" style={{ margin: "0 0 16px" }}>Self-hosted product analytics: event trends, funnels and retention.</p>
@@ -88,9 +90,34 @@ export function Login({ onSignedIn }: { onSignedIn: () => void }) {
           <PasswordField id="pw" label="Password" value={pw} onChange={setPw} autoComplete="current-password" hint={false} />
           <button className="btn primary" style={{ width: "100%" }} disabled={signIn.busy || !email || !pw}>Sign in</button>
           {signIn.err && <p className="error small" style={{ marginTop: 12 }}>{signIn.err}</p>}
-          <p className="muted small" style={{ margin: "12px 0 0" }}>Forgot your password? Ask an admin of this workspace for a reset link.</p>
+          {cfg?.email
+            ? <button type="button" className="btn ghost small" style={{ marginTop: 10 }} onClick={() => setForgot(true)}>Forgot your password?</button>
+            : <p className="muted small" style={{ margin: "12px 0 0" }}>Forgot your password? Ask an admin of this workspace for a reset link.</p>}
         </form>
       )}
+    </Shell>
+  );
+}
+
+/** "Forgot password?": emails a reset link. The answer is the same whether or not the address has an account. */
+function Forgot({ initialEmail, onBack }: { initialEmail: string; onBack: () => void }) {
+  const [email, setEmail] = useState(initialEmail);
+  const [sent, setSent] = useState(false);
+  const s = useSubmit(async () => { await api.forgotPassword(email.trim()); setSent(true); });
+  return (
+    <Shell>
+      <h2 style={{ margin: "4px 0 6px" }}>Reset your password</h2>
+      {sent ? (
+        <p className="small">If <b>{email.trim()}</b> has an account here, we've emailed it a link to choose a new password. The link works once, for 24 hours. Check your spam folder if it doesn't arrive in a few minutes.</p>
+      ) : (
+        <form onSubmit={s.submit}>
+          <p className="small muted" style={{ marginTop: 0 }}>Enter the email address you sign in with and we'll send you a link.</p>
+          <div className="field"><label htmlFor="fp-email">Email</label><input id="fp-email" type="email" value={email} onChange={(e) => setEmail(e.target.value)} autoComplete="username" autoFocus required /></div>
+          <button className="btn primary" style={{ width: "100%" }} disabled={s.busy || !email.trim()}>Email me a link</button>
+          {s.err && <p className="error small" style={{ marginTop: 12 }}>{s.err}</p>}
+        </form>
+      )}
+      <button type="button" className="btn ghost small" style={{ marginTop: 12 }} onClick={onBack}>← Back to sign in</button>
     </Shell>
   );
 }

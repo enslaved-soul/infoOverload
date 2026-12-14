@@ -51,6 +51,20 @@ Pass `anonymousId` as well (e.g. the id the web SDK gave the visitor before sign
 analytics.identify({ userId: "user-42", anonymousId: req.body.anonymousId, traits: { plan: "free" } });
 ```
 
+## Groups
+
+For B2B products: tell infoOverload which company (or team, workspace...) a person belongs to, and the dashboard can count companies instead of people and break down by company properties.
+
+```ts
+// Set the company's properties (and record that user-42 is in it). `null` clears a property.
+analytics.group({ userId: "user-42", groupType: "company", groupKey: "acme", traits: { name: "Acme Inc", plan: "enterprise", seats: 40 } });
+
+// Events count toward a company when they carry it. Server-side there's no device to remember it, so pass it:
+analytics.track({ userId: "user-42", event: "invoice_paid", groups: { company: "acme" }, properties: { amount: 990 } });
+```
+
+Group types are lowercase letters, digits and `_` (`company`, `team_space`), up to 5 per event; keys are up to 200 bytes. An event with an invalid group is logged and ignored, so it never lands in the wrong group. If your browser or mobile app already calls `group()`, its events carry the group on their own; the server can still set the company's traits.
+
 ## Timestamps and backfills
 
 `timestamp` defaults to now. Pass a `Date`, an ISO 8601 string with a timezone (`"2026-11-20T10:00:00Z"`) or epoch milliseconds to keep an event's real time, for delayed jobs or backfills:

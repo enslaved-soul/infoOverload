@@ -41,10 +41,14 @@ export interface CorrelationRow {
 export interface CorrelationResult { from: number; to: number; reached: number; converted: number; events: CorrelationRow[]; properties: CorrelationRow[] }
 export interface Share { id: string; dashboard_id: string; project_id: string; created_at: string; last_viewed_at: string | null }
 export interface Digest {
-  id: string; dashboard_id: string; project_id: string; webhook: string; frequency: "daily" | "weekly"; hour: number; weekday: number;
+  id: string; dashboard_id: string; project_id: string; webhook: string; emails: string[]; frequency: "daily" | "weekly"; hour: number; weekday: number;
   enabled: boolean; next_run_at: string; last_run_at: string | null; last_error: string; created_at: string;
 }
-export interface DigestInput { webhook_url: string; frequency: "daily" | "weekly"; hour: number; weekday: number; enabled: boolean }
+export interface DigestInput {
+  webhook_url: string; frequency: "daily" | "weekly"; hour: number; weekday: number; enabled: boolean;
+  /** Recipients (accounts of this installation); omit to keep the current ones. */
+  emails?: string[]; remove_webhook?: boolean;
+}
 export interface SharedDashboard { name: string; items: DashboardItem[]; annotations: Annotation[]; project: { name: string; timezone: string } }
 export interface ImportReport {
   format: "json" | "csv"; dry_run: boolean; read: number; imported: number; duplicates: number; blocked: number; invalid: number;
@@ -67,6 +71,7 @@ export interface SystemInfo {
   queries: Section<{ count: number; failed: number; p50_ms: number; p95_ms: number; slowest: { at: string; duration_ms: number; read_rows: number; memory: number; query: string; error: string }[] }>;
   jobs: Section<{ users: number; active_sessions: number; alerts: number; alerts_firing: number; alerts_failing: number; digests: number; digests_failing: number; shares: number; deletions_running: number; deletions_failed_7d: number }>;
   tuning: Tuning; defaults: Tuning; limits: Record<string, [number, number]>; demo_configured: boolean;
+  email: Section<{ enabled: boolean; host: string; from: string; sent_24h?: number; pending?: number; failed_7d?: number; last_error?: string }>;
   /** The backup service's last run (deploy/backup); null when it never ran. */
   backup: { ok: boolean; at: string; name: string; kind: string; error: string; destination: "s3" | "local"; keep_days: number; last_ok_at?: string | null } | null;
   /** ClickHouse cluster name; "" on a single server. */
@@ -124,6 +129,8 @@ export type ReportType = "trends" | "funnel" | "retention" | "active" | "flows" 
 export interface Report {
   type: ReportType;
   range: Preset;
+  /** Count groups of this type (e.g. "company") instead of people; "" counts people. */
+  unit: string;
   trends: TrendsSpec;
   funnel: FunnelSpec;
   retention: RetentionSpec;
@@ -206,6 +213,7 @@ export const newMetric = (event = ""): Metric => ({ event, measure: "total", pro
 export const defaultReport = (): Report => ({
   type: "trends",
   range: "30d",
+  unit: "",
   trends: { series: [newMetric()], formula: "", filters: [], group_by: "", granularity: "day", compare: false, view: "line" },
   funnel: { steps: ["", ""], window_days: 7, filters: [], group_by: "", exclude: [] },
   retention: { start_event: "", return_event: "", period: "day", periods: 7, mode: "first_time", filters: [] },
@@ -235,6 +243,7 @@ export function normalizeReport(raw: any): Report {
   return {
     type: raw.type ?? d.type,
     range: validRange(raw.range) ? raw.range : d.range,
+    unit: typeof raw.unit === "string" && /^[a-z][a-z0-9_]{0,31}$/.test(raw.unit) ? raw.unit : "",
     trends: { ...d.trends, ...t, series, filters: t.filters ?? [], formula: t.formula ?? "", compare: !!t.compare, view: VIEWS.includes(t.view) ? t.view : "line" },
     funnel: { ...d.funnel, ...(raw.funnel ?? {}), filters: raw.funnel?.filters ?? [], group_by: raw.funnel?.group_by ?? "", exclude: raw.funnel?.exclude ?? [] },
     retention: { ...d.retention, ...(raw.retention ?? {}), filters: raw.retention?.filters ?? [] },
@@ -310,7 +319,7 @@ export interface AlertDefinition {
   condition: "above" | "below" | "drops" | "rises"; threshold: number;
 }
 export interface Alert {
-  id: string; project_id: string; name: string; definition: AlertDefinition; webhook: string; enabled: boolean;
+  id: string; project_id: string; name: string; definition: AlertDefinition; webhook: string; emails: string[]; enabled: boolean;
   state: "ok" | "firing"; last_value: number | null; last_baseline: number | null; last_error: string;
   checked_at: string | null; next_check_at: string; created_at: string;
 }
@@ -345,4 +354,25 @@ export type AskEvent =
   | { type: "done"; input_tokens: number; output_tokens: number; connection: string; model: string };
 /** An earlier question, sent with follow-ups so they can build on it. */
 export interface AskTurn { question: string; answer: string; reports: { title: string; report: unknown }[] }
+
+// ---- groups (accounts, teams, workspaces…) ----
+
+/** A group type the project's events use (from the SDKs' group() call), with its properties. */
+export interface GroupType { type: string; groups: number; properties: PersonProperty[] }
+export interface GroupRow { key: string; first_seen: string; last_seen: string; events: number; people: number; props: Record<string, string> }
+export interface GroupsResult { groups: GroupRow[]; total: number }
+export interface GroupProfile {
+  type: string; key: string; props: Record<string, string>; first_seen: string | null; last_seen: string | null; events: number;
+  top_events: { name: string; count: number }[]; people: { id: string; events: number; last_seen: string }[];
+}
+
+/** "company" → "Company", "work_space" → "Work space". */
+export const groupLabel = (t: string) => (t.charAt(0).toUpperCase() + t.slice(1)).replace(/_/g, " ");
+/** "company" → "companies": for "unique companies", "Count by companies". */
+export function groupPlural(t: string): string {
+  const s = t.replace(/_/g, " ");
+  if (/[^aeiou]y$/.test(s)) return s.slice(0, -1) + "ies";
+  if (/(s|x|ch|sh)$/.test(s)) return s + "es";
+  return s + "s";
+}
 

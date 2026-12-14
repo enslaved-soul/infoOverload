@@ -108,3 +108,22 @@ func TestBucketsInProjectTimeZone(t *testing.T) {
 		t.Errorf("week SQL = %s", s)
 	}
 }
+
+func TestGroupFieldsAndPlural(t *testing.T) {
+	for in, want := range map[string]string{"company": "companies", "team": "teams", "branch": "branches", "key": "keys", "workspace": "workspaces"} {
+		if got := Plural(in); got != want {
+			t.Errorf("Plural(%q) = %q, want %q", in, got, want)
+		}
+	}
+	if expr, args, err := stringExpr("group.company"); err != nil || expr != "groups[?]" || args[0] != "company" {
+		t.Errorf("group.company = %q %v %v", expr, args, err)
+	}
+	if expr, args, err := stringExpr("group.company.plan"); err != nil || expr != "gprops[?]" || args[0] != "plan" {
+		t.Errorf("group.company.plan = %q %v %v", expr, args, err)
+	}
+	for _, bad := range []string{"group.", "group.Company", "group.company.bad key!"} {
+		if _, _, err := stringExpr(bad); err == nil {
+			t.Errorf("%q should be invalid", bad)
+		}
+	}
+}

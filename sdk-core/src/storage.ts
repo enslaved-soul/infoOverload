@@ -24,4 +24,5 @@ export const STORAGE_KEYS = {
   userId: `${KEY_PREFIX}user_id`,
   session: `${KEY_PREFIX}session`,
   queue: `${KEY_PREFIX}queue`,
+  groups: `${KEY_PREFIX}groups`,
 } as const;

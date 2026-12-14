@@ -1,6 +1,7 @@
 package demo
 
 import (
+	"reflect"
 	"sort"
 	"strings"
 	"testing"
@@ -25,7 +26,7 @@ func TestGenerateIsDeterministicAndSplittable(t *testing.T) {
 		t.Fatalf("two runs differ in size: %d vs %d", len(a), len(b))
 	}
 	for i := range a {
-		if a[i] != b[i] {
+		if !reflect.DeepEqual(a[i], b[i]) {
 			t.Fatalf("event %d differs between runs:\n%+v\n%+v", i, a[i], b[i])
 		}
 	}
@@ -38,7 +39,7 @@ func TestGenerateIsDeterministicAndSplittable(t *testing.T) {
 		t.Fatalf("split windows: %d events, one window: %d", len(parts), len(a))
 	}
 	for i := range a {
-		if a[i] != parts[i] {
+		if !reflect.DeepEqual(a[i], parts[i]) {
 			t.Fatalf("split window event %d differs: %+v vs %+v", i, parts[i], a[i])
 		}
 	}
@@ -90,6 +91,38 @@ func TestBehaviourRules(t *testing.T) {
 	if purchases == 0 || len(signups) == 0 {
 		t.Fatal("no signups or purchases generated")
 	}
+	// Company accounts: only signed-in events count toward one, and each member announces it once, at sign-up.
+	members, announced := map[string]map[string]bool{}, map[string]int{}
+	for _, e := range events {
+		if e.Type == "group" {
+			announced[e.AnonID]++
+			if len(e.Groups) != 1 || e.Groups["company"] == "" || !strings.Contains(e.Props, `"name":`) || strings.Contains(e.Props, "utm_") {
+				t.Fatalf("bad group event: %+v", e)
+			}
+		}
+		if c := e.Groups["company"]; c != "" {
+			if e.UserID == "" {
+				t.Fatalf("anonymous event counted toward a company: %+v", e)
+			}
+			if members[c] == nil {
+				members[c] = map[string]bool{}
+			}
+			members[c][e.UserID] = true
+		}
+	}
+	for anon, n := range announced {
+		if n != 1 {
+			t.Fatalf("%s joined its company %d times", anon, n)
+		}
+	}
+	people := 0
+	for _, m := range members {
+		people += len(m)
+	}
+	if len(members) < 20 || people < 2*len(members) {
+		t.Fatalf("%d companies with %d people: expected several people per company", len(members), people)
+	}
+	t.Logf("%d companies, %d members", len(members), people)
 }
 
 // TestShape prints the headline KPIs of the default model so its tuning can be checked, and fails if they leave

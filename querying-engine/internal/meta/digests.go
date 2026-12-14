@@ -9,26 +9,29 @@ import (
 
 // Digest posts a dashboard's numbers to a webhook every day or week, at an hour in the project's time zone.
 type Digest struct {
-	ID          string     `json:"id"`
-	DashboardID string     `json:"dashboard_id"`
-	ProjectID   string     `json:"project_id"`
-	WebhookURL  string     `json:"-"` // a secret: shown only as its host
-	WebhookHint string     `json:"webhook"`
-	Frequency   string     `json:"frequency"` // daily | weekly
-	Hour        int        `json:"hour"`
-	Weekday     int        `json:"weekday"` // weekly: 0 = Sunday
-	Enabled     bool       `json:"enabled"`
-	NextRunAt   time.Time  `json:"next_run_at"`
-	LastRunAt   *time.Time `json:"last_run_at"`
-	LastError   string     `json:"last_error"`
-	CreatedAt   time.Time  `json:"created_at"`
+	ID          string `json:"id"`
+	DashboardID string `json:"dashboard_id"`
+	ProjectID   string `json:"project_id"`
+	WebhookURL  string `json:"-"` // a secret: shown only as its host
+	WebhookHint string `json:"webhook"`
+	// Emails are accounts of this installation the digest is emailed to.
+	Emails       []string   `json:"emails"`
+	ClearWebhook bool       `json:"-"`         // on update: emails only from then on
+	Frequency    string     `json:"frequency"` // daily | weekly
+	Hour         int        `json:"hour"`
+	Weekday      int        `json:"weekday"` // weekly: 0 = Sunday
+	Enabled      bool       `json:"enabled"`
+	NextRunAt    time.Time  `json:"next_run_at"`
+	LastRunAt    *time.Time `json:"last_run_at"`
+	LastError    string     `json:"last_error"`
+	CreatedAt    time.Time  `json:"created_at"`
 }
 
-const digestCols = `g.id, g.dashboard_id, d.project_id, g.webhook_url, g.frequency, g.hour, g.weekday, g.enabled, g.next_run_at, g.last_run_at, g.last_error, g.created_at`
+const digestCols = `g.id, g.dashboard_id, d.project_id, g.webhook_url, g.emails, g.frequency, g.hour, g.weekday, g.enabled, g.next_run_at, g.last_run_at, g.last_error, g.created_at`
 
 func scanDigest(r pgx.Row) (Digest, error) {
 	var g Digest
-	err := r.Scan(&g.ID, &g.DashboardID, &g.ProjectID, &g.WebhookURL, &g.Frequency, &g.Hour, &g.Weekday, &g.Enabled, &g.NextRunAt, &g.LastRunAt, &g.LastError, &g.CreatedAt)
+	err := r.Scan(&g.ID, &g.DashboardID, &g.ProjectID, &g.WebhookURL, &g.Emails, &g.Frequency, &g.Hour, &g.Weekday, &g.Enabled, &g.NextRunAt, &g.LastRunAt, &g.LastError, &g.CreatedAt)
 	g.WebhookHint = hintURL(g.WebhookURL)
 	return g, err
 }
@@ -65,20 +68,22 @@ func (s *Store) CreateDigest(ctx context.Context, g Digest, userID string) (Dige
 		uid = userID
 	}
 	if _, err := s.db.Exec(ctx, `
-		INSERT INTO digests (id, dashboard_id, webhook_url, frequency, hour, weekday, enabled, next_run_at, created_by)
-		VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9)`,
-		g.ID, g.DashboardID, g.WebhookURL, g.Frequency, g.Hour, g.Weekday, g.Enabled, g.NextRunAt, uid); err != nil {
+		INSERT INTO digests (id, dashboard_id, webhook_url, emails, frequency, hour, weekday, enabled, next_run_at, created_by)
+		VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10)`,
+		g.ID, g.DashboardID, g.WebhookURL, emptyIfNil(g.Emails), g.Frequency, g.Hour, g.Weekday, g.Enabled, g.NextRunAt, uid); err != nil {
 		return g, notFound(err)
 	}
 	return s.Digest(ctx, g.ID)
 }
 
-// UpdateDigest saves the schedule; an empty webhook keeps the stored one.
+// UpdateDigest saves the schedule; an empty webhook keeps the stored one (unless ClearWebhook), nil emails keep
+// the stored recipients.
 func (s *Store) UpdateDigest(ctx context.Context, g Digest) (Digest, error) {
 	if err := exec(ctx, s.db, `
-		UPDATE digests SET webhook_url = COALESCE(NULLIF($2, ''), webhook_url), frequency = $3, hour = $4, weekday = $5,
+		UPDATE digests SET webhook_url = CASE WHEN $9 THEN '' ELSE COALESCE(NULLIF($2, ''), webhook_url) END,
+		       emails = COALESCE($8, emails), frequency = $3, hour = $4, weekday = $5,
 		       enabled = $6, next_run_at = $7, last_error = ''
-		WHERE id = $1`, g.ID, g.WebhookURL, g.Frequency, g.Hour, g.Weekday, g.Enabled, g.NextRunAt); err != nil {
+		WHERE id = $1`, g.ID, g.WebhookURL, g.Frequency, g.Hour, g.Weekday, g.Enabled, g.NextRunAt, g.Emails, g.ClearWebhook); err != nil {
 		return g, err
 	}
 	return s.Digest(ctx, g.ID)

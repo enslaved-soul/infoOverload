@@ -17,8 +17,10 @@ import (
 // the dashboard's toQueryBody and range resolution (dashboard/src/api.ts, range.ts) in Go; keep them in step.
 
 type savedReport struct {
-	Type   string `json:"type"`
-	Range  string `json:"range"`
+	Type  string `json:"type"`
+	Range string `json:"range"`
+	Unit  string `json:"unit"` // count groups of this type instead of people
+
 	Trends struct {
 		Series      []query.Metric `json:"series"`
 		Formula     string         `json:"formula"`
@@ -99,7 +101,7 @@ func reportRequest(raw json.RawMessage) (queryRequest, savedReport, error) {
 	if err := json.Unmarshal(raw, &r); err != nil {
 		return queryRequest{}, r, fmt.Errorf("unreadable report: %w", err)
 	}
-	q := queryRequest{Type: r.Type}
+	q := queryRequest{Type: r.Type, Unit: r.Unit}
 	switch r.Type {
 	case "trends":
 		t := r.Trends

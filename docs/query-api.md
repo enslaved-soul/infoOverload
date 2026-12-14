@@ -84,6 +84,18 @@ In the production stack the query service isn't exposed directly. Call it throug
   "window_days": 7, "control": "", "from": "...", "to": "..." }
 ```
 
+### Counting groups instead of people
+
+Add `"unit": "company"` (any group type your apps send with `group()`) to count companies instead of people. It works with `trends`, `funnel`, `retention`, `active`, `lifecycle`, `frequency` and `experiment`. `unique_users` then counts distinct companies and `per_user` is events per company. A funnel follows each company through the steps (anyone in it can do each one), and retention, active and lifecycle follow companies. Events without that group are left out.
+
+```jsonc
+// Weekly active companies, by company plan
+{ "type": "trends", "unit": "company", "granularity": "week", "from": "...", "to": "...",
+  "series": [{ "event": "", "measure": "unique_users" }], "group_by": "group.company.plan" }
+```
+
+With `unit` set, `cohort` and `user.*` fields aren't allowed (they describe people), and one report can use the properties of one group type.
+
 ## Measures
 
 | Measure | |
@@ -107,9 +119,11 @@ Every series has a `total` for the whole range, computed the way the measure req
 | `event_name`, `event_type`, `platform`, `app_version`, `os_version`, `device_model`, `user_id` | Columns every event has |
 | `props.<key>` | The event's own properties |
 | `user.<key>` | The person's latest value for that property (from `identify` traits or `setUserProperties`) |
+| `group.<type>` | The key of the event's group of that type (`group.company` = `"acme"`) |
+| `group.<type>.<key>` | That group's latest value for a property (from `group()` traits), e.g. `group.company.plan` |
 | `cohort` | Membership, with `op` `in` or `not_in` and a cohort id as `value` |
 
-Operators: `eq neq contains not_contains gt gte lt lte set not_set` (`in` and `not_in` for cohorts). Numeric comparisons need a `props.` or `user.` field.
+Operators: `eq neq contains not_contains gt gte lt lte set not_set` (`in` and `not_in` for cohorts). Numeric comparisons need a `props.`, `user.` or `group.<type>.<key>` field.
 
 Property keys and values are always bound as query parameters, and formulas are evaluated in Go on the results, so no user input reaches the SQL as text. Reports run read-only, with a per-query memory cap and time limit (set in the Control panel).
 
@@ -122,6 +136,14 @@ Property keys and values are always bound as query parameters, and formulas are 
 | `GET /v1/people/{id}/events?before=` | Their activity, newest first, paged |
 | `GET /v1/meta/person-properties` | Person property keys apps have sent |
 | `DELETE /v1/admin/projects/{id}/people/{person}` | Erase one person's events, linked device ids and properties (project admins) |
+
+## Groups
+
+| Endpoint | |
+|---|---|
+| `GET /v1/meta/groups` | Group types seen in the last 30 days, each with its number of groups and property keys (with sample values) |
+| `POST /v1/groups` | Groups of a type active in a range, most recent first: `{ "type": "company", "from", "to", "search", "filters", "limit" (max 200), "offset" }`. Each has `key`, `props`, `first_seen`, `last_seen`, `events` and `people`. |
+| `GET /v1/groups/{type}/{key}` | Profile: properties, first and last seen, event count, top events, and the people in it (most recently active first) |
 
 ## Cohorts
 
@@ -153,11 +175,15 @@ Cohorts are saved per project at `/v1/admin/projects/{id}/cohorts` and evaluated
 | `GET/POST /v1/admin/projects/{id}/annotations`, `DELETE /v1/admin/annotations/{id}` | editor | Chart notes: `{ "at", "text" }` |
 | `POST /v1/admin/dashboards/{id}/shares`, `DELETE /v1/admin/shares/{id}` | editor | Share links |
 | `GET /v1/shared/{token}`, `POST /v1/shared/{token}/items/{card}` | anyone with the link | A shared dashboard and its cards (optionally `{ "range": "7d" }`) |
-| `/v1/admin/dashboards/{id}/digests`, `PUT/DELETE /v1/admin/digests/{id}`, `POST /v1/admin/digests/{id}/send` | project admin | Scheduled digests |
+| `/v1/admin/dashboards/{id}/digests`, `PUT/DELETE /v1/admin/digests/{id}`, `POST /v1/admin/digests/{id}/send` | project admin | Scheduled digests. Delivered to `webhook_url`, `emails` (up to 10 addresses of accounts here), or both; on update, `"remove_webhook": true` drops the webhook. |
+| `GET/POST /v1/admin/projects/{id}/alerts`, `PUT/DELETE /v1/admin/alerts/{id}`, `POST …/{id}/test`, `GET …/{id}/events` | project admin | Alerts: `{ "name", "definition", "webhook_url", "emails", "enabled" }`, with the same delivery rules as digests |
 | `POST /v1/admin/projects/{id}/import[?dry_run=1]` | project admin | Import a file of past events (body = the file) |
 | `POST /v1/admin/projects/{id}/deletions/preview`, `POST /v1/admin/projects/{id}/deletions`, `GET` the same | project admin with **Can delete data** | Bulk deletion: `{ "from", "to", "events", "confirm": "<project name>" }` (`to` exclusive; omit any for no limit) |
 | `GET /v1/admin/system`, `PUT /v1/admin/system/settings`, `POST /v1/admin/system/actions` | owner, admin | Control panel |
+| `POST /v1/admin/system/test-email` | owner, admin | Sends a test email to the caller now: `{ "ok", "to" }` or `{ "ok": false, "error" }` |
 | `GET/POST /v1/admin/ai/connections`, `PATCH/DELETE /v1/admin/ai/connections/{id}`, `POST …/{id}/test` | owner, admin, or **Can manage AI** | AI connections: `{ "name", "provider": "anthropic" \| "openai", "model", "base_url", "api_key", "share_results", "is_default" }`. Keys are write-only. |
+
+`POST /v1/auth/forgot` with `{ "email" }` (no sign-in) emails a password-reset link if the address has an enabled account and email is set up. It always answers `204` after the same delay, at most 3 links per account per hour.
 
 ## Ask AI
 

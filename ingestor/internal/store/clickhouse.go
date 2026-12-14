@@ -49,10 +49,18 @@ func EnsureSchema(conn driver.Conn, replicated bool) error {
 		return err
 	}
 
+	// Accounts (or teams, workspaces…) an event belongs to: group type → key. Added to installs from before groups.
+	if err := conn.Exec(ctx, `ALTER TABLE events ADD COLUMN IF NOT EXISTS groups Map(LowCardinality(String), String)`); err != nil {
+		return err
+	}
+
 	if err := ensureIdentities(ctx, conn, replicated); err != nil {
 		return err
 	}
 	if err := ensurePersonProps(ctx, conn, replicated); err != nil {
+		return err
+	}
+	if err := ensureGroupProps(ctx, conn, replicated); err != nil {
 		return err
 	}
 
@@ -74,7 +82,7 @@ func FlushEvents(conn driver.Conn, buffer []event.Event) error {
 	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
 	defer cancel()
 
-	batch, err := conn.PrepareBatch(ctx, "INSERT INTO events (project_id, event_id, event_type, event_name, ts, user_id, anon_id, session_id, platform, app_version, os_version, device_model, props)")
+	batch, err := conn.PrepareBatch(ctx, "INSERT INTO events (project_id, event_id, event_type, event_name, ts, user_id, anon_id, session_id, platform, app_version, os_version, device_model, props, groups)")
 	if err != nil {
 		return err
 	}
@@ -105,6 +113,7 @@ func FlushEvents(conn driver.Conn, buffer []event.Event) error {
 			ev.Context.OSVersion,
 			ev.Context.DeviceModel,
 			props,
+			groupsOf(ev),
 		); err != nil {
 			return err
 		}
@@ -202,4 +211,11 @@ func Engine(base string, replicated bool) string {
 		return "Replicated" + base
 	}
 	return base
+}
+
+func groupsOf(ev event.Event) map[string]string {
+	if ev.Groups == nil {
+		return map[string]string{}
+	}
+	return ev.Groups
 }

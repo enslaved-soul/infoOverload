@@ -22,6 +22,9 @@ type Q struct {
 	Merges map[string]string
 	// Loc is the project's time zone: days, weeks and hours start at its midnight and on its hours. Nil = UTC.
 	Loc *time.Location
+	// Unit counts groups of this type instead of people ("company": unique companies, funnels and retention of
+	// companies). Every report counts the source's person column, so this is the only switch. "" = people.
+	Unit string
 }
 
 func (q *Q) loc() *time.Location {
@@ -83,6 +86,41 @@ type srcOpts struct {
 	person   string    // only this person's events
 }
 
+// groupPropsType is the group type whose properties a filter or field reads (group.<type>.<key>), "" for none.
+// One report reads the properties of one group type at most.
+func (o srcOpts) groupPropsType() (string, error) {
+	typ := ""
+	check := func(field string) error {
+		t, key, ok := groupField(field)
+		if !ok || key == "" {
+			return nil
+		}
+		if typ != "" && t != typ {
+			return invalid("a report can use the properties of one group type (got %s and %s)", typ, t)
+		}
+		typ = t
+		return nil
+	}
+	for _, f := range o.filters {
+		if err := check(f.Field); err != nil {
+			return "", err
+		}
+	}
+	for _, f := range o.fields {
+		if err := check(f); err != nil {
+			return "", err
+		}
+	}
+	return typ, nil
+}
+
+// groupPropsSQL is one row per group of a type with its latest value of every property: gprops['plan'] = 'pro'.
+const groupPropsSQL = `(
+	SELECT group_key AS gk, mapFromArrays(groupArray(key), groupArray(val)) AS gprops FROM (
+		SELECT group_key, key, argMax(value, ts) AS val FROM group_props WHERE project_id = ? AND group_type = ? GROUP BY group_key, key
+	) GROUP BY group_key
+)`
+
 // needsPersonProps reports whether any filter or field reads a person property (user.<key>).
 func (o srcOpts) needsPersonProps() bool {
 	for _, f := range o.filters {
@@ -116,7 +154,25 @@ const personExpr = "if(e.user_id != '', e.user_id, if(m.uid != '', m.uid, e.anon
 func (q *Q) source(ctx context.Context, o srcOpts) (string, []any, error) {
 	inner := []string{"e.project_id = ?"}
 	nameExpr, args := q.eventNameSQL() // placeholders in the SELECT list come first
-	args = append(args, q.Project, q.Project)
+	who, identities := personExpr, `
+				LEFT JOIN (
+					SELECT anon_id AS aid, argMax(user_id, ts) AS uid FROM identities WHERE project_id = ? GROUP BY anon_id
+				) AS m ON e.anon_id = m.aid`
+	if q.Unit != "" {
+		// Counting groups: an event belongs to its group of that type, and events without one don't count.
+		if !ValidGroupType(q.Unit) {
+			return "", nil, invalid("unknown group type %q", q.Unit)
+		}
+		if o.needsPersonProps() || o.person != "" {
+			return "", nil, invalid("person properties and people don't apply when counting %s groups", q.Unit)
+		}
+		who, identities = "e.groups[?]", ""
+		args = append(args, q.Unit, q.Project)
+		inner = append(inner, "e.groups[?] != ''")
+		args = append(args, q.Unit)
+	} else {
+		args = append(args, q.Project, q.Project)
+	}
 	o.events = q.expandEvents(o.events)
 	if !o.from.IsZero() {
 		inner = append(inner, "e.ts >= ?")
@@ -145,27 +201,36 @@ func (q *Q) source(ctx context.Context, o srcOpts) (string, []any, error) {
 		where += " AND person = ?"
 		whereArgs = append(whereArgs, o.person)
 	}
-	// Person properties are joined only when something reads them (a user.<key> filter or breakdown).
+	// Person and group properties are joined only when something reads them (a user.<key> or
+	// group.<type>.<key> filter or breakdown).
 	join := ""
 	var joinArgs []any
 	if o.needsPersonProps() {
-		join = " AS s LEFT JOIN " + personPropsSQL + " AS u ON s.person = u.pid"
+		join = " LEFT JOIN " + personPropsSQL + " AS u ON s.person = u.pid"
 		joinArgs = []any{q.Project}
+	}
+	gtype, err := o.groupPropsType()
+	if err != nil {
+		return "", nil, err
+	}
+	if gtype != "" {
+		join += " LEFT JOIN " + groupPropsSQL + " AS g ON s.groups[?] = g.gk"
+		joinArgs = append(joinArgs, q.Project, gtype, gtype)
+	}
+	if join != "" {
+		join = " AS s" + join
 	}
 	sql := fmt.Sprintf(`(
 		SELECT * FROM (
 			SELECT %s AS event_name, e.event_type AS event_type, e.ts AS ts,
 			       e.user_id AS user_id, e.anon_id AS anon_id, e.session_id AS session_id,
 			       e.platform AS platform, e.app_version AS app_version, e.os_version AS os_version,
-			       e.device_model AS device_model, e.props AS props,
+			       e.device_model AS device_model, e.props AS props, e.groups AS groups,
 			       %s AS person
-			FROM events AS e
-			LEFT JOIN (
-				SELECT anon_id AS aid, argMax(user_id, ts) AS uid FROM identities WHERE project_id = ? GROUP BY anon_id
-			) AS m ON e.anon_id = m.aid
+			FROM events AS e%s
 			WHERE %s
 		)%s WHERE 1%s
-	)`, nameExpr, personExpr, strings.Join(inner, " AND "), join, where)
+	)`, nameExpr, who, identities, strings.Join(inner, " AND "), join, where)
 	return sql, append(append(args, joinArgs...), whereArgs...), nil
 }
 
@@ -190,6 +255,9 @@ func (q *Q) filterSQL(ctx context.Context, filters []Filter) (string, []any, err
 		if f.Field != "cohort" {
 			plain = append(plain, f)
 			continue
+		}
+		if q.Unit != "" {
+			return "", nil, invalid("cohorts are groups of people; they don't apply when counting %s groups", q.Unit)
 		}
 		if f.Op != "in" && f.Op != "not_in" {
 			return "", nil, invalid("cohort filters use in or not_in")

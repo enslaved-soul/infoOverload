@@ -7,6 +7,7 @@ import json
 import logging
 import platform
 import random
+import re
 import threading
 import time
 import urllib.error
@@ -23,6 +24,10 @@ __version__ = "0.1.0"
 MAX_BATCH_EVENTS = 500
 MAX_BATCH_BYTES = 1 << 20
 MAX_EVENT_ID_LENGTH = 128
+#: Group limits, as the ingestor applies them (ingestor/internal/event/event.go).
+MAX_GROUPS = 5
+_MAX_GROUP_KEY_BYTES = 200
+_GROUP_TYPE = re.compile(r"[a-z][a-z0-9_]{0,31}")
 
 _BASE_RETRY_SECONDS = 1.0
 _MAX_RETRY_SECONDS = 30.0
@@ -135,12 +140,42 @@ class Client:
         properties: Optional[Mapping[str, Any]] = None,
         timestamp: Optional[Timestamp] = None,
         event_id: Optional[str] = None,
+        groups: Optional[Mapping[str, str]] = None,
     ) -> None:
-        """Records an event for a person. One of ``user_id`` / ``anonymous_id`` is required."""
+        """Records an event for a person. One of ``user_id`` / ``anonymous_id`` is required.
+
+        ``groups`` are the groups the event counts toward, by type (``{"company": "acme"}``), so reports can count
+        companies instead of people.
+        """
         if not isinstance(event, str) or not event.strip():
             logger.warning("infooverload: track: `event` must be a non-empty string; ignoring")
             return
-        self._build("track", event, user_id, anonymous_id, properties, timestamp, event_id)
+        g = _clean_groups("track", groups)
+        if g is False:
+            return
+        self._build("track", event, user_id, anonymous_id, properties, timestamp, event_id, g)
+
+    def group(
+        self,
+        *,
+        group_type: str = "",
+        group_key: str = "",
+        traits: Optional[Mapping[str, Any]] = None,
+        user_id: Optional[str] = None,
+        anonymous_id: Optional[str] = None,
+        timestamp: Optional[Timestamp] = None,
+        event_id: Optional[str] = None,
+    ) -> None:
+        """Puts a person in a group (a company, team or workspace) and sets the group's properties.
+
+        ``group_type`` is lowercase letters, digits and ``_`` (e.g. ``"company"``); ``group_key`` is your id for the
+        group (at most 200 bytes). ``traits`` work like person properties: ``None`` clears one. Events only count
+        toward a group when they carry it, so also pass ``groups`` to ``track()`` for that person's events.
+        """
+        g = _clean_groups("group", {group_type: group_key})
+        if not g:
+            return
+        self._build("group", "$group", user_id, anonymous_id, traits, timestamp, event_id, g)
 
     def identify(
         self,
@@ -219,6 +254,7 @@ class Client:
         props: Any,
         timestamp: Any,
         event_id: Any,
+        groups: Optional[Mapping[str, str]] = None,
     ) -> None:
         if self._closed:
             logger.warning("infooverload: %s called after shutdown(); ignoring", event_type)
@@ -262,6 +298,8 @@ class Client:
             "context": self._context,
             "props": dict(props) if props is not None else {},
         }
+        if groups:
+            payload["groups"] = dict(groups)
         try:
             data = json.dumps(
                 payload, separators=(",", ":"), ensure_ascii=False, allow_nan=False, default=_json_default
@@ -404,6 +442,37 @@ class Client:
 # ---- helpers ----
 
 
+def _clean_groups(method: str, groups: Any) -> Union[Mapping[str, str], None, bool]:
+    """The validated groups; None for none; False (after a warning) if any entry is invalid, to drop the event."""
+    if groups is None:
+        return None
+    if not isinstance(groups, Mapping):
+        logger.warning("infooverload: %s: groups must be a dict like {'company': 'acme'}; ignoring the event", method)
+        return False
+    if len(groups) > MAX_GROUPS:
+        logger.warning("infooverload: %s: at most %d group types per event; ignoring the event", method, MAX_GROUPS)
+        return False
+    out = {}
+    for gtype, key in groups.items():
+        if not isinstance(gtype, str) or not _GROUP_TYPE.fullmatch(gtype):
+            logger.warning(
+                "infooverload: %s: group type %r must be lowercase letters, digits and _ (at most 32); ignoring the event",
+                method,
+                gtype,
+            )
+            return False
+        if not isinstance(key, str) or not key or len(key.encode("utf-8")) > _MAX_GROUP_KEY_BYTES:
+            logger.warning(
+                "infooverload: %s: the %s key must be a non-empty string of at most %d bytes; ignoring the event",
+                method,
+                gtype,
+                _MAX_GROUP_KEY_BYTES,
+            )
+            return False
+        out[gtype] = key
+    return out or None
+
+
 def _normalize_id(v: Any) -> Optional[str]:
     """Returns "" for a missing id, None for an unusable one; ints become strings."""
     if v is None:
@@ -476,5 +545,6 @@ __all__: List[str] = [
     "urllib_transport",
     "MAX_BATCH_BYTES",
     "MAX_BATCH_EVENTS",
+    "MAX_GROUPS",
     "__version__",
 ]

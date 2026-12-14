@@ -1,5 +1,6 @@
 import { useEffect, useState } from "react";
 import { api } from "../api";
+import { groupLabel, groupPlural, type GroupType } from "../types";
 import { useColorFor } from "../theme";
 import { ColorPick } from "./ColorPick";
 import { allowedGranularities, granularityFor, GRANULARITIES, type Granularity, type TimeRange } from "../range";
@@ -68,6 +69,26 @@ export function usePersonProps(project: string) {
   return keys;
 }
 
+// Group types change rarely too: cached per project for a minute, like person properties.
+const groupTypesCache = new Map<string, { at: number; types: Promise<GroupType[]> }>();
+
+/** The group types the project's events use (company, team…), with their properties. */
+export function useGroupTypes(project: string) {
+  const [types, setTypes] = useState<GroupType[]>([]);
+  useEffect(() => {
+    if (!project) { setTypes([]); return; }
+    let live = true;
+    let c = groupTypesCache.get(project);
+    if (!c || Date.now() - c.at > 60_000) {
+      c = { at: Date.now(), types: api.groupTypes(project).catch(() => []) };
+      groupTypesCache.set(project, c);
+    }
+    c.types.then((t) => live && setTypes(t));
+    return () => { live = false; };
+  }, [project]);
+  return types;
+}
+
 function useProps(project: string, event: string) {
   const [props, setProps] = useState<string[]>([]);
   useEffect(() => {
@@ -93,9 +114,15 @@ export function EventSelect({ events, value, onChange, allLabel, label }: { even
   );
 }
 
-function FieldOptions({ props, personProps, withEventName, personOnly }: { props: string[]; personProps: string[]; withEventName?: boolean; personOnly?: boolean }) {
+function FieldOptions({ props, personProps, groups = [], withEventName, personOnly }: { props: string[]; personProps: string[]; groups?: GroupType[]; withEventName?: boolean; personOnly?: boolean }) {
   const person = personProps.length > 0 && <optgroup label="Person properties">{personProps.map((p) => <option key={p} value={`user.${p}`}>{p}</option>)}</optgroup>;
   if (personOnly) return <>{person}</>;
+  const groupOpts = groups.map((g) => (
+    <optgroup key={g.type} label={groupLabel(g.type)}>
+      <option value={`group.${g.type}`}>{g.type} (which one)</option>
+      {g.properties.map((p) => <option key={p.key} value={`group.${g.type}.${p.key}`}>{p.key}</option>)}
+    </optgroup>
+  ));
   return (
     <>
       <optgroup label="Context">
@@ -104,12 +131,13 @@ function FieldOptions({ props, personProps, withEventName, personOnly }: { props
       </optgroup>
       <optgroup label="Event properties">{props.map((p) => <option key={p} value={`props.${p}`}>{p}</option>)}</optgroup>
       {person}
+      {groupOpts}
     </>
   );
 }
 
-export function FilterRow({ project, event, f, props, personProps, personOnly, cohorts, onChange, onRemove }: {
-  project: string; event: string; f: Filter; props: string[]; personProps: string[]; personOnly?: boolean; cohorts?: Cohort[];
+export function FilterRow({ project, event, f, props, personProps, groups, personOnly, cohorts, onChange, onRemove }: {
+  project: string; event: string; f: Filter; props: string[]; personProps: string[]; groups?: GroupType[]; personOnly?: boolean; cohorts?: Cohort[];
   onChange: (f: Filter) => void; onRemove: () => void;
 }) {
   const [values, setValues] = useState<string[]>([]);
@@ -131,7 +159,7 @@ export function FilterRow({ project, event, f, props, personProps, personOnly, c
     <div className="filter">
       <select value={fieldValue} onChange={(e) => pickField(e.target.value)} aria-label="Filter property">
         <option value="" disabled>Property…</option>
-        <FieldOptions props={props} personProps={personProps} personOnly={personOnly} withEventName />
+        <FieldOptions props={props} personProps={personProps} groups={groups} personOnly={personOnly} withEventName />
         {cohorts && cohorts.length > 0 && <optgroup label="Users in cohort">{cohorts.map((c) => <option key={c.id} value={`cohort:${c.id}`}>{c.name}</option>)}</optgroup>}
       </select>
       {isCohort ? (
@@ -160,11 +188,12 @@ export function FilterList({ project, event, filters, onChange, cohorts, label =
 }) {
   const props = useProps(project, event);
   const personProps = usePersonProps(project);
+  const groups = useGroupTypes(project);
   return (
     <div className="field">
       {label && <label>{label}</label>}
       {filters.map((f, i) => (
-        <FilterRow key={i} project={project} event={event} f={f} props={props} personProps={personProps} personOnly={personOnly} cohorts={personOnly ? undefined : cohorts}
+        <FilterRow key={i} project={project} event={event} f={f} props={props} personProps={personProps} groups={groups} personOnly={personOnly} cohorts={personOnly ? undefined : cohorts}
           onChange={(nf) => onChange(filters.map((x, j) => (j === i ? nf : x)))}
           onRemove={() => onChange(filters.filter((_, j) => j !== i))} />
       ))}
@@ -179,13 +208,14 @@ function BreakdownSelect({ project, event, value, onChange, withEventName, label
 }) {
   const props = useProps(project, event);
   const personProps = usePersonProps(project);
+  const groups = useGroupTypes(project);
   return (
     <div className="field">
       <label>{label}</label>
       <select value={value} onChange={(e) => onChange(e.target.value)} aria-label={label}>
         <option value="" disabled={none === ""}>{none || "Choose…"}</option>
         {children}
-        <FieldOptions props={props} personProps={personProps} withEventName={withEventName} />
+        <FieldOptions props={props} personProps={personProps} groups={groups} withEventName={withEventName} />
       </select>
       {hint && <span className="muted small">{hint}</span>}
     </div>
@@ -279,6 +309,9 @@ export function Builder({ project, report, onChange }: { project: string; report
   // One line per metric only without a breakdown or formula; then each metric's letter doubles as its colour picker.
   const perMetric = !t.group_by && !t.formula.trim();
   const pick = (k: string) => (c: string | null) => onChange(withColor(report, k, c));
+  const groupTypes = useGroupTypes(project);
+  // Reports that count people can count companies (or another group type) instead.
+  const countable = ["trends", "funnel", "retention", "active", "lifecycle", "frequency", "experiment"].includes(report.type);
 
   return (
     <div className="card">
@@ -288,6 +321,17 @@ export function Builder({ project, report, onChange }: { project: string; report
           {TYPES.map(([k, l, hint]) => <button key={k} aria-pressed={report.type === k} title={hint} onClick={() => set({ type: k })}>{l}</button>)}
         </div>
       </div>
+      {countable && (groupTypes.length > 0 || report.unit) && (
+        <div className="field">
+          <label>Count</label>
+          <div className="seg" role="group" aria-label="Count people or groups">
+            <button aria-pressed={!report.unit} onClick={() => set({ unit: "" })}>People</button>
+            {groupTypes.map((g) => <button key={g.type} aria-pressed={report.unit === g.type} onClick={() => set({ unit: g.type })}>{groupLabel(groupPlural(g.type))}</button>)}
+            {report.unit && !groupTypes.some((g) => g.type === report.unit) && <button aria-pressed>{groupLabel(groupPlural(report.unit))}</button>}
+          </div>
+          {report.unit && <span className="muted small">Unique counts, funnels and retention count {groupPlural(report.unit)}; events without one are left out. Cohorts and person properties don't apply.</span>}
+        </div>
+      )}
 
       {report.type === "trends" && (
         <>
@@ -308,7 +352,7 @@ export function Builder({ project, report, onChange }: { project: string; report
               <span className="muted small">Combine metrics by letter, e.g. conversion = B / A * 100, revenue per user = B / A.</span>
             </div>
           )}
-          <FilterList project={project} event={firstEvent} filters={t.filters} cohorts={cohorts} label="Filters (all metrics)" onChange={(f) => setT({ filters: f })} />
+          <FilterList project={project} event={firstEvent} filters={t.filters} cohorts={report.unit ? undefined : cohorts} label="Filters (all metrics)" onChange={(f) => setT({ filters: f })} />
           <BreakdownSelect project={project} event={firstEvent} value={t.group_by} withEventName onChange={(v) => setT({ group_by: v })} />
           <div className="field">
             <label>Interval</label>
@@ -356,7 +400,7 @@ export function Builder({ project, report, onChange }: { project: string; report
             )}
             <span className="muted small">Leaves out anyone who did it between starting the funnel and finishing (e.g. contacted support).</span>
           </div>
-          <FilterList project={project} event={fn.steps[0]} filters={fn.filters} cohorts={cohorts} onChange={(f) => setF({ filters: f })} />
+          <FilterList project={project} event={fn.steps[0]} filters={fn.filters} cohorts={report.unit ? undefined : cohorts} onChange={(f) => setF({ filters: f })} />
           <BreakdownSelect project={project} event={fn.steps[0]} value={fn.group_by} onChange={(v) => setF({ group_by: v })} />
         </>
       )}
@@ -388,7 +432,7 @@ export function Builder({ project, report, onChange }: { project: string; report
               </select>
             </div>
           </div>
-          <FilterList project={project} event={rt.start_event} filters={rt.filters} cohorts={cohorts} onChange={(f) => setR({ filters: f })} />
+          <FilterList project={project} event={rt.start_event} filters={rt.filters} cohorts={report.unit ? undefined : cohorts} onChange={(f) => setR({ filters: f })} />
         </>
       )}
 
@@ -422,7 +466,7 @@ export function Builder({ project, report, onChange }: { project: string; report
           <label className="check" style={{ marginBottom: 14 }}>
             <input type="checkbox" checked={fl.collapse} onChange={(e) => setFl({ collapse: e.target.checked })} /> Merge repeats in a row (page_view, page_view)
           </label>
-          <FilterList project={project} event={fl.event} filters={fl.filters} cohorts={cohorts} onChange={(f) => setFl({ filters: f })} />
+          <FilterList project={project} event={fl.event} filters={fl.filters} cohorts={report.unit ? undefined : cohorts} onChange={(f) => setFl({ filters: f })} />
         </>
       )}
 
@@ -431,7 +475,7 @@ export function Builder({ project, report, onChange }: { project: string; report
           <EventChips events={events} value={ac.events} onChange={(v) => setA({ events: v })} label="Counts as active" emptyLabel="Any event"
             addLabel="+ Only count specific events…" />
           <span className="muted small" style={{ display: "block", marginTop: -8, marginBottom: 12 }}>Pick the events that mean real use (e.g. not background pings). Empty = any event.</span>
-          <FilterList project={project} event={ac.events[0] ?? ""} filters={ac.filters} cohorts={cohorts} onChange={(f) => setA({ filters: f })} />
+          <FilterList project={project} event={ac.events[0] ?? ""} filters={ac.filters} cohorts={report.unit ? undefined : cohorts} onChange={(f) => setA({ filters: f })} />
           <label className="check"><input type="checkbox" checked={ac.compare} onChange={(e) => setA({ compare: e.target.checked })} /> Compare to previous period</label>
         </>
       )}
@@ -447,7 +491,7 @@ export function Builder({ project, report, onChange }: { project: string; report
             </select>
             <span className="muted small">New: first time ever. Returning: also active the period before. Resurrected: back after a gap. Dormant: active the period before, not this one.</span>
           </div>
-          <FilterList project={project} event={lc.events[0] ?? ""} filters={lc.filters} cohorts={cohorts} onChange={(f) => setLc({ filters: f })} />
+          <FilterList project={project} event={lc.events[0] ?? ""} filters={lc.filters} cohorts={report.unit ? undefined : cohorts} onChange={(f) => setLc({ filters: f })} />
         </>
       )}
 
@@ -465,7 +509,7 @@ export function Builder({ project, report, onChange }: { project: string; report
             </div>
             <span className="muted small">{fq.measure === "days" ? "On how many different days of the range each person did it: finds the core people who keep coming back." : "How many times each person did it: finds heavy users."}</span>
           </div>
-          <FilterList project={project} event={fq.event} filters={fq.filters} cohorts={cohorts} onChange={(f) => setFq({ filters: f })} />
+          <FilterList project={project} event={fq.event} filters={fq.filters} cohorts={report.unit ? undefined : cohorts} onChange={(f) => setFq({ filters: f })} />
         </>
       )}
 
@@ -481,7 +525,7 @@ export function Builder({ project, report, onChange }: { project: string; report
               {GRANULARITIES.filter(([g]) => g !== "minute").map(([g, l]) => <option key={g} value={g} disabled={!allowedGranularities(report.range).includes(g)}>{l}</option>)}
             </select>
           </div>
-          <FilterList project={project} event="" filters={se.filters} cohorts={cohorts} onChange={(f) => setSe({ filters: f })} />
+          <FilterList project={project} event="" filters={se.filters} cohorts={report.unit ? undefined : cohorts} onChange={(f) => setSe({ filters: f })} />
           <span className="muted small">A session is the events sharing a session id (the SDKs start a new one after 30 minutes idle). Bounce = a session with one event.</span>
         </>
       )}
@@ -510,7 +554,7 @@ export function Builder({ project, report, onChange }: { project: string; report
               <input value={ex.control} placeholder="“control”, else the biggest" onChange={(e) => setEx({ control: e.target.value })} aria-label="Control variant" />
             </div>
           </div>
-          <FilterList project={project} event={ex.exposure_event} filters={ex.filters} cohorts={cohorts} onChange={(f) => setEx({ filters: f })} />
+          <FilterList project={project} event={ex.exposure_event} filters={ex.filters} cohorts={report.unit ? undefined : cohorts} onChange={(f) => setEx({ filters: f })} />
         </>
       )}
 

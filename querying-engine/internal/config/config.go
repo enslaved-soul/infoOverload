@@ -6,6 +6,7 @@ import (
 	"strconv"
 	"strings"
 
+	"github.com/enslaved-soul/infoOverload/querying-engine/internal/mail"
 	"github.com/enslaved-soul/infoOverload/querying-engine/internal/store"
 )
 
@@ -38,6 +39,8 @@ type Config struct {
 	// AIAllowPrivate lets AI connections use endpoints on private networks, e.g. a local Ollama
 	// (AI_ALLOW_PRIVATE_ENDPOINTS=1).
 	AIAllowPrivate bool
+	// Mail is the SMTP server for invites, password resets, alerts and digests (SMTP_*); empty host = no email.
+	Mail mail.Config
 }
 
 func Load() (Config, error) {
@@ -62,6 +65,30 @@ func Load() (Config, error) {
 		AlertsAllowPrivate: os.Getenv("ALERT_WEBHOOK_ALLOW_PRIVATE") == "1",
 		SecretsKey:         os.Getenv("SECRETS_KEY"),
 		AIAllowPrivate:     os.Getenv("AI_ALLOW_PRIVATE_ENDPOINTS") == "1",
+		Mail: mail.Config{
+			Host:     strings.TrimSpace(os.Getenv("SMTP_HOST")),
+			Username: os.Getenv("SMTP_USERNAME"),
+			Password: os.Getenv("SMTP_PASSWORD"),
+			From:     strings.TrimSpace(os.Getenv("SMTP_FROM")),
+			TLS:      strings.ToLower(getenv("SMTP_TLS", "starttls")),
+		},
+	}
+	cfg.Mail.Port = 587
+	if cfg.Mail.TLS == "tls" {
+		cfg.Mail.Port = 465
+	}
+	if v := strings.TrimSpace(os.Getenv("SMTP_PORT")); v != "" {
+		p, err := strconv.Atoi(v)
+		if err != nil {
+			return Config{}, fmt.Errorf("SMTP_PORT: %v", err)
+		}
+		cfg.Mail.Port = p
+	}
+	if err := cfg.Mail.Validate(); err != nil {
+		return Config{}, err
+	}
+	if cfg.Mail.Enabled() && cfg.AppURL == "" {
+		return Config{}, fmt.Errorf("emails link to the dashboard: set APP_URL (e.g. https://app.example.com) when SMTP_HOST is set")
 	}
 	if len(cfg.ClickHouse.Addrs) == 0 {
 		return Config{}, fmt.Errorf("CLICKHOUSE_ADDR must not be empty")

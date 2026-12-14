@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useState, type FormEvent } from "react";
-import { api, validFilter } from "../api";
+import { api, validFilter, emailEnabled, splitEmails } from "../api";
 import { EventSelect, FilterList, useProjectMeta } from "../components/Builder";
 import { fmt } from "../components/Charts";
 import type { Alert, AlertDefinition, AlertEvent } from "../types";
@@ -25,6 +25,10 @@ function AlertForm({ project, alert, onSaved, onCancel }: { project: string; ale
   const [name, setName] = useState(alert?.name ?? "");
   const [def, setDef] = useState<AlertDefinition>(alert?.definition ?? newDef());
   const [webhook, setWebhook] = useState("");
+  const [emails, setEmails] = useState((alert?.emails ?? []).join(", "));
+  const [removeHook, setRemoveHook] = useState(false);
+  const [mailOn, setMailOn] = useState(false);
+  useEffect(() => { emailEnabled().then(setMailOn); }, []);
   const [enabled, setEnabled] = useState(alert?.enabled ?? true);
   const [err, setErr] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
@@ -33,7 +37,10 @@ function AlertForm({ project, alert, onSaved, onCancel }: { project: string; ale
 
   const submit = async (e: FormEvent) => {
     e.preventDefault(); setBusy(true); setErr(null);
-    const body = { name: name.trim(), definition: { ...def, filters: def.filters.filter(validFilter) }, webhook_url: webhook.trim(), enabled };
+    const body = {
+      name: name.trim(), definition: { ...def, filters: def.filters.filter(validFilter) }, webhook_url: webhook.trim(), enabled,
+      ...(mailOn ? { emails: splitEmails(emails) } : {}), remove_webhook: removeHook && !webhook.trim(),
+    };
     try { onSaved(alert ? await api.updateAlert(alert.id, body) : await api.createAlert(project, body)); }
     catch (x) { setErr((x as Error).message); setBusy(false); }
   };
@@ -76,10 +83,18 @@ function AlertForm({ project, alert, onSaved, onCancel }: { project: string; ale
         Checked once each {def.window} has closed (plus 5 minutes for late events). You're told when it starts and when it ends, not every check in between.
       </p>
       <FilterList project={project} event={def.event} filters={def.filters} cohorts={cohorts} onChange={(f) => set({ filters: f })} />
+      {mailOn && (
+        <div className="field">
+          <label htmlFor="al-emails">Email to</label>
+          <input id="al-emails" value={emails} onChange={(e) => setEmails(e.target.value)} placeholder="ada@example.com, grace@example.com" />
+          <span className="muted small">People with an account here, separated by commas (at most 10). Leave the webhook empty to use email only.</span>
+        </div>
+      )}
       <div className="field">
-        <label htmlFor="al-hook">Webhook URL</label>
-        <input id="al-hook" type="url" value={webhook} onChange={(e) => setWebhook(e.target.value)} required={!alert}
-          placeholder={alert ? `${alert.webhook} (leave empty to keep)` : "https://hooks.slack.com/services/…"} />
+        <label htmlFor="al-hook">Webhook URL{mailOn ? " (optional with email)" : ""}</label>
+        <input id="al-hook" type="url" value={webhook} onChange={(e) => setWebhook(e.target.value)} required={!alert && !(mailOn && splitEmails(emails).length > 0)}
+          placeholder={alert?.webhook ? `${alert.webhook} (leave empty to keep)` : "https://hooks.slack.com/services/…"} />
+        {alert?.webhook && mailOn && <label className="check small"><input type="checkbox" checked={removeHook} onChange={(e) => setRemoveHook(e.target.checked)} /> Remove the webhook (email only)</label>}
         <span className="muted small">
           A Slack incoming webhook works as is (so do Mattermost and Google Chat); anything else receives JSON with a <code>text</code> line and an <code>alert</code> object.
           Must be a public https address. It's stored as a secret and shown only as its host.
@@ -180,7 +195,7 @@ export function Alerts({ project, toast }: { project: string; toast: (m: string)
               <div className="muted small">
                 Last check {when(a.checked_at)}{a.last_value !== null && <>: {fmt(a.last_value)}</>}
                 {a.last_baseline !== null && <> (usual {fmt(Math.round(a.last_baseline * 100) / 100)})</>}
-                {a.enabled && <> · next {when(a.next_check_at)}</>} · sends to <span className="mono">{a.webhook}</span>
+                {a.enabled && <> · next {when(a.next_check_at)}</>} · sends to {[a.webhook && <span key="w" className="mono">{a.webhook}</span>, a.emails?.length ? <span key="e">{a.emails.join(", ")}</span> : null].filter(Boolean).flatMap((x, i) => (i ? [" and ", x] : [x]))}
               </div>
               {a.last_error && <p className="error small" style={{ margin: "6px 0 0" }}>Last check failed: {a.last_error}</p>}
               <button className="link small" style={{ marginTop: 6 }} onClick={() => setHistory(history === a.id ? null : a.id)}>{history === a.id ? "Hide history" : "History"}</button>

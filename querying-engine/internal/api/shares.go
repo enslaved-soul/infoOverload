@@ -3,7 +3,9 @@ package api
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
+	"html"
 	"log"
 	"math"
 	"net/http"
@@ -218,11 +220,13 @@ func (h *Handler) handleSharedQuery(w http.ResponseWriter, r *http.Request) {
 // Like alerts, digests send data to an address someone types in, so project admins manage them.
 
 type digestBody struct {
-	Webhook   string `json:"webhook_url"`
-	Frequency string `json:"frequency"`
-	Hour      int    `json:"hour"`
-	Weekday   int    `json:"weekday"`
-	Enabled   *bool  `json:"enabled"`
+	Webhook       string   `json:"webhook_url"`
+	Emails        []string `json:"emails"`         // recipients with an account here; nil keeps them on update
+	RemoveWebhook bool     `json:"remove_webhook"` // on update: emails only
+	Frequency     string   `json:"frequency"`
+	Hour          int      `json:"hour"`
+	Weekday       int      `json:"weekday"`
+	Enabled       *bool    `json:"enabled"`
 }
 
 func (h *Handler) digestFromBody(w http.ResponseWriter, r *http.Request, projectID string, creating bool) (meta.Digest, bool) {
@@ -239,12 +243,15 @@ func (h *Handler) digestFromBody(w http.ResponseWriter, r *http.Request, project
 		return meta.Digest{}, false
 	}
 	b.Webhook = strings.TrimSpace(b.Webhook)
-	if creating || b.Webhook != "" {
-		if h.alerts == nil || h.alerts.Notifier == nil {
-			http.Error(w, "digests are not enabled on this server", http.StatusServiceUnavailable)
-			return meta.Digest{}, false
-		}
+	if h.alerts == nil || h.alerts.Notifier == nil {
+		http.Error(w, "digests are not enabled on this server", http.StatusServiceUnavailable)
+		return meta.Digest{}, false
+	}
+	if b.Webhook != "" || (creating && len(b.Emails) == 0) {
 		if err := h.alerts.Notifier.CheckURL(b.Webhook); err != nil {
+			if b.Webhook == "" && h.mailOn() {
+				err = errors.New("add a webhook URL or email recipients")
+			}
 			http.Error(w, err.Error(), http.StatusBadRequest)
 			return meta.Digest{}, false
 		}
@@ -252,9 +259,14 @@ func (h *Handler) digestFromBody(w http.ResponseWriter, r *http.Request, project
 	enabled := b.Enabled == nil || *b.Enabled
 	ctx, cancel := h.adminCtx(r)
 	defer cancel()
+	emails, err := h.checkRecipients(ctx, b.Emails)
+	if err != nil {
+		http.Error(w, err.Error(), http.StatusBadRequest)
+		return meta.Digest{}, false
+	}
 	loc, _ := h.meta.ProjectZone(ctx, projectID)
 	return meta.Digest{
-		WebhookURL: b.Webhook, Frequency: b.Frequency, Hour: b.Hour, Weekday: b.Weekday, Enabled: enabled,
+		WebhookURL: b.Webhook, Emails: emails, ClearWebhook: b.RemoveWebhook && b.Webhook == "", Frequency: b.Frequency, Hour: b.Hour, Weekday: b.Weekday, Enabled: enabled,
 		NextRunAt: meta.NextDigestRun(time.Now(), b.Frequency, b.Hour, b.Weekday, loc),
 	}, true
 }
@@ -318,6 +330,14 @@ func (h *Handler) handleUpdateDigest(w http.ResponseWriter, r *http.Request) {
 	}
 	g, ok := h.digestFromBody(w, r, old.ProjectID, false)
 	if !ok {
+		return
+	}
+	emails := old.Emails
+	if g.Emails != nil {
+		emails = g.Emails
+	}
+	if !((old.WebhookURL != "" && !g.ClearWebhook) || g.WebhookURL != "") && len(emails) == 0 {
+		http.Error(w, "a digest needs a webhook or email recipients", http.StatusBadRequest)
 		return
 	}
 	g.ID = old.ID
@@ -465,7 +485,50 @@ func (h *Handler) sendDigest(ctx context.Context, g meta.Digest) error {
 		lines = append(lines, h.alerts.AppURL)
 	}
 	m.Text = strings.Join(lines, "\n")
-	return h.alerts.Notifier.SendJSON(ctx, g.WebhookURL, m)
+	var errs []error
+	if g.WebhookURL != "" {
+		if err := h.alerts.Notifier.SendJSON(ctx, g.WebhookURL, m); err != nil {
+			errs = append(errs, fmt.Errorf("webhook: %w", err))
+		}
+	}
+	if len(g.Emails) > 0 {
+		if err := h.emailDigest(ctx, g, m); err != nil {
+			errs = append(errs, fmt.Errorf("email: %w", err))
+		}
+	}
+	return errors.Join(errs...)
+}
+
+// emailDigest queues the digest for each recipient: the same headlines, as a plain list and a small table.
+func (h *Handler) emailDigest(ctx context.Context, g meta.Digest, m DigestMessage) error {
+	if !h.mailOn() {
+		return errors.New("email isn't set up on this server (SMTP_HOST, SMTP_FROM)")
+	}
+	d := m.Digest
+	var text, rows strings.Builder
+	fmt.Fprintf(&text, "%s · %s\n\n", d.Dashboard, d.Project)
+	for _, c := range d.Cards {
+		fmt.Fprintf(&text, "- %s: %s (%s)\n", c.Title, c.Headline, c.Range)
+		fmt.Fprintf(&rows, `<tr><td style="padding:6px 12px 6px 0;border-bottom:1px solid #e4e6ea">%s</td><td style="padding:6px 12px 6px 0;border-bottom:1px solid #e4e6ea"><b>%s</b></td><td style="padding:6px 0;border-bottom:1px solid #e4e6ea;color:#868a91">%s</td></tr>`,
+			html.EscapeString(c.Title), html.EscapeString(c.Headline), html.EscapeString(c.Range))
+	}
+	if h.appURL != "" {
+		fmt.Fprintf(&text, "\n%s\n", h.appURL)
+	}
+	text.WriteString("\nYou get this because you're a recipient of this dashboard's digest in infoOverload.")
+	htm := fmt.Sprintf(`<div style="font-family:system-ui,-apple-system,Segoe UI,Roboto,sans-serif;font-size:15px;color:#16171a;max-width:620px"><h2 style="font-size:18px;margin:0 0 4px">%s</h2><p style="margin:0 0 14px;color:#50545b">%s</p><table style="border-collapse:collapse;font-size:14px;width:100%%">%s</table>`,
+		html.EscapeString(d.Dashboard), html.EscapeString(d.Project), rows.String())
+	if h.appURL != "" {
+		htm += fmt.Sprintf(`<p style="margin-top:16px"><a href="%s" style="color:#2370cd">Open infoOverload</a></p>`, html.EscapeString(h.appURL))
+	}
+	htm += `<p style="color:#868a91;font-size:13px">You get this because you're a recipient of this dashboard's digest.</p></div>`
+	subject := fmt.Sprintf("%s digest: %s", map[string]string{"daily": "Daily", "weekly": "Weekly"}[g.Frequency], d.Dashboard)
+	for _, to := range g.Emails {
+		if err := h.meta.EnqueueEmail(ctx, "digest", to, subject, text.String(), htm); err != nil {
+			return err
+		}
+	}
+	return nil
 }
 
 // digestHeadline runs a card and puts its main number in words (with the change against the previous period

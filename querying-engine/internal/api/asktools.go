@@ -26,7 +26,8 @@ func jArr(items map[string]any, desc string) map[string]any {
 }
 
 const fieldHelp = `A column (event_name, platform, app_version, os_version, device_model, user_id), an event property ` +
-	`"props.<key>", a person property "user.<key>", or "cohort" (value = a cohort id, op in or not_in).`
+	`"props.<key>", a person property "user.<key>", a group "group.<type>" (which company) or one of its properties ` +
+	`"group.<type>.<key>", or "cohort" (value = a cohort id, op in or not_in).`
 
 var (
 	filterSchema = jObj(map[string]any{
@@ -40,7 +41,9 @@ var (
 		`"last:N:hour|day|week|month" (e.g. "last:12:week"), "YYYY-MM-DD..YYYY-MM-DD" (inclusive) or "YYYY-MM-DD.." (since a date). ` +
 		`Days start at midnight in the project's time zone. At most two years.`)
 	groupBySchema = jStr(`Break down by a field (same forms as a filter field, except cohort), or "" for no breakdown.`)
-	eventsSchema  = jArr(jStr("An event name."), `Events that count as activity; [] means any event.`)
+	countBySchema = jStr(`"" to count people, or a group type from the project (e.g. "company") to count those instead: unique ` +
+		`companies, company funnels and retention. Cohorts and user.<key> fields don't apply then.`)
+	eventsSchema = jArr(jStr("An event name."), `Events that count as activity; [] means any event.`)
 )
 
 func askTools() []ai.Tool {
@@ -131,7 +134,8 @@ func askTools() []ai.Tool {
 				"granularity": jEnum("Bucket size.", "minute", "hour", "day", "week", "month"),
 				"compare":     jBool("Also compute the previous period of the same length."),
 				"ranking":     jBool("Rank breakdown values instead of charting over time (needs group_by)."),
-			}, "title", "range", "metrics", "formula", "filters", "group_by", "granularity", "compare", "ranking"),
+				"count_by":    countBySchema,
+			}, "title", "range", "metrics", "formula", "filters", "group_by", "granularity", "compare", "ranking", "count_by"),
 		},
 		{
 			Name: "funnel",
@@ -145,7 +149,8 @@ func askTools() []ai.Tool {
 				"filters":     filtersSchema,
 				"group_by":    groupBySchema,
 				"exclude":     jArr(jStr("An event name."), "People who did one of these between starting and finishing don't count. [] for none."),
-			}, "title", "range", "steps", "window_days", "filters", "group_by", "exclude"),
+				"count_by":    countBySchema,
+			}, "title", "range", "steps", "window_days", "filters", "group_by", "exclude", "count_by"),
 		},
 		{
 			Name: "retention",
@@ -160,41 +165,45 @@ func askTools() []ai.Tool {
 				"periods":      jInt("How many periods to follow (e.g. 7 days, 8 weeks, 6 months)."),
 				"mode":         jEnum("first_time = cohort by the first time ever; recurring = first time within the range.", "first_time", "recurring"),
 				"filters":      filtersSchema,
-			}, "title", "range", "start_event", "return_event", "period", "periods", "mode", "filters"),
+				"count_by":     countBySchema,
+			}, "title", "range", "start_event", "return_event", "period", "periods", "mode", "filters", "count_by"),
 		},
 		{
 			Name:        "active_users",
 			Description: "Runs the active-users report: daily active users, rolling 7-day and 30-day actives, stickiness (DAU/MAU) and new users per day. Shown to the person as a chart.",
 			Schema: jObj(map[string]any{
-				"title":   titleSchema,
-				"range":   rangeSchema,
-				"events":  eventsSchema,
-				"filters": filtersSchema,
-				"compare": jBool("Also summarise the previous period."),
-			}, "title", "range", "events", "filters", "compare"),
+				"title":    titleSchema,
+				"range":    rangeSchema,
+				"events":   eventsSchema,
+				"filters":  filtersSchema,
+				"compare":  jBool("Also summarise the previous period."),
+				"count_by": countBySchema,
+			}, "title", "range", "events", "filters", "compare", "count_by"),
 		},
 		{
 			Name: "lifecycle",
 			Description: "Runs a lifecycle report: each period's active people split into new, returning, resurrected (back after a gap) " +
 				"and dormant, with the quick ratio (new + resurrected) / dormant. Shown to the person as a chart.",
 			Schema: jObj(map[string]any{
-				"title":   titleSchema,
-				"range":   rangeSchema,
-				"events":  eventsSchema,
-				"period":  jEnum("Period length.", "day", "week", "month"),
-				"filters": filtersSchema,
-			}, "title", "range", "events", "period", "filters"),
+				"title":    titleSchema,
+				"range":    rangeSchema,
+				"events":   eventsSchema,
+				"period":   jEnum("Period length.", "day", "week", "month"),
+				"filters":  filtersSchema,
+				"count_by": countBySchema,
+			}, "title", "range", "events", "period", "filters", "count_by"),
 		},
 		{
 			Name:        "frequency",
 			Description: "Runs a frequency report: how many people did an event on 1, 2, 3… days (or that many times) in the range. Shown to the person as a chart.",
 			Schema: jObj(map[string]any{
-				"title":   titleSchema,
-				"range":   rangeSchema,
-				"event":   jStr(`Event name, or "" for any event.`),
-				"measure": jEnum("days = distinct days active; events = number of times.", "days", "events"),
-				"filters": filtersSchema,
-			}, "title", "range", "event", "measure", "filters"),
+				"title":    titleSchema,
+				"range":    rangeSchema,
+				"event":    jStr(`Event name, or "" for any event.`),
+				"measure":  jEnum("days = distinct days active; events = number of times.", "days", "events"),
+				"filters":  filtersSchema,
+				"count_by": countBySchema,
+			}, "title", "range", "event", "measure", "filters", "count_by"),
 		},
 		{
 			Name: "sessions",
@@ -235,7 +244,8 @@ func askTools() []ai.Tool {
 				"window_days":      jInt("Days after exposure to count a conversion; 0 = the rest of the range."),
 				"control":          jStr(`The control variant's value, or "" (a variant named "control", else the largest).`),
 				"filters":          filtersSchema,
-			}, "title", "range", "exposure_event", "variant_by", "conversion_event", "window_days", "control", "filters"),
+				"count_by":         countBySchema,
+			}, "title", "range", "exposure_event", "variant_by", "conversion_event", "window_days", "control", "filters", "count_by"),
 		},
 	}
 }
@@ -249,6 +259,7 @@ How to work:
 - Usually one report answers a question; run a second only when the question needs it (for example, to compare two definitions). Each chart needs a clear title and a sensible range: the range the person named, otherwise 30d (90d for retention by week, 180d by month).
 - "People", "users" and "customers" mean distinct people (measure unique_users); the product links each device to the account it signs in to, so a person counts once.
 - Person properties (from identify) are "user.<key>"; event properties are "props.<key>".
+- When the project has groups (companies, teams…; listed under "Project"), questions about companies use count_by with that group type, and "group.<type>.<key>" fields filter or break down by a company's properties.
 
 Saving:
 - You can't save or change anything yourself. When the person asks to save, keep or pin something, create a cohort or segment, or mark a date, use the propose_ tools: they get the offer with a Save button, and nothing happens unless they click it. Afterwards say it's ready to save; never say it was saved.

@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useState } from "react";
-import { api } from "../api";
+import { api, emailEnabled, splitEmails } from "../api";
 import type { Dashboard, Digest, DigestInput, Share } from "../types";
 import { getZone, zoneLabel } from "../zone";
 
@@ -72,7 +72,7 @@ export function SharePanel({ dash, canAdmin, onClose, toast }: { dash: Dashboard
           {digests.map((d) => (
             <div className="digest" key={d.id}>
               <span>
-                <b>{d.frequency === "daily" ? "Every day" : `Every ${DAYS[d.weekday]}`}</b> at {hourLabel(d.hour)} to <span className="mono">{d.webhook}</span>
+                <b>{d.frequency === "daily" ? "Every day" : `Every ${DAYS[d.weekday]}`}</b> at {hourLabel(d.hour)} to {[d.webhook && <span key="w" className="mono">{d.webhook}</span>, d.emails?.length ? <span key="e">{d.emails.join(", ")}</span> : null].filter(Boolean).flatMap((x, i) => (i ? [" and ", x] : [x]))}
                 {!d.enabled && <span className="chip">paused</span>}
                 <span className="muted small"> · last sent {when(d.last_run_at)}{d.enabled && <> · next {when(d.next_run_at)}</>}</span>
                 {d.last_error && <span className="error small"> · last attempt failed: {d.last_error}</span>}
@@ -101,9 +101,14 @@ function DigestForm({ digest, onSave, onCancel }: { digest?: Digest; onSave: (d:
   const [d, setD] = useState<DigestInput>({
     webhook_url: "", frequency: digest?.frequency ?? "weekly", hour: digest?.hour ?? 9, weekday: digest?.weekday ?? 1, enabled: digest?.enabled ?? true,
   });
+  const [emails, setEmails] = useState((digest?.emails ?? []).join(", "));
+  const [removeHook, setRemoveHook] = useState(false);
+  const [mailOn, setMailOn] = useState(false);
+  useEffect(() => { emailEnabled().then(setMailOn); }, []);
   const set = (p: Partial<DigestInput>) => setD({ ...d, ...p });
+  const submit = () => onSave({ ...d, ...(mailOn ? { emails: splitEmails(emails) } : {}), remove_webhook: removeHook && !d.webhook_url.trim() });
   return (
-    <form className="digest-form" onSubmit={(e) => { e.preventDefault(); onSave(d); }}>
+    <form className="digest-form" onSubmit={(e) => { e.preventDefault(); submit(); }}>
       <div className="row wrap">
         <select value={d.frequency} onChange={(e) => set({ frequency: e.target.value as DigestInput["frequency"] })} aria-label="How often">
           <option value="daily">Every day</option><option value="weekly">Every week</option>
@@ -117,8 +122,10 @@ function DigestForm({ digest, onSave, onCancel }: { digest?: Digest; onSave: (d:
           {Array.from({ length: 24 }, (_, h) => <option key={h} value={h}>at {hourLabel(h)}</option>)}
         </select>
       </div>
-      <input type="url" value={d.webhook_url} onChange={(e) => set({ webhook_url: e.target.value })} required={!digest} aria-label="Webhook URL"
-        placeholder={digest ? `${digest.webhook} (leave empty to keep)` : "https://hooks.slack.com/services/…"} style={{ width: "100%", marginTop: 8 }} />
+      {mailOn && <input value={emails} onChange={(e) => setEmails(e.target.value)} aria-label="Email to" placeholder="Email to: ada@example.com, grace@example.com (people with an account here)" style={{ width: "100%", marginTop: 8 }} />}
+      <input type="url" value={d.webhook_url} onChange={(e) => set({ webhook_url: e.target.value })} required={!digest && !(mailOn && splitEmails(emails).length > 0)} aria-label="Webhook URL"
+        placeholder={digest?.webhook ? `${digest.webhook} (leave empty to keep)` : mailOn ? "Webhook URL (optional with email)" : "https://hooks.slack.com/services/…"} style={{ width: "100%", marginTop: 8 }} />
+      {digest?.webhook && mailOn && <label className="check small" style={{ marginTop: 6 }}><input type="checkbox" checked={removeHook} onChange={(e) => setRemoveHook(e.target.checked)} /> Remove the webhook (email only)</label>}
       <label className="check" style={{ marginTop: 8 }}><input type="checkbox" checked={d.enabled} onChange={(e) => set({ enabled: e.target.checked })} /> Enabled</label>
       <div className="row" style={{ marginTop: 8 }}>
         <button className="btn primary small">Save</button>

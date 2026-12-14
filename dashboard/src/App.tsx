@@ -11,15 +11,17 @@ import { Overview } from "./pages/Overview";
 import { People } from "./pages/People";
 import { Settings } from "./pages/Settings";
 import { Ask } from "./pages/Ask";
+import { Groups } from "./pages/Groups";
+import { useGroupTypes } from "./components/Builder";
 import { ControlPanel } from "./pages/ControlPanel";
 import { Team } from "./pages/Team";
 import { setZone } from "./zone";
-import { defaultReport, normalizeReport, type PeopleQuery, type Project, type Report } from "./types";
+import { defaultReport, groupLabel, groupPlural, normalizeReport, type PeopleQuery, type Project, type Report } from "./types";
 
-type Page = "overview" | "insights" | "ask" | "people" | "events" | "cohorts" | "dashboards" | "alerts" | "settings" | "team" | "control" | "account";
+type Page = "overview" | "insights" | "ask" | "people" | "groups" | "events" | "cohorts" | "dashboards" | "alerts" | "settings" | "team" | "control" | "account";
 
 const PAGE_TITLES: Record<Page, string> = {
-  overview: "Overview", insights: "Insights", ask: "Ask AI", people: "People", events: "Events", cohorts: "Cohorts", dashboards: "Dashboards", alerts: "Alerts",
+  overview: "Overview", insights: "Insights", ask: "Ask AI", people: "People", groups: "Groups", events: "Events", cohorts: "Cohorts", dashboards: "Dashboards", alerts: "Alerts",
   settings: "Settings", team: "Team", control: "Control panel", account: "Account",
 };
 
@@ -125,6 +127,7 @@ export default function App() {
   }, []);
   const authed = !!me && me !== "loading";
   useEffect(() => { if (authed) loadProjects(); }, [authed, loadProjects]);
+  const groupTypes = useGroupTypes(authed && loaded ? projectId : ""); // before the early returns: hooks run every render
 
   if (link) return <LinkPage token={link} onDone={() => { clearLink(); setLink(null); }} onCancel={() => { clearLink(); setLink(null); }} />;
   if (me === "loading") return <div className="login"><p className="muted">Loading…</p></div>;
@@ -142,7 +145,8 @@ export default function App() {
   const navItems: [Page, string][] = [
     ["overview", "Overview"], ["insights", "Insights"],
     ...(user && !isDemo ? [["ask", "Ask AI"] as [Page, string]] : []), // signed-in people only: a demo never spends the key
-    ["people", "People"], ["events", "Events"], ["cohorts", "Cohorts"], ["dashboards", "Dashboards"],
+    ["people", "People"],
+    ...(groupTypes.length > 0 ? [["groups", groupTypes.length === 1 ? groupLabel(groupPlural(groupTypes[0]!.type)) : "Groups"] as [Page, string]] : []), ["events", "Events"], ["cohorts", "Cohorts"], ["dashboards", "Dashboards"],
     ...(role === "admin" && !isDemo ? [["alerts", "Alerts"] as [Page, string]] : []),
     ...(role === "admin" ? [["settings", "Settings"] as [Page, string]] : []),
     ...(instanceAdmin ? [["team", "Team"] as [Page, string]] : []),
@@ -192,6 +196,7 @@ export default function App() {
               {current === "overview" && <Overview key={project.id} project={project.id} explore={explore} />}
               {current === "cohorts" && <Cohorts key={project.id} project={project.id} readOnly={readOnly} explore={explore} openPeople={openPeople} toast={toast} />}
               {current === "ask" && user && <Ask project={project.id} projectName={project.name} canEdit={!readOnly} explore={explore} open={setPage} toast={toast} />}
+              {current === "groups" && <Groups key={project.id} project={project.id} explore={explore} />}
               {current === "insights" && <Insights key={project.id} project={project.id} report={report} setReport={setReport} toast={toast} readOnly={readOnly} openPeople={openPeople} />}
               {current === "people" && <People key={project.id} project={project.id} query={peopleQuery} setQuery={setPeopleQuery} readOnly={readOnly} toast={toast} canDelete={role === "admin" && !isDemo} />}
               {current === "events" && <Events project={project.id} explore={explore} canEdit={!readOnly} toast={toast} />}

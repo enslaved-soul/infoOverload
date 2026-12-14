@@ -247,6 +247,13 @@ services:
       # endpoints on a private network, such as Ollama on this machine.
       SECRETS_KEY: ${SECRETS_KEY:-}
       AI_ALLOW_PRIVATE_ENDPOINTS: ${AI_ALLOW_PRIVATE_ENDPOINTS:-}
+      # Email (invites, password resets, alerts, digests). Empty SMTP_HOST: no email; links are passed on by hand.
+      SMTP_HOST: ${SMTP_HOST:-}
+      SMTP_PORT: ${SMTP_PORT:-}
+      SMTP_TLS: ${SMTP_TLS:-starttls}
+      SMTP_FROM: ${SMTP_FROM:-}
+      SMTP_USERNAME: ${SMTP_USERNAME:-}
+      SMTP_PASSWORD: ${SMTP_PASSWORD:-}
     expose:
       - "8083"
     depends_on:

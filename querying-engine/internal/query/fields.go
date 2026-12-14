@@ -34,11 +34,36 @@ var propKeyRe = regexp.MustCompile(`^[A-Za-z0-9_\-. $]{1,64}$`)
 // userField reports whether a field is a person property, which needs the person-properties join in source().
 func userField(field string) bool { return strings.HasPrefix(field, "user.") }
 
+var groupTypeRe = regexp.MustCompile(`^[a-z][a-z0-9_]{0,31}$`)
+
+// ValidGroupType reports whether s can be a group type (the SDKs' group(type, key)): [a-z][a-z0-9_]{0,31}.
+func ValidGroupType(s string) bool { return groupTypeRe.MatchString(s) }
+
+// groupField splits a group field: "group.<type>" is the key of the event's group of that type (which company),
+// "group.<type>.<key>" one of that group's properties (the company's plan). ok is false for other fields.
+func groupField(field string) (typ, key string, ok bool) {
+	rest, found := strings.CutPrefix(field, "group.")
+	if !found {
+		return "", "", false
+	}
+	typ, key, _ = strings.Cut(rest, ".")
+	return typ, key, true
+}
+
 // stringExpr returns a SQL expression yielding the field as a string, plus its bind args.
 // Property keys are always bound as parameters, never interpolated.
 func stringExpr(field string) (string, []any, error) {
 	if columnFields[field] {
 		return field, nil, nil
+	}
+	if typ, key, ok := groupField(field); ok {
+		if !ValidGroupType(typ) || (key != "" && !propKeyRe.MatchString(key)) {
+			return "", nil, invalid("unknown field %q", field)
+		}
+		if key == "" {
+			return "groups[?]", []any{typ}, nil // "" when the event has no group of that type
+		}
+		return "gprops[?]", []any{key}, nil // joined by source() for the one group type the query reads
 	}
 	if key, ok := strings.CutPrefix(field, "user."); ok {
 		if !propKeyRe.MatchString(key) {
@@ -58,6 +83,9 @@ func stringExpr(field string) (string, []any, error) {
 func numberExpr(field string) (string, []any, error) {
 	if key, ok := strings.CutPrefix(field, "user."); ok && propKeyRe.MatchString(key) {
 		return "toFloat64OrZero(uprops[?])", []any{key}, nil
+	}
+	if typ, key, ok := groupField(field); ok && ValidGroupType(typ) && propKeyRe.MatchString(key) {
+		return "toFloat64OrZero(gprops[?])", []any{key}, nil
 	}
 	key, ok := strings.CutPrefix(field, "props.")
 	if !ok || !propKeyRe.MatchString(key) {

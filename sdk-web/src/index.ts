@@ -1,7 +1,9 @@
-import { Client } from "./client";
-import type { Config, Props } from "@infooverload/core";
+import { Client, type WebConfig } from "./client";
+import type { Props } from "@infooverload/core";
 
 export { Client } from "./client";
+export type { WebConfig } from "./client";
+export type { AutocaptureOptions } from "./autocapture";
 export { EventQueue, MemoryStorage } from "@infooverload/core";
 export type { Config, EventContext, EventPayload, EventType, Props, SendResult, Storage, Transport } from "@infooverload/core";
 
@@ -12,7 +14,7 @@ function client(): Client | undefined {
   return instance;
 }
 
-export function init(config: Config): Client {
+export function init(config: WebConfig): Client {
   if (instance) {
     console.warn("[infoOverload] init() called more than once; returning the existing client");
     return instance;
@@ -35,6 +37,15 @@ export function identify(userId: string, traits?: Props): void {
 
 export function setUserProperties(props: Props): void {
   client()?.setUserProperties(props);
+}
+
+/** Puts later events in a group (company, team…); see Client.group. */
+export function group(type: string, key: string, traits?: Props): void {
+  client()?.group(type, key, traits);
+}
+
+export function removeGroup(type: string): void {
+  client()?.removeGroup(type);
 }
 
 export function reset(): void {

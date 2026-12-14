@@ -2,6 +2,7 @@ package api
 
 import (
 	"encoding/json"
+	"errors"
 	"net/http"
 	"strings"
 	"time"
@@ -23,7 +24,11 @@ type alertBody struct {
 	Name       string            `json:"name"`
 	Definition alerts.Definition `json:"definition"`
 	Webhook    string            `json:"webhook_url"`
-	Enabled    *bool             `json:"enabled"`
+	// Emails: recipients with an account here (nil keeps the current ones on update).
+	Emails []string `json:"emails"`
+	// RemoveWebhook drops the webhook on update (emails only).
+	RemoveWebhook bool  `json:"remove_webhook"`
+	Enabled       *bool `json:"enabled"`
 }
 
 func (h *Handler) parseAlert(w http.ResponseWriter, r *http.Request, creating bool) (alertBody, json.RawMessage, bool) {
@@ -41,12 +46,23 @@ func (h *Handler) parseAlert(w http.ResponseWriter, r *http.Request, creating bo
 		return b, nil, false
 	}
 	b.Webhook = strings.TrimSpace(b.Webhook)
-	if b.Webhook != "" || creating {
+	if b.Webhook != "" || (creating && len(b.Emails) == 0) {
 		if err := h.alerts.Notifier.CheckURL(b.Webhook); err != nil {
+			if b.Webhook == "" && h.mailOn() {
+				err = errors.New("add a webhook URL or email recipients")
+			}
 			http.Error(w, err.Error(), http.StatusBadRequest)
 			return b, nil, false
 		}
 	}
+	ctx, cancel := h.adminCtx(r)
+	defer cancel()
+	emails, err := h.checkRecipients(ctx, b.Emails)
+	if err != nil {
+		http.Error(w, err.Error(), http.StatusBadRequest)
+		return b, nil, false
+	}
+	b.Emails = emails
 	raw, _ := json.Marshal(b.Definition)
 	return b, raw, true
 }
@@ -93,12 +109,12 @@ func (h *Handler) handleCreateAlert(w http.ResponseWriter, r *http.Request) {
 	ctx, cancel := h.adminCtx(r)
 	defer cancel()
 	enabled := b.Enabled == nil || *b.Enabled
-	a, err := h.meta.CreateAlert(ctx, meta.Alert{ID: auth.NewID("al_"), ProjectID: id, Name: b.Name, Definition: raw, WebhookURL: b.Webhook, Enabled: enabled}, p.userID())
+	a, err := h.meta.CreateAlert(ctx, meta.Alert{ID: auth.NewID("al_"), ProjectID: id, Name: b.Name, Definition: raw, WebhookURL: b.Webhook, Emails: b.Emails, Enabled: enabled}, p.userID())
 	if err != nil {
 		h.adminFail(w, err)
 		return
 	}
-	h.audit(ctx, p, "alert.created", a.Name, map[string]any{"project": id, "webhook": a.WebhookHint})
+	h.audit(ctx, p, "alert.created", a.Name, map[string]any{"project": id, "webhook": a.WebhookHint, "emails": a.Emails})
 	w.Header().Set("Content-Type", "application/json")
 	w.WriteHeader(http.StatusCreated)
 	_ = json.NewEncoder(w).Encode(a)
@@ -131,7 +147,16 @@ func (h *Handler) handleUpdateAlert(w http.ResponseWriter, r *http.Request) {
 	}
 	ctx, cancel := h.adminCtx(r)
 	defer cancel()
-	a.Name, a.Definition, a.WebhookURL = b.Name, raw, b.Webhook
+	hasWebhook := (a.WebhookURL != "" && !b.RemoveWebhook) || b.Webhook != ""
+	emails := a.Emails
+	if b.Emails != nil {
+		emails = b.Emails
+	}
+	if !hasWebhook && len(emails) == 0 {
+		http.Error(w, "an alert needs a webhook or email recipients", http.StatusBadRequest)
+		return
+	}
+	a.Name, a.Definition, a.WebhookURL, a.Emails, a.ClearWebhook = b.Name, raw, b.Webhook, b.Emails, b.RemoveWebhook && b.Webhook == ""
 	if b.Enabled != nil {
 		a.Enabled = *b.Enabled
 	}

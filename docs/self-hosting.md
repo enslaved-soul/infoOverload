@@ -72,6 +72,30 @@ Operating notes:
 - **Calling the query API.** It isn't published. Call it through the dashboard host: `https://app.example.com/api/v1/query` with a read key.
 - **Single point of failure.** One server is one point of failure. Backups bound the data loss to a day; [Scaling](scaling.md) removes the single point.
 
+## Email
+
+infoOverload sends four kinds of email: invites, password resets (including **Forgot your password?** on the sign-in page), alerts and digests. It needs an SMTP server; any email service offers one (Amazon SES, Postmark, SendGrid, Mailgun, Resend, Google Workspace). Without one, email is off: invites and resets are links an admin copies and passes on, and alerts and digests use webhooks.
+
+Set these in `.env.prod`, then restart the query service:
+
+```sh
+SMTP_HOST=email-smtp.eu-west-1.amazonaws.com
+SMTP_PORT=587                 # 587 with SMTP_TLS=starttls (the default), or 465 with SMTP_TLS=tls
+SMTP_USERNAME=...
+SMTP_PASSWORD=...
+SMTP_FROM="infoOverload <analytics@example.com>"
+```
+
+- `SMTP_FROM` must be an address your service is allowed to send for (usually a verified domain with SPF and DKIM), or messages land in spam or are refused.
+- Links in messages point at `APP_URL`, which the production compose file sets to `https://DASHBOARD_HOST`. The query service refuses to start with `SMTP_HOST` set and no `APP_URL`.
+- `SMTP_TLS=none` sends unencrypted, and passwords are then only sent to a server on `localhost`. Use it only for a relay on the same machine, or for the dev stack's Mailpit (<http://localhost:8025> shows every message the dev stack sends).
+
+**Check it** in the Control panel: the Email row shows the server and sender, and **Send me a test email** sends one to you at once and shows the server's error if it fails.
+
+**How sending works.** Messages are written to an outbox table in Postgres and sent in the background within a few seconds, so a slow mail server never slows the dashboard. Each message is claimed by one query replica at a time. A failed send is retried after 1, 5 and 30 minutes, then 2 and 6 hours, up to 6 attempts; the Control panel shows how many are waiting and failed. Messages are deleted after 30 days, and invite and reset messages lose their body (the link) as soon as they're sent or given up on.
+
+**What can be emailed to whom.** Invites and resets go to the account's own address. Alerts and digests go only to addresses of enabled accounts on this installation, at most 10 each, so nobody can use them to send mail to outside addresses. Password resets requested from the sign-in page are limited to 3 per account per hour, and the form answers the same way for every address, so it can't be used to find out who has an account.
+
 ## Backups
 
 The `backup` service backs up both stateful stores every day at `BACKUP_HOUR` (UTC):
@@ -131,7 +155,8 @@ With `DEMO_PROJECT_ID=p_demo`, the query service also extends the demo to the pr
 | `QUERY_MAX_MEMORY` | query | 1 GiB | Bytes per report; the Control panel can override it |
 | `QUERY_READ_KEYS`, `INGESTOR_WRITE_KEYS` | query, ingest-api | | Static `key:project_id,…` lists in addition to dashboard-managed keys |
 | `COOKIE_SECURE` | query | auto | `1` always sets `Secure` (the prod stack does), `0` never |
-| `APP_URL` | query | prod: `https://DASHBOARD_HOST` | Linked from alert and digest messages |
+| `APP_URL` | query | prod: `https://DASHBOARD_HOST` | Linked from emails, alerts and digests; required when `SMTP_HOST` is set |
+| `SMTP_HOST`, `SMTP_PORT`, `SMTP_TLS`, `SMTP_USERNAME`, `SMTP_PASSWORD`, `SMTP_FROM` | query | email off; `587`, `starttls` | See [Email](#email) |
 | `ALERT_WEBHOOK_ALLOW_PRIVATE` | query | | `1` allows webhooks to internal addresses |
 | `SECRETS_KEY` | query | `ADMIN_SECRET` | Encrypts stored AI API keys. Changing the secret in use makes saved keys unreadable (they must be entered again); `gen-env.sh` generates a dedicated one. |
 | `AI_ALLOW_PRIVATE_ENDPOINTS` | query | dev: `1` | `1` lets AI connections use endpoints on a private network, such as Ollama next to the stack |

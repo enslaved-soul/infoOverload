@@ -25,7 +25,7 @@ const sdk = createSDK({
   },
 });
 
-export const { init, track, screen, trackDeepLink, identify, setUserProperties, reset, flush } = sdk;
+export const { init, track, screen, trackDeepLink, identify, setUserProperties, group, removeGroup, reset, flush } = sdk;
 
 export { RNClient } from "./client";
 export type { RNConfig } from "./client";

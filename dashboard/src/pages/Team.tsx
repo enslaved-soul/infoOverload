@@ -55,7 +55,7 @@ function LinkBox({ title, url, note, onClose }: { title: string; url: string; no
   );
 }
 
-function InviteForm({ projects, canOwner, onCreated }: { projects: Project[]; canOwner: boolean; onCreated: (inv: Invite, token: string) => void }) {
+function InviteForm({ projects, canOwner, onCreated }: { projects: Project[]; canOwner: boolean; onCreated: (inv: Invite, token: string, emailed: boolean) => void }) {
   const [email, setEmail] = useState("");
   const [role, setRole] = useState<InstanceRole>("member");
   const [access, setAccess] = useState<Membership[]>([]);
@@ -65,7 +65,7 @@ function InviteForm({ projects, canOwner, onCreated }: { projects: Project[]; ca
     e.preventDefault(); setBusy(true); setErr(null);
     try {
       const r = await api.invite(email.trim(), role, role === "member" ? access : []);
-      onCreated(r.invite, r.token); setEmail(""); setAccess([]);
+      onCreated(r.invite, r.token, !!r.emailed); setEmail(""); setAccess([]);
     } catch (x) { setErr((x as Error).message); }
     setBusy(false);
   };
@@ -201,7 +201,7 @@ export function Team({ me, projects, toast }: { me: User; projects: Project[]; t
                             <div className="row wrap" style={{ marginTop: 10 }}>
                               <button className="btn small" disabled={u.disabled} onClick={() => act(async () => {
                                 const r = await api.resetLink(u.id);
-                                setLink({ title: `Password reset link for ${u.email}`, url: linkFor(r.token), note: "Works once, for 24 hours. Send it to them privately; opening it lets them choose a new password and signs out their other sessions." });
+                                setLink({ title: `Password reset link for ${u.email}`, url: linkFor(r.token), note: (r.emailed ? `We've emailed this link to ${u.email}. ` : "Send it to them privately. ") + "It works once, for 24 hours; opening it lets them choose a new password and signs out their other sessions." });
                               })}>Reset password link</button>
                               <button className="btn small" onClick={() => act(() => api.updateUser(u.id, { disabled: !u.disabled }), u.disabled ? `Enabled ${u.email}` : `Disabled ${u.email}`)}>
                                 {u.disabled ? "Enable" : "Disable (signs them out)"}
@@ -238,8 +238,10 @@ export function Team({ me, projects, toast }: { me: User; projects: Project[]; t
             </>
           )}
         </div>
-        <InviteForm projects={projects} canOwner={isOwner} onCreated={(inv, token) => {
-          setLink({ title: `Invite link for ${inv.email}`, url: linkFor(token), note: "Works once, for 7 days. Send it to them; they choose their own password. There is no email sending, so this is the only copy." });
+        <InviteForm projects={projects} canOwner={isOwner} onCreated={(inv, token, emailed) => {
+          setLink({ title: `Invite link for ${inv.email}`, url: linkFor(token), note: emailed
+            ? `We've emailed this link to ${inv.email}; you can also send it yourself. It works once, for 7 days, and they choose their own password.`
+            : "Works once, for 7 days. Send it to them; they choose their own password. Email isn't set up on this server, so this is the only copy." });
           load();
         }} />
       </div>

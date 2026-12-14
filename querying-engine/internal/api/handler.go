@@ -17,6 +17,7 @@ import (
 	"github.com/enslaved-soul/infoOverload/querying-engine/internal/alerts"
 	"github.com/enslaved-soul/infoOverload/querying-engine/internal/auth"
 	"github.com/enslaved-soul/infoOverload/querying-engine/internal/demo"
+	"github.com/enslaved-soul/infoOverload/querying-engine/internal/mail"
 	"github.com/enslaved-soul/infoOverload/querying-engine/internal/meta"
 	"github.com/enslaved-soul/infoOverload/querying-engine/internal/query"
 )
@@ -82,6 +83,9 @@ type Handler struct {
 	// Asking questions (ask.go): aiPrivate allows AI endpoints on private networks; aiClient makes the calls.
 	aiPrivate bool
 	aiClient  *http.Client
+	// Email (mailapi.go): the SMTP server, and the dashboard's address for links.
+	mail   mail.Config
+	appURL string
 }
 
 func NewHandler(conn driver.Conn, store *meta.Store, readKeys map[string]string, signer *auth.Signer, setupSecret string) *Handler {
@@ -136,6 +140,9 @@ func (h *Handler) Register(mux *http.ServeMux) {
 	mux.HandleFunc("GET /v1/meta/values", h.handleMetaValues)
 	mux.HandleFunc("GET /v1/meta/schema", h.handleMetaSchema)
 	mux.HandleFunc("GET /v1/meta/person-properties", h.handleMetaPersonProperties)
+	mux.HandleFunc("GET /v1/meta/groups", h.handleMetaGroups)
+	mux.HandleFunc("POST /v1/groups", h.handleGroups)
+	mux.HandleFunc("GET /v1/groups/{type}/{key}", h.handleGroupProfile)
 	mux.HandleFunc("GET /v1/meta/definitions", h.handleDefinitions)
 	mux.HandleFunc("POST /v1/cohorts/preview", h.handleCohortPreview)
 	mux.HandleFunc("POST /v1/people", h.handlePeople)
@@ -146,6 +153,7 @@ func (h *Handler) Register(mux *http.ServeMux) {
 	mux.HandleFunc("GET /v1/auth/config", h.handleAuthConfig)
 	mux.HandleFunc("POST /v1/auth/setup", h.handleSetup)
 	mux.HandleFunc("POST /v1/auth/login", h.handleLogin)
+	mux.HandleFunc("POST /v1/auth/forgot", h.handleForgotPassword)
 	mux.HandleFunc("POST /v1/auth/logout", h.handleLogout)
 	mux.HandleFunc("POST /v1/auth/demo", h.handleDemoLogin)
 	mux.HandleFunc("GET /v1/auth/me", h.handleMe)
@@ -213,6 +221,7 @@ func (h *Handler) Register(mux *http.ServeMux) {
 	mux.HandleFunc("GET /v1/admin/system", h.instanceAdmin(h.handleSystem))
 	mux.HandleFunc("PUT /v1/admin/system/settings", h.instanceAdmin(h.handleUpdateTuning))
 	mux.HandleFunc("POST /v1/admin/system/actions", h.instanceAdmin(h.handleSystemAction))
+	mux.HandleFunc("POST /v1/admin/system/test-email", h.instanceAdmin(h.handleTestEmail))
 }
 
 func (h *Handler) handleHealth(w http.ResponseWriter, _ *http.Request) {
@@ -226,6 +235,8 @@ func (h *Handler) handleHealth(w http.ResponseWriter, _ *http.Request) {
 // same (filters, group_by, compare); each type reads what it needs.
 type queryRequest struct {
 	Type string `json:"type"` // trends | funnel | retention | active | flows | lifecycle | frequency | sessions | experiment
+	// Unit counts groups of this type ("company") instead of people: unique companies, company funnels and retention.
+	Unit string `json:"unit"`
 	From string `json:"from"`
 	To   string `json:"to"`
 
@@ -342,6 +353,10 @@ func (h *Handler) handleQuery(w http.ResponseWriter, r *http.Request) {
 }
 
 func (h *Handler) runQuery(ctx context.Context, q *query.Q, body queryRequest, from, to time.Time) (result any, err error) {
+	if body.Unit != "" && !query.ValidGroupType(body.Unit) {
+		return nil, fmt.Errorf("%w: unknown group type %q", query.ErrInvalid, body.Unit)
+	}
+	q.Unit = body.Unit
 	switch body.Type {
 	case "trends":
 		result, err = q.Trends(ctx, query.TrendsSpec{

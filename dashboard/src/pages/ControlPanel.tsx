@@ -112,6 +112,21 @@ export function ControlPanel({ isOwner, toast }: { isOwner: boolean; toast: (m: 
               </dd>
             </>}
             <dt>Backups</dt><dd><BackupStatus b={info.backup} /></dd>
+            <dt>Email</dt>
+            <dd>
+              {info.email.error ? <span className="error">{info.email.error}</span> : !info.email.data.enabled
+                ? <span className="muted">not set up: invites and resets are links you pass on (set SMTP_HOST and SMTP_FROM)</span>
+                : <>
+                  ● {info.email.data.from} via {info.email.data.host} · {fmt(info.email.data.sent_24h ?? 0)} sent today
+                  {(info.email.data.pending ?? 0) > 0 && <> · {fmt(info.email.data.pending ?? 0)} waiting</>}
+                  {(info.email.data.failed_7d ?? 0) > 0 && <span className="error"> · {fmt(info.email.data.failed_7d ?? 0)} failed this week{info.email.data.last_error ? `: ${info.email.data.last_error}` : ""}</span>}
+                </>}
+              <div><button className="btn ghost small" style={{ marginTop: 4 }} disabled={busy === "mail"} onClick={async () => {
+                setBusy("mail");
+                try { const r = await api.testEmail(); toast(r.ok ? `Sent a test email to ${r.to}` : `Email failed: ${r.error}`); } catch (e) { toast((e as Error).message); }
+                setBusy("");
+              }}>Send me a test email</button></div>
+            </dd>
             <dt>Postgres</dt><dd>{info.postgres.error ? <span className="error">down: {info.postgres.error}</span> : <>● up · {info.postgres.data.version} · {bytes(info.postgres.data.bytes)}</>}</dd>
             {j && <>
               <dt>People</dt><dd>{j.users} accounts · {j.active_sessions} signed-in sessions</dd>
