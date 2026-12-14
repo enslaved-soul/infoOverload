@@ -137,7 +137,8 @@ export interface Report {
   colors: Record<string, string>;
 }
 
-export interface DashboardItem { id: string; title: string; report: Report }
+/** A dashboard card: a saved report, or (with text) a written note such as an answer saved from Ask AI. */
+export interface DashboardItem { id: string; title: string; report: Report; text?: string }
 export interface Dashboard { id: string; project_id: string; name: string; items: DashboardItem[] }
 
 export interface Point { bucket: string; value: number }
@@ -337,6 +338,9 @@ export type AskEvent =
   | { type: "note"; text: string }
   | { type: "report"; title: string; report: unknown; from: string; to: string; result: unknown }
   | { type: "answer"; text: string }
+  | { type: "proposal"; kind: "dashboard"; dashboard: string; existing: boolean; charts: string[]; include_answer: boolean }
+  | { type: "proposal"; kind: "cohort"; name: string; definition: CohortDef; size: number }
+  | { type: "proposal"; kind: "note"; at: string; date: string; text: string }
   | { type: "error"; message: string }
   | { type: "done"; input_tokens: number; output_tokens: number; connection: string; model: string };
 /** An earlier question, sent with follow-ups so they can build on it. */

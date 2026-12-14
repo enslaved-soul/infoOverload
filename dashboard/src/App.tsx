@@ -191,7 +191,7 @@ export default function App() {
             <PageBoundary resetKey={`${current}:${project.id}`}>
               {current === "overview" && <Overview key={project.id} project={project.id} explore={explore} />}
               {current === "cohorts" && <Cohorts key={project.id} project={project.id} readOnly={readOnly} explore={explore} openPeople={openPeople} toast={toast} />}
-              {current === "ask" && user && <Ask project={project.id} projectName={project.name} explore={explore} toast={toast} />}
+              {current === "ask" && user && <Ask project={project.id} projectName={project.name} canEdit={!readOnly} explore={explore} open={setPage} toast={toast} />}
               {current === "insights" && <Insights key={project.id} project={project.id} report={report} setReport={setReport} toast={toast} readOnly={readOnly} openPeople={openPeople} />}
               {current === "people" && <People key={project.id} project={project.id} query={peopleQuery} setQuery={setPeopleQuery} readOnly={readOnly} toast={toast} canDelete={role === "admin" && !isDemo} />}
               {current === "events" && <Events project={project.id} explore={explore} canEdit={!readOnly} toast={toast} />}

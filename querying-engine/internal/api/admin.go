@@ -352,9 +352,18 @@ func (h *Handler) handleUpdateDashboard(w http.ResponseWriter, r *http.Request) 
 	if !decode(w, r, &body) {
 		return
 	}
-	if body.Items != nil && !json.Valid(body.Items) {
-		http.Error(w, "items must be JSON", http.StatusBadRequest)
-		return
+	if body.Items != nil {
+		var items []dashItem
+		if err := json.Unmarshal(body.Items, &items); err != nil {
+			http.Error(w, "items must be a list of cards", http.StatusBadRequest)
+			return
+		}
+		for _, it := range items {
+			if len(it.Text) > 20000 || len(it.Title) > 300 {
+				http.Error(w, "a card's title or text is too long", http.StatusBadRequest)
+				return
+			}
+		}
 	}
 	ctx, cancel := h.adminCtx(r)
 	defer cancel()

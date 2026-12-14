@@ -64,6 +64,52 @@ func askTools() []ai.Tool {
 			Schema:      jObj(map[string]any{}),
 		},
 		{
+			Name:        "list_dashboards",
+			Description: "Lists the project's dashboards by name, with how many cards each has, to save to an existing one.",
+			Schema:      jObj(map[string]any{}),
+		},
+		{
+			Name: "propose_dashboard_save",
+			Description: "Offers to save charts from this conversation (and the written answer) to a dashboard. Nothing is saved until the " +
+				"person clicks Save on the offer. Use it only when they ask to save, keep, pin or add something to a dashboard.",
+			Schema: jObj(map[string]any{
+				"dashboard":      jStr("An existing dashboard's exact name, or a short name for a new one."),
+				"charts":         jArr(jStr("A chart title from this conversation."), "Titles of the charts to save; [] for every chart in your current answer."),
+				"include_answer": jBool("Also save your written answer as a text card next to the charts."),
+			}, "dashboard", "charts", "include_answer"),
+		},
+		{
+			Name: "propose_cohort",
+			Description: "Offers to save a cohort (a named group of people, usable as a filter in every report). Nothing is saved until the " +
+				"person clicks Save. Use it when they ask to save, segment or keep track of a group of people. The current size is checked first.",
+			Schema: jObj(map[string]any{
+				"name":  jStr("A short descriptive name, e.g. \"Signed up but never bought\"."),
+				"match": jEnum("Whether people must match all conditions or any of them.", "all", "any"),
+				"conditions": jArr(jObj(map[string]any{
+					"type": jEnum("did = did the event; did_not = didn't; first_seen = first seen recently; property = has a person property; "+
+						"funnel = reached or dropped off at a funnel step.", "did", "did_not", "first_seen", "property", "funnel"),
+					"event":       jStr(`did / did_not: the event, or "" for any event. Otherwise "".`),
+					"filters":     jArr(filterSchema, `did / did_not / funnel: filters on the events. property: "user.<key>" filters. Otherwise [].`),
+					"op":          jEnum("did: at least, at most or exactly count times.", "gte", "lte", "eq"),
+					"count":       jInt("did: how many times (e.g. 1)."),
+					"days":        jInt("Within the last N days (1 to 365)."),
+					"steps":       jArr(jStr("An event name."), "funnel: the steps, in order. Otherwise []."),
+					"window_days": jInt("funnel: days to complete the funnel. Otherwise 0."),
+					"step":        jInt("funnel: the step number (1-based). Otherwise 0."),
+					"mode":        jEnum(`funnel: "reached" the step, or "dropped" (reached it and went no further). Otherwise "reached".`, "reached", "dropped"),
+				}, "type", "event", "filters", "op", "count", "days", "steps", "window_days", "step", "mode"), "1 to 6 conditions."),
+			}, "name", "match", "conditions"),
+		},
+		{
+			Name: "propose_note",
+			Description: "Offers to add a note to the project's charts on a date (\"v2.3 shipped\", \"spring campaign\"); it shows as a line on " +
+				"every time chart. Nothing is saved until the person clicks Save. Use it only when they ask to mark or note a date.",
+			Schema: jObj(map[string]any{
+				"date": jStr("The day, YYYY-MM-DD, in the project's time zone."),
+				"text": jStr("The note, at most 200 characters."),
+			}, "date", "text"),
+		},
+		{
 			Name: "trends",
 			Description: "Runs a trends report: how metrics change over time. Up to 5 metrics (named A, B, C… in order), an optional " +
 				"formula over them, a breakdown, and comparison with the previous period. With ranking true and a breakdown, it " +
@@ -203,6 +249,11 @@ How to work:
 - Usually one report answers a question; run a second only when the question needs it (for example, to compare two definitions). Each chart needs a clear title and a sensible range: the range the person named, otherwise 30d (90d for retention by week, 180d by month).
 - "People", "users" and "customers" mean distinct people (measure unique_users); the product links each device to the account it signs in to, so a person counts once.
 - Person properties (from identify) are "user.<key>"; event properties are "props.<key>".
+
+Saving:
+- You can't save or change anything yourself. When the person asks to save, keep or pin something, create a cohort or segment, or mark a date, use the propose_ tools: they get the offer with a Save button, and nothing happens unless they click it. Afterwards say it's ready to save; never say it was saved.
+- Don't propose saves they didn't ask for. If an answer seems worth keeping, you may end with one short sentence offering to save it.
+- If the person can't save in this project (the question says so), explain that an editor can, instead of proposing.
 
 How to answer:
 - Lead with the direct answer and the numbers that support it, with the time range. Two to five short sentences, or a few bullets. No tables or headings: the chart is already on screen.

@@ -223,3 +223,71 @@ func askFixture(t *testing.T) (*Handler, *meta.Store, string) {
 	h := NewHandler(ch, st, nil, nil, "").WithAI(true)
 	return h, st, p.ID
 }
+
+// Offers to save: the server checks each one (chart titles, the cohort definition and its size, the date) and
+// shows it with a Save button; the model can't save anything, and gets nothing to offer a viewer.
+func TestIntegrationAskProposals(t *testing.T) {
+	ctx := context.Background()
+	h, st, project := askFixture(t)
+	turn := 0
+	model := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		turn++
+		if turn%2 == 1 {
+			_, _ = io.WriteString(w, `{"choices":[{"finish_reason":"tool_calls","message":{"role":"assistant","content":null,"tool_calls":[
+				{"id":"r","type":"function","function":{"name":"trends","arguments":"{\"title\":\"Sign-ups\",\"range\":\"7d\",\"metrics\":[{\"event\":\"signup\",\"measure\":\"total\",\"property\":\"\",\"filters\":[]}],\"formula\":\"\",\"filters\":[],\"group_by\":\"\",\"granularity\":\"day\",\"compare\":false,\"ranking\":false}"}},
+				{"id":"d","type":"function","function":{"name":"propose_dashboard_save","arguments":"{\"dashboard\":\"Growth\",\"charts\":[],\"include_answer\":true}"}},
+				{"id":"bad","type":"function","function":{"name":"propose_dashboard_save","arguments":"{\"dashboard\":\"Growth\",\"charts\":[\"Not a chart\"],\"include_answer\":false}"}},
+				{"id":"c","type":"function","function":{"name":"propose_cohort","arguments":"{\"name\":\"Signed up\",\"match\":\"all\",\"conditions\":[{\"type\":\"did\",\"event\":\"signup\",\"filters\":[],\"op\":\"gte\",\"count\":1,\"days\":30,\"steps\":[],\"window_days\":0,\"step\":0,\"mode\":\"reached\"}]}"}},
+				{"id":"n","type":"function","function":{"name":"propose_note","arguments":"{\"date\":\"2026-12-01\",\"text\":\"Spring campaign\"}"}}]}}]}`)
+			return
+		}
+		_, _ = io.WriteString(w, `{"choices":[{"finish_reason":"stop","message":{"role":"assistant","content":"Ready to save."}}]}`)
+	}))
+	defer model.Close()
+	str := func(v string) *string { return &v }
+	conn, err := st.CreateAIConnection(ctx, "ai_p", "", meta.AIConnectionInput{Name: str("fake"), Provider: str("openai"), Model: str("m"), BaseURL: str(model.URL)})
+	if err != nil {
+		t.Fatal(err)
+	}
+	proj, _ := st.Project(ctx, project)
+
+	for _, canSave := range []bool{true, false} {
+		rec := httptest.NewRecorder()
+		run := &askRun{h: h, project: proj, conn: conn, out: &sse{w: rec, f: rec}, events: map[string]bool{}, canSave: canSave}
+		var usage meta.AIUsage
+		if _, err := run.ask(ctx, "", askBody{Question: "Save this"}, &usage); err != nil {
+			t.Fatal(err)
+		}
+		var props []map[string]any
+		for _, e := range sseEvents(t, rec.Body.String()) {
+			if e["type"] == "proposal" {
+				props = append(props, e)
+			}
+		}
+		if !canSave {
+			if len(props) != 0 {
+				t.Errorf("a viewer got offers: %v", props)
+			}
+			continue
+		}
+		if len(props) != 3 {
+			t.Fatalf("offers = %v, want dashboard, cohort, note (the bad chart title refused)", props)
+		}
+		if d := props[0]; d["kind"] != "dashboard" || d["dashboard"] != "Growth" || d["existing"] != false || fmt.Sprint(d["charts"]) != "[Sign-ups]" || d["include_answer"] != true {
+			t.Errorf("dashboard offer = %v", d)
+		}
+		if c := props[1]; c["kind"] != "cohort" || c["size"].(float64) != 3 {
+			t.Errorf("cohort offer = %v (3 people signed up)", c)
+		}
+		if n := props[2]; n["kind"] != "note" || n["text"] != "Spring campaign" || !strings.HasPrefix(n["at"].(string), "2026-12-01") {
+			t.Errorf("note offer = %v", n)
+		}
+		// Offers only: nothing was saved.
+		if ds, _ := st.Dashboards(ctx, project); len(ds) != 0 {
+			t.Errorf("dashboards saved by the model: %v", ds)
+		}
+		if cs, _ := st.Cohorts(ctx, project); len(cs) != 0 {
+			t.Errorf("cohorts saved by the model: %v", cs)
+		}
+	}
+}

@@ -67,6 +67,16 @@ Ask a question in plain language ("which traffic source brings the most sign-ups
 - The server validates every tool call and sends mistakes back for the model to correct. A question is capped at 6 reports and 16 tool calls.
 - Event names and property values are passed to the model as data, never as instructions, and no tool can change anything.
 
+**Saving.** Editors and above can keep what an answer found:
+- **Save** on any chart adds it to a dashboard.
+- **Save answer to a dashboard** adds the answer's charts and its text, as a text card.
+- **Asking the AI to save** ("save this to a Churn dashboard", "keep the people who dropped off at checkout as a cohort", "note that the campaign started on 1 December"): the AI offers it as a card with **Save** and **Dismiss**, and nothing is saved until you click.
+  - The server checks every offer first: chart titles must come from the conversation, cohort definitions must be valid (the card shows the cohort's current size), and note dates must be real.
+  - Saving uses your own permissions; viewers get no offers.
+  - The AI can't save, change or delete anything itself, so text in your data that tries to instruct it can at most produce an offer you can dismiss.
+
+Text cards also show on shared dashboard links, and digests skip them.
+
 **Connections** (Ask AI → Connections). A connection is a provider, a model and an API key, used for everyone in the installation and billed to that key:
 
 | Provider | |
@@ -99,7 +109,7 @@ Turn off **Share report numbers with the model** and it only chooses and runs re
 
 ## Dashboards, sharing and alerts
 
-**Dashboards.** Save any report from Insights to a board.
+**Dashboards.** Save any report from Insights (or a chart or answer from Ask AI) to a board. Answers become text cards.
 
 **Chart notes.** Mark a date ("v2.3 shipped", "spring campaign") with **+ Add note** under any time chart (editors). Notes appear as a dashed line on every time chart in the project, including dashboards and share links.
 

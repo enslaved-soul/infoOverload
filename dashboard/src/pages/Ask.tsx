@@ -3,9 +3,17 @@ import { api } from "../api";
 import { AIConnections } from "../components/AIConnections";
 import { ReportView } from "../components/ReportView";
 import { QueryRunner } from "../components/useReport";
-import { normalizeReport, type AIStatus, type AskEvent, type AskTurn, type Report } from "../types";
+import { RichText } from "../components/RichText";
+import { SaveModal, type NewCard } from "../components/SaveModal";
+import { normalizeReport, type AIStatus, type AskEvent, type AskTurn, type CohortDef, type Report } from "../types";
 
 interface Chart { title: string; raw: unknown; report: Report; result: unknown }
+/** Something the AI offered to save; nothing is saved until the person clicks. */
+type Proposal = (
+  | { kind: "dashboard"; dashboard: string; existing: boolean; charts: string[]; include_answer: boolean }
+  | { kind: "cohort"; name: string; definition: CohortDef; size: number }
+  | { kind: "note"; at: string; date: string; text: string }
+) & { state?: "saving" | "saved" | "dismissed"; error?: string };
 interface Turn {
   question: string;
   status: string;
@@ -14,6 +22,7 @@ interface Turn {
   answer: string;
   error: string;
   done: boolean;
+  proposals: Proposal[];
   usage?: { input_tokens: number; output_tokens: number; connection: string; model: string };
 }
 
@@ -28,9 +37,13 @@ const EXAMPLES = [
  * Ask questions in plain language. The installation's AI connection picks and runs reports; each chart appears as
  * it is run, then the written answer. People who may manage AI also see the Connections tab.
  */
-export function Ask({ project, projectName, explore, toast }: {
-  project: string; projectName: string; explore: (r: Report) => void; toast: (m: string) => void;
+export function Ask({ project, projectName, canEdit, explore, open, toast }: {
+  project: string; projectName: string;
+  /** Editors and above can save dashboards, cohorts and notes. */
+  canEdit: boolean;
+  explore: (r: Report) => void; open: (page: "dashboards" | "cohorts") => void; toast: (m: string) => void;
 }) {
+  const [saving, setSaving] = useState<{ cards: NewCard[]; preset?: string } | null>(null);
   const [status, setStatus] = useState<AIStatus | null>(null);
   const [err, setErr] = useState<string | null>(null);
   const [tab, setTab] = useState<"ask" | "connections">("ask");
@@ -52,7 +65,7 @@ export function Ask({ project, projectName, explore, toast }: {
     q = q.trim();
     if (!q || busy) return;
     const history: AskTurn[] = turns.filter((t) => t.answer).map((t) => ({ question: t.question, answer: t.answer, reports: t.charts.map((c) => ({ title: c.title, report: c.raw })) }));
-    setTurns((ts) => [...ts, { question: q, status: "Starting", notes: [], charts: [], answer: "", error: "", done: false }]);
+    setTurns((ts) => [...ts, { question: q, status: "Starting", notes: [], charts: [], answer: "", error: "", done: false, proposals: [] }]);
     setQuestion("");
     const ctl = new AbortController();
     abort.current = ctl;
@@ -62,6 +75,7 @@ export function Ask({ project, projectName, explore, toast }: {
         case "note": update((t) => ({ ...t, notes: [...t.notes, e.text] })); break;
         case "report": update((t) => ({ ...t, charts: [...t.charts, { title: e.title, raw: e.report, report: normalizeReport(e.report), result: e.result }] })); break;
         case "answer": update((t) => ({ ...t, answer: e.text })); break;
+        case "proposal": { const { type: _t, ...p } = e; update((t) => ({ ...t, proposals: [...t.proposals, p as Proposal] })); break; }
         case "error": update((t) => ({ ...t, error: e.message })); break;
         case "done": update((t) => ({ ...t, usage: e })); break;
       }
@@ -75,6 +89,36 @@ export function Ask({ project, projectName, explore, toast }: {
     abort.current = null;
   };
   useEffect(() => { bottom.current?.scrollIntoView({ block: "end", behavior: "smooth" }); }, [turns.length]);
+
+  // Every chart in the conversation, latest first, so an offer's titles find the newest match.
+  const chartByTitle = (title: string, upTo: number) => {
+    for (let i = upTo; i >= 0; i--) {
+      const c = turns[i]?.charts.find((x) => x.title === title);
+      if (c) return c;
+    }
+    return undefined;
+  };
+  const answerCard = (t: Turn): NewCard => ({ title: t.question.length > 120 ? t.question.slice(0, 119) + "…" : t.question, text: t.answer, report: normalizeReport({}) });
+  const chartCard = (c: Chart): NewCard => ({ title: c.title, report: c.report });
+  const setProposal = (ti: number, pi: number, patch: Partial<Proposal>) =>
+    setTurns((ts) => ts.map((t, i) => i !== ti ? t : { ...t, proposals: t.proposals.map((p, j) => (j === pi ? { ...p, ...patch } as Proposal : p)) }));
+  const accept = async (ti: number, pi: number) => {
+    const t = turns[ti];
+    const p = t.proposals[pi];
+    if (p.kind === "dashboard") {
+      const cards = p.charts.map((title) => chartByTitle(title, ti)).filter((c): c is Chart => !!c).map(chartCard);
+      if (p.include_answer && t.answer) cards.push(answerCard(t));
+      setSaving({ cards, preset: p.dashboard });
+      return;
+    }
+    setProposal(ti, pi, { state: "saving", error: undefined });
+    try {
+      if (p.kind === "cohort") await api.createCohort(project, p.name, p.definition);
+      else await api.createAnnotation(project, p.at, p.text);
+      setProposal(ti, pi, { state: "saved" });
+      toast(p.kind === "cohort" ? `Saved cohort “${p.name}”` : `Added the note on ${p.date}`);
+    } catch (e) { setProposal(ti, pi, { state: undefined, error: (e as Error).message }); }
+  };
 
   if (err) return <p className="error">{err}</p>;
   if (!status) return <div className="card empty">Loading…</div>;
@@ -117,9 +161,20 @@ export function Ask({ project, projectName, explore, toast }: {
           {turns.map((t, i) => (
             <div className="ask-turn" key={i}>
               <div className="ask-q">{t.question}</div>
-              {t.charts.map((c, j) => <AnswerChart key={j} project={project} chart={c} explore={explore} />)}
+              {t.charts.map((c, j) => <AnswerChart key={j} project={project} chart={c} explore={explore} onSave={canEdit ? () => setSaving({ cards: [chartCard(c)] }) : undefined} />)}
               {!t.done && <div className="ask-status" role="status"><span className="spinner" aria-hidden="true" />{t.status}…</div>}
-              {t.answer && <div className="card ask-a"><AnswerText text={t.answer} /></div>}
+              {t.answer && <div className="card ask-a"><RichText text={t.answer} /></div>}
+              {t.proposals.map((p, j) => p.state === "dismissed" ? null : (
+                <ProposalCard key={j} p={p} canEdit={canEdit} onAccept={() => accept(i, j)} onDismiss={() => setProposal(i, j, { state: "dismissed" })}
+                  onOpen={() => open(p.kind === "cohort" ? "cohorts" : "dashboards")} />
+              ))}
+              {t.done && t.answer && canEdit && (
+                <div className="ask-actions">
+                  <button className="btn ghost small" onClick={() => setSaving({ cards: [...t.charts.map(chartCard), answerCard(t)] })}>
+                    Save answer{t.charts.length ? ` and ${t.charts.length === 1 ? "chart" : `${t.charts.length} charts`}` : ""} to a dashboard
+                  </button>
+                </div>
+              )}
               {t.error && <p className="error">{t.error}</p>}
               {t.done && t.usage && (
                 <div className="muted small ask-meta">{t.usage.model} via {t.usage.connection} · {(t.usage.input_tokens + t.usage.output_tokens).toLocaleString()} tokens</div>
@@ -127,6 +182,11 @@ export function Ask({ project, projectName, explore, toast }: {
             </div>
           ))}
           <div ref={bottom} />
+          {saving && <SaveModal project={project} cards={saving.cards} preset={saving.preset} onClose={() => setSaving(null)}
+            onSaved={(m) => {
+              setTurns((ts) => ts.map((t) => ({ ...t, proposals: t.proposals.map((p) => p.kind === "dashboard" && p.dashboard === saving.preset ? { ...p, state: "saved" } as Proposal : p) })));
+              setSaving(null); toast(m);
+            }} />}
           <form className="ask-box card" onSubmit={(e) => { e.preventDefault(); send(question); }}>
             <textarea value={question} rows={2} maxLength={2000} disabled={busy} aria-label="Your question"
               placeholder={turns.length ? "Ask a follow-up, e.g. “break that down by platform”" : "Ask a question about this project’s data"}
@@ -151,7 +211,7 @@ export function Ask({ project, projectName, explore, toast }: {
 }
 
 /** A chart from an answer: drawn from the result that came with it, re-run only if it changes. */
-function AnswerChart({ project, chart, explore }: { project: string; chart: Chart; explore: (r: Report) => void }) {
+function AnswerChart({ project, chart, explore, onSave }: { project: string; chart: Chart; explore: (r: Report) => void; onSave?: () => void }) {
   const first = useRef(true);
   const runner = useMemo(() => (r: Report) => {
     if (first.current && r === chart.report) {
@@ -165,7 +225,10 @@ function AnswerChart({ project, chart, explore }: { project: string; chart: Char
     <div className="card ask-chart">
       <div className="card-head">
         <h3>{chart.title}</h3>
-        <button className="btn ghost small" onClick={() => explore(chart.report)}>Open in Insights</button>
+        <div className="row">
+          {onSave && <button className="btn ghost small" onClick={onSave}>Save</button>}
+          <button className="btn ghost small" onClick={() => explore(chart.report)}>Open in Insights</button>
+        </div>
       </div>
       <QueryRunner.Provider value={runner}>
         <ReportView project={project} report={chart.report} compact={!wide} />
@@ -174,18 +237,28 @@ function AnswerChart({ project, chart, explore }: { project: string; chart: Char
   );
 }
 
-/** The written answer: paragraphs, and lines starting with "- " or "• " as a list. Plain text only. */
-function AnswerText({ text }: { text: string }) {
-  const blocks = text.replace(/\*\*(.+?)\*\*/g, "$1").split(/\n{2,}/);
+/** An offer from the AI to save something, with the person's Save / Dismiss. */
+function ProposalCard({ p, canEdit, onAccept, onDismiss, onOpen }: {
+  p: Proposal; canEdit: boolean; onAccept: () => void; onDismiss: () => void; onOpen: () => void;
+}) {
+  const what = p.kind === "dashboard"
+    ? <><b>Save to {p.existing ? "dashboard" : "a new dashboard"} “{p.dashboard}”</b>
+        {[p.charts.length ? `${p.charts.length} chart${p.charts.length === 1 ? "" : "s"}: ${p.charts.join(", ")}` : "", p.include_answer ? "the answer as a text card" : ""].filter(Boolean).join(", and ")}</>
+    : p.kind === "cohort"
+      ? <><b>Save cohort “{p.name}”</b>{p.size.toLocaleString()} {p.size === 1 ? "person" : "people"} right now · {p.definition.conditions.length} condition{p.definition.conditions.length === 1 ? "" : "s"}, usable as a filter in every report</>
+      : <><b>Add a note on {p.date}</b>“{p.text}”, shown on every time chart</>;
   return (
-    <>
-      {blocks.map((b, i) => {
-        const lines = b.split("\n").map((l) => l.trim()).filter(Boolean);
-        if (lines.length > 0 && lines.every((l) => /^[-•*]\s/.test(l))) {
-          return <ul key={i}>{lines.map((l, j) => <li key={j}>{l.replace(/^[-•*]\s+/, "")}</li>)}</ul>;
-        }
-        return <p key={i}>{lines.join(" ")}</p>;
-      })}
-    </>
+    <div className="proposal" role="group" aria-label="Offer to save">
+      <div className="what small">{what}</div>
+      <div className="row">
+        {p.state === "saved" ? <><span className="small">✓ Saved</span>{p.kind !== "note" && <button className="btn ghost small" onClick={onOpen}>{p.kind === "cohort" ? "View cohorts" : "View dashboards"}</button>}</>
+          : !canEdit ? <span className="muted small">Saving needs the editor role</span>
+            : <>
+              <button className="btn ghost small" onClick={onDismiss}>Dismiss</button>
+              <button className="btn primary small" disabled={p.state === "saving"} onClick={onAccept}>{p.kind === "dashboard" ? "Save…" : "Save"}</button>
+            </>}
+      </div>
+      {p.error && <p className="error small" style={{ flexBasis: "100%", margin: 0 }}>{p.error}</p>}
+    </div>
   );
 }

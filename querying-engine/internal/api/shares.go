@@ -24,7 +24,11 @@ type dashItem struct {
 	ID     string          `json:"id"`
 	Title  string          `json:"title"`
 	Report json.RawMessage `json:"report"`
+	// Text makes the card a written note (an answer saved from Ask AI) instead of a report.
+	Text string `json:"text,omitempty"`
 }
+
+func (it dashItem) isText() bool { return it.Text != "" }
 
 // sharedDashboardFor loads a dashboard and checks the caller's role in its project.
 func (h *Handler) sharedDashboardFor(w http.ResponseWriter, r *http.Request, min string) (meta.Dashboard, *principal, bool) {
@@ -168,6 +172,10 @@ func (h *Handler) handleSharedQuery(w http.ResponseWriter, r *http.Request) {
 	}
 	if item == nil {
 		http.Error(w, "no such card on this dashboard", http.StatusNotFound)
+		return
+	}
+	if item.isText() {
+		http.Error(w, "this card is text; there is no report to run", http.StatusBadRequest)
 		return
 	}
 	var b struct {
@@ -431,6 +439,13 @@ func (h *Handler) sendDigest(ctx context.Context, g meta.Digest) error {
 	var m DigestMessage
 	m.Digest.Dashboard, m.Digest.Project = d.Name, p.Name
 	lines := []string{fmt.Sprintf("*%s* · %s", d.Name, p.Name)}
+	reports := items[:0:0]
+	for _, it := range items {
+		if !it.isText() { // written notes have no headline number
+			reports = append(reports, it)
+		}
+	}
+	items = reports
 	for i, it := range items {
 		if i == maxDigestCards {
 			lines = append(lines, fmt.Sprintf("…and %d more cards", len(items)-maxDigestCards))

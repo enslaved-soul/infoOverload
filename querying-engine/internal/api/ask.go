@@ -404,7 +404,12 @@ func (h *Handler) handleAsk(w http.ResponseWriter, r *http.Request) {
 		}
 	}()
 
-	run := &askRun{h: h, project: proj, conn: conn, out: out, events: map[string]bool{}}
+	run := &askRun{h: h, project: proj, conn: conn, out: out, events: map[string]bool{}, canSave: rank[p.projectRole(projectID)] >= rank[meta.ProjectEditor]}
+	for _, t := range b.History {
+		for _, r := range t.Reports {
+			run.earlier = append(run.earlier, r.Title)
+		}
+	}
 	usage := meta.AIUsage{UserID: p.userID(), ProjectID: projectID, ConnectionID: conn.ID}
 	answer, err := run.ask(ctx, key, b, &usage)
 	usage.OK = err == nil
@@ -432,6 +437,12 @@ type askRun struct {
 	events  map[string]bool // event names seen in the last 30 days
 	reports int
 	calls   int
+	// Saving: whether the person can save in this project (editor or above), the chart titles shown so far
+	// (earlier answers and this one), and how many offers this answer made.
+	canSave   bool
+	earlier   []string
+	charts    []string
+	proposals int
 }
 
 func (a *askRun) ask(ctx context.Context, key string, b askBody, usage *meta.AIUsage) (string, error) {
@@ -567,6 +578,9 @@ func (a *askRun) userMessage(b askBody) string {
 			fmt.Fprintf(&sb, "A: %s\n\n", truncate(t.Answer, 1500))
 		}
 	}
+	if !a.canSave {
+		sb.WriteString("The person asking can view this project but can't save dashboards, cohorts or notes in it.\n\n")
+	}
 	fmt.Fprintf(&sb, "Question: %s", b.Question)
 	return sb.String()
 }
@@ -620,6 +634,20 @@ func (a *askRun) tool(ctx context.Context, c ai.ToolCall) (string, bool) {
 			list = append(list, map[string]string{"id": ch.ID, "name": ch.Name})
 		}
 		return jsonText(map[string]any{"cohorts": list}), false
+	case "list_dashboards":
+		ds, err := a.h.meta.Dashboards(qctx, a.project.ID)
+		if err != nil {
+			return fail(err)
+		}
+		list := []map[string]any{}
+		for _, d := range ds {
+			var items []json.RawMessage
+			_ = json.Unmarshal(d.Items, &items)
+			list = append(list, map[string]any{"name": d.Name, "cards": len(items)})
+		}
+		return jsonText(map[string]any{"dashboards": list}), false
+	case "propose_dashboard_save", "propose_cohort", "propose_note":
+		return a.propose(qctx, c)
 	}
 	if !slices.Contains(reportTools, c.Name) {
 		return fail(fmt.Errorf("unknown tool %q", c.Name))
@@ -655,6 +683,7 @@ func (a *askRun) tool(ctx context.Context, c ai.ToolCall) (string, bool) {
 		return fail(errors.New("the report failed to run; try a shorter range or a simpler report"))
 	}
 	a.reports++
+	a.charts = append(a.charts, title)
 	a.out.send("report", map[string]any{"title": title, "report": report, "from": from, "to": to, "result": result})
 	toModel := map[string]any{"title": title, "from": from.In(q.Loc).Format(time.RFC3339), "to": to.In(q.Loc).Format(time.RFC3339)}
 	var unknown []string
@@ -672,6 +701,117 @@ func (a *askRun) tool(ctx context.Context, c ai.ToolCall) (string, bool) {
 		toModel["shown"] = "The chart is on screen. Its numbers are not shared with you."
 	}
 	return jsonText(toModel), false
+}
+
+const askMaxProposals = 4
+
+// propose validates an offer to save something and shows it to the person with a Save button. The model never
+// saves anything: the dashboard saves it with the person's own permissions, only if they click.
+func (a *askRun) propose(ctx context.Context, c ai.ToolCall) (string, bool) {
+	fail := func(err error) (string, bool) { return "Error: " + err.Error(), true }
+	if !a.canSave {
+		return fail(errors.New("the person asking can't save in this project (viewers can't); tell them an editor can"))
+	}
+	if a.proposals >= askMaxProposals {
+		return fail(errors.New("enough offers for one answer"))
+	}
+	offered := "Offered to the person with a Save button. Nothing is saved unless they click it: say it's ready to save, not that it was saved."
+	switch c.Name {
+	case "propose_dashboard_save":
+		var in struct {
+			Dashboard     string   `json:"dashboard"`
+			Charts        []string `json:"charts"`
+			IncludeAnswer bool     `json:"include_answer"`
+		}
+		if err := json.Unmarshal(c.Input, &in); err != nil {
+			return fail(errors.New("invalid input"))
+		}
+		in.Dashboard = truncate(in.Dashboard, 80)
+		if in.Dashboard == "" {
+			return fail(errors.New("name the dashboard"))
+		}
+		known := append(append([]string{}, a.earlier...), a.charts...)
+		if len(in.Charts) == 0 {
+			in.Charts = append([]string{}, a.charts...)
+		}
+		var unknown []string
+		for _, t := range in.Charts {
+			if !slices.Contains(known, t) {
+				unknown = append(unknown, t)
+			}
+		}
+		if len(unknown) > 0 {
+			return fail(fmt.Errorf("no chart titled %q in this conversation; the charts are: %s", unknown[0], strings.Join(known, "; ")))
+		}
+		if len(in.Charts) == 0 && !in.IncludeAnswer {
+			return fail(errors.New("there's nothing to save yet: run a report first, or include the answer"))
+		}
+		existing := false
+		if ds, err := a.h.meta.Dashboards(ctx, a.project.ID); err == nil {
+			for _, d := range ds {
+				if strings.EqualFold(d.Name, in.Dashboard) {
+					in.Dashboard, existing = d.Name, true
+				}
+			}
+		}
+		a.proposals++
+		a.out.send("proposal", map[string]any{"kind": "dashboard", "dashboard": in.Dashboard, "existing": existing, "charts": in.Charts, "include_answer": in.IncludeAnswer})
+		return offered, false
+	case "propose_cohort":
+		var in struct {
+			Name string `json:"name"`
+			query.CohortDef
+		}
+		if err := json.Unmarshal(c.Input, &in); err != nil {
+			return fail(errors.New("invalid input"))
+		}
+		in.Name = truncate(in.Name, 100)
+		if in.Name == "" {
+			return fail(errors.New("name the cohort"))
+		}
+		for i := range in.Conditions {
+			cond := &in.Conditions[i]
+			if cond.Filters == nil {
+				cond.Filters = []query.Filter{}
+			}
+			if cond.Type != "funnel" { // fields that only belong to funnel conditions
+				cond.Steps, cond.WindowDays, cond.Step, cond.Mode = nil, 0, 0, ""
+			}
+		}
+		if err := in.CohortDef.Validate(); err != nil {
+			return fail(err)
+		}
+		pv, err := a.h.NewQ(ctx, a.project.ID).PreviewCohort(ctx, in.CohortDef)
+		if err != nil {
+			return fail(err)
+		}
+		a.proposals++
+		a.out.send("proposal", map[string]any{"kind": "cohort", "name": in.Name, "definition": in.CohortDef, "size": pv.Size})
+		if a.conn.ShareResults {
+			return offered + fmt.Sprintf(" It has %d people right now.", pv.Size), false
+		}
+		return offered, false
+	default: // propose_note
+		var in struct{ Date, Text string }
+		if err := json.Unmarshal(c.Input, &in); err != nil {
+			return fail(errors.New("invalid input"))
+		}
+		loc, err := time.LoadLocation(a.project.Timezone)
+		if err != nil {
+			loc = time.UTC
+		}
+		at, err := time.ParseInLocation("2006-01-02", strings.TrimSpace(in.Date), loc)
+		if err != nil || at.Year() < 2000 || at.After(time.Now().AddDate(1, 0, 0)) {
+			return fail(errors.New("give the date as YYYY-MM-DD"))
+		}
+		in.Text = strings.TrimSpace(in.Text)
+		if in.Text == "" || len(in.Text) > 200 {
+			return fail(errors.New("a note needs text of at most 200 characters"))
+		}
+		a.proposals++
+		a.out.send("proposal", map[string]any{"kind": "note", "at": at.UTC(), "date": in.Date, "text": in.Text})
+		return offered, false
+	}
 }
 
 var reportTools = []string{"trends", "funnel", "retention", "active_users", "lifecycle", "frequency", "sessions", "flows", "experiment"}

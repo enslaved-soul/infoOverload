@@ -20,7 +20,7 @@ Instrument web, mobile and backend apps with an SDK, then answer the questions p
 
 | | |
 |---|---|
-| **Ask AI** | Questions in plain language, answered with charts by the model of your choice (Claude, OpenAI, Gemini, or a local model) using your own API key |
+| **Ask AI** | Questions in plain language, answered with charts by the model of your choice (Claude, OpenAI, Gemini, or a local model) using your own API key. Save charts and answers to dashboards, or ask it to: it offers dashboards, cohorts and chart notes for you to confirm. |
 | **Analysis** | Trends with formulas and rankings, funnels, funnel correlation ("what converters do differently"), retention, flows, active users, lifecycle, frequency, sessions and traffic sources, A/B tests |
 | **People** | Profiles with full event history, person properties from `identify()`, behavioural and property cohorts usable as a filter in every report |
 | **Sharing and alerting** | Dashboards, read-only share links, scheduled digests to Slack or any webhook, threshold and anomaly alerts, chart annotations, CSV export |

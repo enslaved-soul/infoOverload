@@ -441,3 +441,14 @@ ul.slow pre { white-space: pre-wrap; word-break: break-word; background: var(--s
 @media (max-width: 680px) { .form-grid { grid-template-columns: 1fr; } }
 /* On wide screens the question box stays in reach while reading a long answer. */
 @media (min-width: 900px) { .ask-box { position: sticky; bottom: 12px; z-index: 2; } }
+
+/* Text cards (answers saved from Ask AI) and the shared text renderer */
+.rich-text p { margin: 0 0 10px; line-height: 1.6; overflow-wrap: anywhere; }
+.rich-text ul { margin: 0 0 10px; padding-left: 20px; line-height: 1.6; }
+.rich-text > :last-child { margin-bottom: 0; }
+.text-card { grid-column: 1 / -1; }
+.save-list { margin: 0 0 14px; padding-left: 18px; font-size: 13px; color: var(--text-2); line-height: 1.6; }
+.ask-actions { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; margin-top: 8px; }
+.proposal { display: flex; flex-wrap: wrap; gap: 10px 16px; align-items: center; justify-content: space-between; border: 1px dashed var(--accent); background: var(--accent-soft); border-radius: 10px; padding: 12px 14px; margin-top: 10px; }
+.proposal .what { min-width: 0; overflow-wrap: anywhere; }
+.proposal .what b { display: block; margin-bottom: 2px; }

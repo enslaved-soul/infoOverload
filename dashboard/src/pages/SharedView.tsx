@@ -1,3 +1,4 @@
+import { RichText } from "../components/RichText";
 import { useEffect, useMemo, useState } from "react";
 import { api } from "../api";
 import { primeNotes } from "../components/Notes";
@@ -47,6 +48,11 @@ export function SharedView({ token }: { token: string }) {
 }
 
 function SharedCard({ token, project, item, range }: { token: string; project: string; item: DashboardItem; range: string }) {
+  if (item.text) return <div className="card text-card"><div className="card-head"><h3>{item.title}</h3></div><RichText text={item.text} /></div>;
+  return <SharedReportCard token={token} project={project} item={item} range={range} />;
+}
+
+function SharedReportCard({ token, project, item, range }: { token: string; project: string; item: DashboardItem; range: string }) {
   const report: Report = range ? { ...item.report, range } : item.report;
   const run = useMemo(() => (_r: Report) => api.sharedQuery(token, item.id, range || undefined), [token, item.id, range]);
   return (

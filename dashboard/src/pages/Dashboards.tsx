@@ -1,3 +1,4 @@
+import { RichText } from "../components/RichText";
 import { useCallback, useEffect, useRef, useState } from "react";
 import { api } from "../api";
 import { ReportView } from "../components/ReportView";
@@ -83,7 +84,15 @@ export function Dashboards({ project, openInInsights, openPeople, readOnly = fal
       {dash && dash.items.length === 0 && <div className="card empty">{readOnly ? "This dashboard is empty." : "This dashboard is empty. Save reports to it from Insights."}</div>}
       {dash && dash.items.length > 0 && (
         <div className="grid">
-          {dash.items.map((item) => (
+          {dash.items.map((item) => item.text ? (
+            <div className="card text-card" key={item.id}>
+              <div className="card-head">
+                <h3>{item.title}</h3>
+                {!readOnly && <button className="btn ghost small danger" aria-label={`Remove ${item.title}`} onClick={() => removeItem(item.id)}>✕</button>}
+              </div>
+              <RichText text={item.text} />
+            </div>
+          ) : (
             <div className="card" key={item.id} style={item.report.type === "retention" || item.report.type === "active" ? { gridColumn: "1 / -1" } : undefined}>
               <div className="card-head">
                 <h3>{item.title}</h3>
