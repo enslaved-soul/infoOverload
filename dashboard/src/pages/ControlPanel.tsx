@@ -57,7 +57,8 @@ export function ControlPanel({ isOwner, toast }: { isOwner: boolean; toast: (m: 
     setBusy("");
   };
 
-  const disk = info.disks.data?.[0];
+  // The fullest disk (on a cluster, across replicas) is the one that matters.
+  const disk = [...(info.disks.data ?? [])].sort((a, b) => a.free / a.total - b.free / b.total)[0];
   const events = info.tables.data?.find((x) => x.table === "events");
   const day = info.projects.data?.reduce((a, p) => a + p.last_24h, 0) ?? 0;
   const q = info.queries.data;
@@ -78,7 +79,7 @@ export function ControlPanel({ isOwner, toast }: { isOwner: boolean; toast: (m: 
       <div className="tiles cp-tiles">
         <Tile label="Events stored" value={events?.rows ?? 0} hint={events ? bytes(events.bytes) + " on disk" : undefined} />
         <Tile label="Events in the last 24 h" value={day} hint="by event time, all projects" />
-        <Tile label="Disk free" value={disk ? Math.round((disk.free / disk.total) * 100) : 0} format={(n) => `${n}%`} hint={disk ? `${bytes(disk.free)} of ${bytes(disk.total)}` : undefined} />
+        <Tile label="Disk free" value={disk ? Math.round((disk.free / disk.total) * 100) : 0} format={(n) => `${n}%`} hint={disk ? `${bytes(disk.free)} of ${bytes(disk.total)}${disk.replica ? ` on ${disk.replica}` : ""}` : undefined} />
         <Tile label="Reports (24 h)" value={q?.count ?? 0} hint={q ? `${fmt(q.failed)} failed · median ${ms(q.p50_ms ?? 0)} · 95% under ${ms(q.p95_ms ?? 0)}` : undefined} />
       </div>
       <div className="cp-grid">
@@ -99,6 +100,18 @@ export function ControlPanel({ isOwner, toast }: { isOwner: boolean; toast: (m: 
           <h3 style={{ marginBottom: 8 }}>Services</h3>
           <dl className="kv-list">
             <dt>ClickHouse</dt><dd>{info.clickhouse.error ? <span className="error">down: {info.clickhouse.error}</span> : <>● up {duration(info.clickhouse.data.uptime_seconds)} · {info.clickhouse.data.version}</>}</dd>
+            {info.cluster && <>
+              <dt>Replicas</dt>
+              <dd>
+                {info.replicas.error ? <span className="error">{info.replicas.error}</span> : (info.replicas.data ?? []).map((r) => (
+                  <div key={r.replica}>
+                    {r.active ? <>● {r.replica}{r.read_only ? <span className="error"> · read-only ({r.read_only} tables)</span> : null}{r.delay_seconds > 0 ? ` · ${duration(r.delay_seconds)} behind` : ""}{r.queue > 0 ? ` · ${fmt(r.queue)} queued` : ""}</>
+                      : <span className="error">○ {r.replica} down: it catches up when it is back</span>}
+                  </div>
+                ))}
+              </dd>
+            </>}
+            <dt>Backups</dt><dd><BackupStatus b={info.backup} /></dd>
             <dt>Postgres</dt><dd>{info.postgres.error ? <span className="error">down: {info.postgres.error}</span> : <>● up · {info.postgres.data.version} · {bytes(info.postgres.data.bytes)}</>}</dd>
             {j && <>
               <dt>People</dt><dd>{j.users} accounts · {j.active_sessions} signed-in sessions</dd>
@@ -220,6 +233,22 @@ export function ControlPanel({ isOwner, toast }: { isOwner: boolean; toast: (m: 
           )}
         </div>
       </div>
+    </>
+  );
+}
+
+/** The backup service's last outcome. A backup older than a day and a half means the daily run is not happening. */
+function BackupStatus({ b }: { b: SystemInfo["backup"] }) {
+  if (!b) return <span className="error">none yet: run the backup service (see “Backups” in the README)</span>;
+  const lastOk = b.ok ? b.at : b.last_ok_at;
+  const age = lastOk ? (Date.now() - new Date(lastOk).getTime()) / 1000 : Infinity;
+  const where = b.destination === "s3" ? "S3" : "this machine only";
+  const good = lastOk ? <>last good {duration(age)} ago</> : <>never succeeded</>;
+  if (!b.ok) return <span className="error">failing: {b.error || "unknown error"} · {good}</span>;
+  return (
+    <>
+      {age > 36 * 3600 ? <span className="error">● {good}: the daily backup isn't running</span> : <>● {good}</>}
+      {" "}· {b.kind} · {where}{b.destination === "local" ? <span className="muted"> (copy it off the machine, or set an S3 bucket)</span> : null} · kept {b.keep_days} days
     </>
   );
 }

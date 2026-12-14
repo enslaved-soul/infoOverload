@@ -2,7 +2,9 @@ package api
 
 import (
 	"context"
+	"encoding/json"
 	"net/http"
+	"sort"
 	"strconv"
 	"time"
 )
@@ -33,6 +35,9 @@ type systemInfo struct {
 	Mutations  section[[]mutationInfo] `json:"mutations"`
 	Queries    section[queryStats]     `json:"queries"`
 	Jobs       section[jobsInfo]       `json:"jobs"`
+	Backup     json.RawMessage         `json:"backup"`  // the backup service's last outcome (null: it never ran)
+	Cluster    string                  `json:"cluster"` // CLICKHOUSE_CLUSTER; "" on a single server
+	Replicas   section[[]replicaInfo]  `json:"replicas"`
 	Tuning     Tuning                  `json:"tuning"`
 	Defaults   Tuning                  `json:"defaults"`
 	Limits     map[string][2]int       `json:"limits"`
@@ -54,10 +59,21 @@ type tableInfo struct {
 	Parts uint64 `json:"parts"`
 }
 type diskInfo struct {
-	Name  string `json:"name"`
+	Replica string `json:"replica,omitempty"` // on a cluster: whose disk
+	Name    string `json:"name"`
 	Free  uint64 `json:"free"`
 	Total uint64 `json:"total"`
 }
+// replicaInfo is one ClickHouse replica's health (cluster mode).
+type replicaInfo struct {
+	Replica  string `json:"replica"`
+	Active   bool   `json:"active"`    // connected to Keeper; false while it is down
+	Tables   int    `json:"tables"`    // replicated tables it holds
+	ReadOnly int    `json:"read_only"` // tables it can't write to (lost Keeper)
+	DelaySec uint64 `json:"delay_seconds"`
+	Queue    uint64 `json:"queue"` // parts still to fetch, merge or mutate
+}
+
 type projectUsage struct {
 	ID        string     `json:"id"`
 	Name      string     `json:"name"`
@@ -135,13 +151,20 @@ func (h *Handler) handleSystem(w http.ResponseWriter, r *http.Request, _ *princi
 	fill(&out.Tables, tables, err)
 
 	disks := []diskInfo{}
-	err = h.scan(ctx, `SELECT name, free_space, total_space FROM system.disks`, nil, func(sc func(...any) error) error {
+	err = h.scan(ctx, `SELECT `+h.replicaName()+`, name, free_space, total_space FROM `+h.everyReplica("system.disks")+` ORDER BY 1, 2`+h.skipDown(), nil, func(sc func(...any) error) error {
 		var d diskInfo
-		err := sc(&d.Name, &d.Free, &d.Total)
+		err := sc(&d.Replica, &d.Name, &d.Free, &d.Total)
 		disks = append(disks, d)
 		return err
 	})
 	fill(&out.Disks, disks, err)
+
+	out.Cluster = h.meta.Cluster()
+	out.Replicas.Data = []replicaInfo{}
+	if out.Cluster != "" {
+		out.Replicas.Data, err = h.replicas(ctx)
+		fill(&out.Replicas, out.Replicas.Data, err)
+	}
 
 	out.Projects.Data, err = h.projectUsage(ctx, tables)
 	fill(&out.Projects, out.Projects.Data, err)
@@ -208,7 +231,69 @@ func (h *Handler) handleSystem(w http.ResponseWriter, r *http.Request, _ *princi
 		Scan(&j.Users, &j.ActiveSessions, &j.Alerts, &j.AlertsFiring, &j.AlertsFailing, &j.Digests, &j.DigestsFailing, &j.Shares, &j.DeletionsRunning, &j.DeletionsFailed)
 	fill(&out.Jobs, j, err)
 
+	out.Backup = json.RawMessage("null")
+	if settings, err := h.meta.Settings(ctx); err == nil && settings["backup_status"] != nil {
+		out.Backup = settings["backup_status"]
+	}
+
 	writeJSON(w, out)
+}
+
+// everyReplica reads a system table from every ClickHouse replica that is up (one server: just this one).
+func (h *Handler) everyReplica(table string) string {
+	if c := h.meta.Cluster(); c != "" {
+		return "clusterAllReplicas('" + c + "', " + table + ")"
+	}
+	return table
+}
+
+// skipDown lets everyReplica queries answer while a replica is down.
+func (h *Handler) skipDown() string {
+	if h.meta.Cluster() != "" {
+		return " SETTINGS skip_unavailable_shards = 1"
+	}
+	return ""
+}
+
+// replicaName is the SQL for the answering server's replica name ('' on one server).
+func (h *Handler) replicaName() string {
+	if h.meta.Cluster() != "" {
+		return "getMacro('replica')"
+	}
+	return "''"
+}
+
+// replicas lists every replica of the events table, with the health of each one that answers. The list of
+// replicas comes from Keeper (via this server), so one that is down still shows, as inactive.
+func (h *Handler) replicas(ctx context.Context) ([]replicaInfo, error) {
+	var active map[string]uint8
+	if err := h.conn.QueryRow(ctx, `SELECT replica_is_active FROM system.replicas WHERE database = currentDatabase() AND table = 'events'`).Scan(&active); err != nil {
+		return []replicaInfo{}, err
+	}
+	byName := map[string]*replicaInfo{}
+	out := make([]replicaInfo, 0, len(active))
+	for name, up := range active {
+		out = append(out, replicaInfo{Replica: name, Active: up == 1})
+	}
+	sort.Slice(out, func(i, j int) bool { return out[i].Replica < out[j].Replica })
+	for i := range out {
+		byName[out[i].Replica] = &out[i]
+	}
+	err := h.scan(ctx, `
+		SELECT replica_name, toUInt64(count()), toUInt64(countIf(is_readonly)), max(absolute_delay), sum(queue_size)
+		FROM `+h.everyReplica("system.replicas")+`
+		WHERE database = ? GROUP BY replica_name`+h.skipDown(), []any{h.meta.ClickHouseDB()}, func(sc func(...any) error) error {
+		var name string
+		var tables, ro, delay, queue uint64
+		if err := sc(&name, &tables, &ro, &delay, &queue); err != nil {
+			return err
+		}
+		if r := byName[name]; r != nil {
+			r.Tables, r.ReadOnly, r.DelaySec, r.Queue = int(tables), int(ro), delay, queue
+		}
+		return nil
+	})
+	return out, err
 }
 
 // scan runs a query and hands each row's Scan to fn.

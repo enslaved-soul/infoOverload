@@ -20,6 +20,10 @@ import (
 // Known gap: two workers inserting the same event at the same instant (only possible across a
 // consumer-group rebalance) can both pass the check. Events for a project share one partition, so
 // this is rare and bounded to the rebalance window.
+//
+// On a ClickHouse cluster every worker writes to and checks against the same replica (the first that answers,
+// see DBConnect), so the check sees what was just written. Only while switching to another replica can it miss
+// events the first one had not yet copied over: a retry in that moment may store a duplicate.
 
 type eventKey struct{ project, id string }
 

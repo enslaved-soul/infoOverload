@@ -58,13 +58,18 @@ export interface SystemInfo {
   clickhouse: Section<{ version: string; uptime_seconds: number }>;
   postgres: Section<{ version: string; bytes: number }>;
   tables: Section<{ table: string; rows: number; bytes: number; parts: number }[]>;
-  disks: Section<{ name: string; free: number; total: number }[]>;
+  disks: Section<{ replica?: string; name: string; free: number; total: number }[]>;
   projects: Section<{ id: string; name: string; events: number; last_24h: number; last_event: string | null; bytes: number; timezone: string; retention_days: number | null; ingest_paused: boolean; blocked_events: number }[]>;
   hourly: Section<{ hour: string; events: number }[]>;
   mutations: Section<{ table: string; id: string; command: string; created: string; parts_to_do: number; fail_reason: string }[]>;
   queries: Section<{ count: number; failed: number; p50_ms: number; p95_ms: number; slowest: { at: string; duration_ms: number; read_rows: number; memory: number; query: string; error: string }[] }>;
   jobs: Section<{ users: number; active_sessions: number; alerts: number; alerts_firing: number; alerts_failing: number; digests: number; digests_failing: number; shares: number; deletions_running: number; deletions_failed_7d: number }>;
   tuning: Tuning; defaults: Tuning; limits: Record<string, [number, number]>; demo_configured: boolean;
+  /** The backup service's last run (deploy/backup); null when it never ran. */
+  backup: { ok: boolean; at: string; name: string; kind: string; error: string; destination: "s3" | "local"; keep_days: number; last_ok_at?: string | null } | null;
+  /** ClickHouse cluster name; "" on a single server. */
+  cluster: string;
+  replicas: Section<{ replica: string; active: boolean; tables: number; read_only: number; delay_seconds: number; queue: number }[]>;
 }
 export interface Annotation { id: string; project_id: string; at: string; text: string; author: string; created_at: string }
 export interface ApiKey { key: string; project_id: string; kind: "write" | "read"; name: string; created_at: string }

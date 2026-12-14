@@ -17,14 +17,15 @@ type Consumer struct {
 	client *kgo.Client
 }
 
-func NewConsumer(brokers []string, topic, group string) (*Consumer, error) {
-	client, err := kgo.NewClient(
+// extra carries the login and TLS options (AuthOpts).
+func NewConsumer(brokers []string, topic, group string, extra ...kgo.Opt) (*Consumer, error) {
+	client, err := kgo.NewClient(append([]kgo.Opt{
 		kgo.SeedBrokers(brokers...),
 		kgo.ConsumerGroup(group),
 		kgo.ConsumeTopics(topic),
 		kgo.DisableAutoCommit(),
-		kgo.FetchMaxWait(500*time.Millisecond),
-	)
+		kgo.FetchMaxWait(500 * time.Millisecond),
+	}, extra...)...)
 	if err != nil {
 		return nil, fmt.Errorf("kafka consumer: %w", err)
 	}

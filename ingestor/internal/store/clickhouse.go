@@ -2,18 +2,24 @@ package store
 
 import (
 	"context"
+	"crypto/tls"
+	"database/sql"
 	"errors"
+	"fmt"
 	"log"
+	"strings"
 	"time"
 
 	"github.com/ClickHouse/clickhouse-go/v2"
 	"github.com/ClickHouse/clickhouse-go/v2/lib/driver"
 
+	"github.com/enslaved-soul/infoOverload/ingestor/internal/config"
 	"github.com/enslaved-soul/infoOverload/ingestor/internal/event"
 )
 
-func EnsureSchema(conn driver.Conn) error {
-	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+// EnsureSchema creates the tables and views the worker writes to. replicated: on a cluster (see DBConnect).
+func EnsureSchema(conn driver.Conn, replicated bool) error {
+	ctx, cancel := context.WithTimeout(context.Background(), 2*time.Minute)
 	defer cancel()
 	if err := conn.Exec(ctx, `
 		CREATE TABLE IF NOT EXISTS events (
@@ -30,7 +36,7 @@ func EnsureSchema(conn driver.Conn) error {
 			os_version   LowCardinality(String),
 			device_model LowCardinality(String),
 			props        String
-		) ENGINE = MergeTree
+		) ENGINE = `+Engine("MergeTree", replicated)+`
 		PARTITION BY toDate(ts)
 		ORDER BY (project_id, event_name, ts)
 	`); err != nil {
@@ -43,10 +49,10 @@ func EnsureSchema(conn driver.Conn) error {
 		return err
 	}
 
-	if err := ensureIdentities(ctx, conn); err != nil {
+	if err := ensureIdentities(ctx, conn, replicated); err != nil {
 		return err
 	}
-	if err := ensurePersonProps(ctx, conn); err != nil {
+	if err := ensurePersonProps(ctx, conn, replicated); err != nil {
 		return err
 	}
 
@@ -107,18 +113,93 @@ func FlushEvents(conn driver.Conn, buffer []event.Event) error {
 	return batch.Send()
 }
 
-func DBConnect(addr, database, username, password string) (driver.Conn, error) {
-	conn, err := clickhouse.Open(&clickhouse.Options{
-		Addr:        []string{addr},
-		Auth:        clickhouse.Auth{Database: database, Username: username, Password: password},
-		DialTimeout: 5 * time.Second,
-	})
+// DBConnect opens the events database. On a cluster (cfg.Cluster set) it first makes sure the database exists on
+// every replica as a Replicated database, so tables created later appear on all of them, including replicas
+// added afterwards.
+func DBConnect(cfg config.ClickHouse) (driver.Conn, error) {
+	if cfg.Cluster != "" {
+		if err := ensureReplicatedDatabase(cfg); err != nil {
+			return nil, err
+		}
+	}
+	conn, err := open(cfg, cfg.Database)
+	if err != nil {
+		return nil, err
+	}
+	log.Printf("db connected on %s", strings.Join(cfg.Addrs, ","))
+	return conn, nil
+}
+
+func open(cfg config.ClickHouse, database string) (driver.Conn, error) {
+	opts := &clickhouse.Options{
+		// In order: every service uses the first replica that answers, so a worker's duplicate check reads what
+		// it (and the other workers) just wrote. The next address takes over while one is down.
+		Addr:             cfg.Addrs,
+		ConnOpenStrategy: clickhouse.ConnOpenInOrder,
+		Auth:             clickhouse.Auth{Database: database, Username: cfg.User, Password: cfg.Password},
+		DialTimeout:      5 * time.Second,
+	}
+	if cfg.Secure {
+		opts.TLS = &tls.Config{MinVersion: tls.VersionTLS12}
+	}
+	if cfg.Cluster != "" {
+		// Schema changes wait for the replicas that are up, not for one that is down (it catches up when it is back).
+		opts.Settings = clickhouse.Settings{"distributed_ddl_output_mode": "none_only_active"}
+	}
+	conn, err := clickhouse.Open(opts)
 	if err != nil {
 		return nil, err
 	}
 	if err := conn.Ping(context.Background()); err != nil {
+		conn.Close()
 		return nil, err
 	}
-	log.Printf("db connected on %s", addr)
 	return conn, nil
+}
+
+func ensureReplicatedDatabase(cfg config.ClickHouse) error {
+	if !validName(cfg.Database) || !validName(cfg.Cluster) {
+		return errors.New("CLICKHOUSE_DB and CLICKHOUSE_CLUSTER may only contain letters, digits and underscores")
+	}
+	conn, err := open(cfg, "system")
+	if err != nil {
+		return err
+	}
+	defer conn.Close()
+	ctx, cancel := context.WithTimeout(context.Background(), 2*time.Minute)
+	defer cancel()
+	var engine string
+	err = conn.QueryRow(ctx, `SELECT engine FROM system.databases WHERE name = ?`, cfg.Database).Scan(&engine)
+	switch {
+	case err == nil && engine != "Replicated":
+		return fmt.Errorf("CLICKHOUSE_CLUSTER is set but database %q is a %s database; use a new database name (CLICKHOUSE_DB) and it is created as a Replicated one", cfg.Database, engine)
+	case err == nil:
+		return nil
+	case !errors.Is(err, sql.ErrNoRows):
+		return err
+	}
+	// The path in Keeper is fixed per database name; {shard} and {replica} come from each server's macros.
+	return conn.Exec(ctx, fmt.Sprintf(`CREATE DATABASE IF NOT EXISTS %s ON CLUSTER %s ENGINE = Replicated('/infooverload/databases/%s', '{shard}', '{replica}')`,
+		cfg.Database, cfg.Cluster, cfg.Database))
+}
+
+func validName(s string) bool {
+	if s == "" {
+		return false
+	}
+	for _, r := range s {
+		if !(r == '_' || r >= 'a' && r <= 'z' || r >= 'A' && r <= 'Z' || r >= '0' && r <= '9') {
+			return false
+		}
+	}
+	return true
+}
+
+// Engine names a table engine, replicated on a cluster: Engine("ReplacingMergeTree(ts)", true) is
+// "ReplicatedReplacingMergeTree(ts)". Inside a Replicated database the Keeper path and replica name are implied.
+func Engine(base string, replicated bool) string {
+	if replicated {
+		return "Replicated" + base
+	}
+	return base
 }

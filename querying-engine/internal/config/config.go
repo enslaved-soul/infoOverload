@@ -5,14 +5,13 @@ import (
 	"os"
 	"strconv"
 	"strings"
+
+	"github.com/enslaved-soul/infoOverload/querying-engine/internal/store"
 )
 
 type Config struct {
-	Addr               string
-	ClickHouseAddr     string
-	ClickHouseDB       string
-	ClickHouseUser     string
-	ClickHousePassword string
+	Addr       string
+	ClickHouse store.Options
 	// ReadKeys maps read key → project id. Nil when QUERY_READ_KEYS is unset (dev mode).
 	ReadKeys    map[string]string
 	CORSOrigins []string
@@ -38,11 +37,15 @@ type Config struct {
 
 func Load() (Config, error) {
 	cfg := Config{
-		Addr:               getenv("QUERY_ADDR", ":8083"),
-		ClickHouseAddr:     getenv("CLICKHOUSE_ADDR", "localhost:9001"),
-		ClickHouseDB:       getenv("CLICKHOUSE_DB", "default"),
-		ClickHouseUser:     getenv("CLICKHOUSE_USER", "default"),
-		ClickHousePassword: getenv("CLICKHOUSE_PASSWORD", "dev"),
+		Addr: getenv("QUERY_ADDR", ":8083"),
+		ClickHouse: store.Options{
+			Addrs:    splitList(getenv("CLICKHOUSE_ADDR", "localhost:9001")),
+			Database: getenv("CLICKHOUSE_DB", "default"),
+			User:     getenv("CLICKHOUSE_USER", "default"),
+			Password: getenv("CLICKHOUSE_PASSWORD", "dev"),
+			Secure:   os.Getenv("CLICKHOUSE_SECURE") == "1",
+			Cluster:  strings.TrimSpace(os.Getenv("CLICKHOUSE_CLUSTER")),
+		},
 		CORSOrigins:        splitList(getenv("QUERY_CORS_ORIGINS", "*")),
 		PostgresURL:        getenv("POSTGRES_URL", "postgres://infooverload:dev@localhost:5433/infooverload?sslmode=disable"),
 		AdminPassword:      os.Getenv("ADMIN_PASSWORD"),
@@ -52,6 +55,9 @@ func Load() (Config, error) {
 		DemoProject:        strings.TrimSpace(os.Getenv("DEMO_PROJECT_ID")),
 		AppURL:             strings.TrimRight(strings.TrimSpace(os.Getenv("APP_URL")), "/"),
 		AlertsAllowPrivate: os.Getenv("ALERT_WEBHOOK_ALLOW_PRIVATE") == "1",
+	}
+	if len(cfg.ClickHouse.Addrs) == 0 {
+		return Config{}, fmt.Errorf("CLICKHOUSE_ADDR must not be empty")
 	}
 	var err error
 	if cfg.ReadKeys, err = parseKeys(os.Getenv("QUERY_READ_KEYS")); err != nil {

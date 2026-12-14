@@ -26,6 +26,13 @@ x-clickhouse-env: &clickhouse-env
   CLICKHOUSE_USER: ${CLICKHOUSE_USER:-default}
   CLICKHOUSE_PASSWORD: ${CLICKHOUSE_PASSWORD:?set CLICKHOUSE_PASSWORD in .env.prod}
 
+# Login for the Kafka brokers; empty for the bundled Redpanda. Set for hosted Kafka (see "Deploying at scale").
+x-kafka-env: &kafka-env
+  KAFKA_SASL_MECHANISM: ${KAFKA_SASL_MECHANISM:-}
+  KAFKA_USERNAME: ${KAFKA_USERNAME:-}
+  KAFKA_PASSWORD: ${KAFKA_PASSWORD:-}
+  KAFKA_TLS: ${KAFKA_TLS:-}
+
 services:
   clickhouse:
     image: clickhouse/clickhouse-server:25.8
@@ -40,6 +47,8 @@ services:
     volumes:
       - clickhouse-data:/var/lib/clickhouse
       - ./deploy/clickhouse/memory.xml:/etc/clickhouse-server/config.d/memory.xml:ro
+      - ./deploy/clickhouse/backups.xml:/etc/clickhouse-server/config.d/backups.xml:ro
+      - ${BACKUP_DIR:-./backups}:/backups
     ulimits:
       nofile:
         soft: 262144
@@ -117,7 +126,7 @@ services:
         rpk topic create ${KAFKA_TOPIC:-events} \
           --brokers redpanda:9092 \
           --partitions ${KAFKA_PARTITIONS:-6} \
-          --replicas 1 \
+          --replicas ${KAFKA_REPLICAS:-1} \
           || true
     restart: "no"
 
@@ -125,6 +134,7 @@ services:
     build: ./ingestor
     entrypoint: ["/ingest-api"]
     environment:
+      <<: *kafka-env
       INGESTOR_ADDR: ":8082"
       # Write keys are managed in the dashboard and read from Postgres.
       POSTGRES_URL: *postgres-url
@@ -154,7 +164,7 @@ services:
     build: ./ingestor
     entrypoint: ["/worker"]
     environment:
-      <<: *clickhouse-env
+      <<: [*clickhouse-env, *kafka-env]
       KAFKA_BROKERS: redpanda:9092
       KAFKA_TOPIC: ${KAFKA_TOPIC:-events}
       KAFKA_GROUP: ${KAFKA_GROUP:-clickhouse-writers}
@@ -235,6 +245,36 @@ services:
       APP_URL: https://${DASHBOARD_HOST}
     expose:
       - "8083"
+    depends_on:
+      clickhouse:
+        condition: service_healthy
+      postgres:
+        condition: service_healthy
+    logging: *logging
+    restart: unless-stopped
+
+  # Daily backups of ClickHouse and Postgres (deploy/backup/backup.sh). Without BACKUP_S3_BUCKET they go to
+  # BACKUP_DIR on this machine, which survives mistakes but not losing the machine: set a bucket for that.
+  #   docker compose ... exec backup backup now | list | restore NAME --yes
+  backup:
+    build: ./deploy/backup
+    environment:
+      CLICKHOUSE_HTTP: http://clickhouse:8123
+      CLICKHOUSE_DB: ${CLICKHOUSE_DB:-default}
+      CLICKHOUSE_USER: ${CLICKHOUSE_USER:-default}
+      CLICKHOUSE_PASSWORD: ${CLICKHOUSE_PASSWORD:?set CLICKHOUSE_PASSWORD in .env.prod}
+      POSTGRES_URL: *postgres-url
+      BACKUP_HOUR: ${BACKUP_HOUR:-3}
+      BACKUP_KEEP_DAYS: ${BACKUP_KEEP_DAYS:-14}
+      BACKUP_FULL_EVERY_DAYS: ${BACKUP_FULL_EVERY_DAYS:-7}
+      BACKUP_S3_ENDPOINT: ${BACKUP_S3_ENDPOINT:-https://s3.amazonaws.com}
+      BACKUP_S3_BUCKET: ${BACKUP_S3_BUCKET:-}
+      BACKUP_S3_PREFIX: ${BACKUP_S3_PREFIX:-infooverload}
+      BACKUP_S3_REGION: ${BACKUP_S3_REGION:-us-east-1}
+      BACKUP_S3_ACCESS_KEY: ${BACKUP_S3_ACCESS_KEY:-}
+      BACKUP_S3_SECRET_KEY: ${BACKUP_S3_SECRET_KEY:-}
+    volumes:
+      - ${BACKUP_DIR:-./backups}:/backups
     depends_on:
       clickhouse:
         condition: service_healthy

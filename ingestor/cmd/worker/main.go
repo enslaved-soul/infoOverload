@@ -19,16 +19,20 @@ func main() {
 		log.Fatal(err)
 	}
 
-	conn, err := store.DBConnect(cfg.ClickHouseAddr, cfg.ClickHouseDB, cfg.ClickHouseUser, cfg.ClickHousePassword)
+	conn, err := store.DBConnect(cfg.ClickHouse)
 	if err != nil {
 		log.Fatal(err)
 	}
 	defer conn.Close()
-	if err := store.EnsureSchema(conn); err != nil {
+	if err := store.EnsureSchema(conn, cfg.ClickHouse.Cluster != ""); err != nil {
 		log.Fatal(err)
 	}
 
-	consumer, err := queue.NewConsumer(cfg.KafkaBrokers, cfg.KafkaTopic, cfg.KafkaGroup)
+	auth, err := queue.AuthOpts(cfg.Kafka)
+	if err != nil {
+		log.Fatal(err)
+	}
+	consumer, err := queue.NewConsumer(cfg.KafkaBrokers, cfg.KafkaTopic, cfg.KafkaGroup, auth...)
 	if err != nil {
 		log.Fatal(err)
 	}

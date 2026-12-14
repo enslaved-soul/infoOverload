@@ -1,0 +1,220 @@
+# The cluster setup on one computer, for trying it and testing failover: three ClickHouse Keeper nodes, two
+# ClickHouse replicas, three Redpanda brokers with a SCRAM login and every message on all three, two copies of
+# each app service, and a local S3 server for backups. Production runs the same pieces on separate machines
+# (see "Deploying at scale" in the README); this file is not meant for production.
+#
+#   docker compose -f deploy/cluster/docker-compose.cluster.yml up -d --build
+#   deploy/cluster/check.sh            # sends events, stops a ClickHouse replica and a broker, checks nothing is lost
+#   docker compose -f deploy/cluster/docker-compose.cluster.yml down -v
+#
+# Dashboard: http://localhost:23000 (setup code "admin"). Events: http://localhost:28082.
+name: infooverload-cluster
+
+x-keeper: &keeper
+  image: clickhouse/clickhouse-keeper:25.8
+  volumes:
+    - ./clickhouse/keeper.xml:/etc/clickhouse-keeper/keeper_config.xml:ro
+  restart: unless-stopped
+
+x-clickhouse: &clickhouse
+  image: clickhouse/clickhouse-server:25.8
+  ulimits:
+    nofile: { soft: 262144, hard: 262144 }
+  healthcheck:
+    test: ["CMD-SHELL", "clickhouse-client --password \"$$CLICKHOUSE_PASSWORD\" --query 'SELECT 1'"]
+    interval: 5s
+    timeout: 5s
+    retries: 30
+  depends_on: [keeper-1, keeper-2, keeper-3]
+  restart: unless-stopped
+
+x-clickhouse-env: &clickhouse-env
+  CLICKHOUSE_PASSWORD: dev
+  CLICKHOUSE_DEFAULT_ACCESS_MANAGEMENT: 1
+  CLICKHOUSE_CLUSTER_SECRET: cluster-secret-dev
+
+x-redpanda: &redpanda
+  image: docker.redpanda.com/redpandadata/redpanda:v25.1.1
+  healthcheck:
+    test: ["CMD-SHELL", "rpk cluster health | grep -E 'Healthy:.+true' || exit 1"]
+    interval: 5s
+    timeout: 5s
+    retries: 30
+    start_period: 15s
+  restart: unless-stopped
+
+# What the app services share: every ClickHouse replica and broker, in the same order everywhere.
+x-app-env: &app-env
+  CLICKHOUSE_ADDR: clickhouse-1:9000,clickhouse-2:9000
+  CLICKHOUSE_DB: infooverload
+  CLICKHOUSE_USER: default
+  CLICKHOUSE_PASSWORD: dev
+  CLICKHOUSE_CLUSTER: main
+  KAFKA_BROKERS: redpanda-1:9092,redpanda-2:9092,redpanda-3:9092
+  KAFKA_SASL_MECHANISM: SCRAM-SHA-256
+  KAFKA_USERNAME: infooverload
+  KAFKA_PASSWORD: kafka-dev
+  POSTGRES_URL: postgres://infooverload:dev@postgres:5432/infooverload?sslmode=disable
+
+services:
+  keeper-1: { <<: *keeper, environment: { KEEPER_ID: "1" } }
+  keeper-2: { <<: *keeper, environment: { KEEPER_ID: "2" } }
+  keeper-3: { <<: *keeper, environment: { KEEPER_ID: "3" } }
+
+  clickhouse-1:
+    <<: *clickhouse
+    environment: { <<: *clickhouse-env, CLICKHOUSE_REPLICA: clickhouse-1, CLICKHOUSE_HOST: clickhouse-1 }
+    volumes:
+      - ./clickhouse/cluster.xml:/etc/clickhouse-server/config.d/cluster.xml:ro
+      - clickhouse-1:/var/lib/clickhouse
+  clickhouse-2:
+    <<: *clickhouse
+    environment: { <<: *clickhouse-env, CLICKHOUSE_REPLICA: clickhouse-2, CLICKHOUSE_HOST: clickhouse-2 }
+    volumes:
+      - ./clickhouse/cluster.xml:/etc/clickhouse-server/config.d/cluster.xml:ro
+      - clickhouse-2:/var/lib/clickhouse
+
+  redpanda-1:
+    <<: *redpanda
+    command: [redpanda, start, --mode, dev-container, --smp, "1", --memory, 512M, --default-log-level=warn,
+      --kafka-addr, "internal://0.0.0.0:9092", --advertise-kafka-addr, "internal://redpanda-1:9092",
+      --rpc-addr, "0.0.0.0:33145", --advertise-rpc-addr, "redpanda-1:33145",
+      --seeds, "redpanda-1:33145,redpanda-2:33145,redpanda-3:33145", --set, redpanda.auto_create_topics_enabled=false]
+    volumes: [redpanda-1:/var/lib/redpanda/data]
+  redpanda-2:
+    <<: *redpanda
+    command: [redpanda, start, --mode, dev-container, --smp, "1", --memory, 512M, --default-log-level=warn,
+      --kafka-addr, "internal://0.0.0.0:9092", --advertise-kafka-addr, "internal://redpanda-2:9092",
+      --rpc-addr, "0.0.0.0:33145", --advertise-rpc-addr, "redpanda-2:33145",
+      --seeds, "redpanda-1:33145,redpanda-2:33145,redpanda-3:33145", --set, redpanda.auto_create_topics_enabled=false]
+    volumes: [redpanda-2:/var/lib/redpanda/data]
+  redpanda-3:
+    <<: *redpanda
+    command: [redpanda, start, --mode, dev-container, --smp, "1", --memory, 512M, --default-log-level=warn,
+      --kafka-addr, "internal://0.0.0.0:9092", --advertise-kafka-addr, "internal://redpanda-3:9092",
+      --rpc-addr, "0.0.0.0:33145", --advertise-rpc-addr, "redpanda-3:33145",
+      --seeds, "redpanda-1:33145,redpanda-2:33145,redpanda-3:33145", --set, redpanda.auto_create_topics_enabled=false]
+    volumes: [redpanda-3:/var/lib/redpanda/data]
+
+  # Creates the app's login, turns on SASL, and creates the topic with every message on all three brokers.
+  redpanda-init:
+    image: docker.redpanda.com/redpandadata/redpanda:v25.1.1
+    depends_on:
+      redpanda-1: { condition: service_healthy }
+      redpanda-2: { condition: service_healthy }
+      redpanda-3: { condition: service_healthy }
+    environment:
+      RPK_ADMIN_HOSTS: redpanda-1:9644,redpanda-2:9644,redpanda-3:9644
+      RPK_BROKERS: redpanda-1:9092,redpanda-2:9092,redpanda-3:9092
+    entrypoint:
+      - /bin/sh
+      - -ec
+      - |
+        rpk security user create infooverload -p kafka-dev --mechanism SCRAM-SHA-256 || true
+        rpk cluster config set superusers "['infooverload']"
+        rpk cluster config set enable_sasl true
+        rpk topic create events --partitions 6 --replicas 3 \
+          -X user=infooverload -X pass=kafka-dev -X sasl.mechanism=SCRAM-SHA-256 || true
+    restart: "no"
+
+  postgres:
+    image: postgres:17-alpine
+    environment: { POSTGRES_USER: infooverload, POSTGRES_PASSWORD: dev, POSTGRES_DB: infooverload }
+    volumes: [postgres:/var/lib/postgresql/data]
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U infooverload -d infooverload"]
+      interval: 5s
+      timeout: 3s
+      retries: 20
+    restart: unless-stopped
+
+  ingest-api:
+    build: ../../ingestor
+    entrypoint: ["/ingest-api"]
+    environment: { <<: *app-env, INGESTOR_ADDR: ":8082" }
+    deploy: { replicas: 2 }
+    depends_on:
+      postgres: { condition: service_healthy }
+      redpanda-init: { condition: service_completed_successfully }
+    restart: unless-stopped
+
+  worker:
+    build: ../../ingestor
+    entrypoint: ["/worker"]
+    environment: { <<: *app-env, INGESTOR_FLUSH_INTERVAL: 1s }
+    deploy: { replicas: 2 }
+    depends_on:
+      clickhouse-1: { condition: service_healthy }
+      clickhouse-2: { condition: service_healthy }
+      redpanda-init: { condition: service_completed_successfully }
+    restart: unless-stopped
+
+  query:
+    build: ../../querying-engine
+    environment: { <<: *app-env, QUERY_ADDR: ":8083", ADMIN_PASSWORD: admin, APP_URL: "http://localhost:23000" }
+    deploy: { replicas: 2 }
+    depends_on:
+      clickhouse-1: { condition: service_healthy }
+      clickhouse-2: { condition: service_healthy }
+      postgres: { condition: service_healthy }
+    restart: unless-stopped
+
+  # The ingest gateway (rate limits, load-balances the ingest-api copies), as on one machine, without TLS.
+  nginx:
+    image: nginx:1.27-alpine
+    ports: ["127.0.0.1:28082:8082"]
+    environment:
+      RATE_LIMIT_IP_RPS: 1000
+      RATE_LIMIT_IP_BURST: 2000
+      RATE_LIMIT_KEY_RPS: 5000
+      RATE_LIMIT_KEY_BURST: 10000
+      DASHBOARD_HOST: ""
+      SITE_HOST: ""
+    volumes:
+      - ../nginx/nginx.conf:/etc/nginx/nginx.conf:ro
+      - ../nginx/gateway.conf.tpl:/opt/gateway/gateway.conf.tpl:ro
+      - ../nginx/ingest.conf.tpl:/opt/gateway/ingest.conf.tpl:ro
+      - ../nginx/dashboard-host.conf.tpl:/opt/gateway/dashboard-host.conf.tpl:ro
+      - ../nginx/site-host.conf.tpl:/opt/gateway/site-host.conf.tpl:ro
+      - ../nginx/http.conf.tpl:/opt/gateway/http.conf.tpl:ro
+      - ../nginx/40-gateway.sh:/docker-entrypoint.d/40-gateway.sh:ro
+    depends_on: [ingest-api]
+    restart: unless-stopped
+
+  # Dashboard; its /api proxy spreads requests over the query copies.
+  dashboard:
+    build: ../../dashboard
+    ports: ["127.0.0.1:23000:80"]
+    depends_on: [query]
+    restart: unless-stopped
+
+  # A local S3-compatible server standing in for a real bucket.
+  s3:
+    build: ../backup
+    entrypoint: ["/bin/sh", "-c", "mkdir -p /data/backups && exec rclone serve s3 --auth-key s3-dev-key,s3-dev-secret --addr :9000 /data"]
+    volumes: [s3:/data]
+    restart: unless-stopped
+
+  backup:
+    build: ../backup
+    environment:
+      CLICKHOUSE_HTTP: http://clickhouse-1:8123,http://clickhouse-2:8123
+      CLICKHOUSE_DB: infooverload
+      CLICKHOUSE_PASSWORD: dev
+      CLICKHOUSE_CLUSTER: main
+      POSTGRES_URL: postgres://infooverload:dev@postgres:5432/infooverload?sslmode=disable
+      BACKUP_S3_ENDPOINT: http://s3:9000
+      BACKUP_S3_BUCKET: backups
+      BACKUP_S3_ACCESS_KEY: s3-dev-key
+      BACKUP_S3_SECRET_KEY: s3-dev-secret
+    depends_on: [s3, worker]
+    restart: unless-stopped
+
+volumes:
+  clickhouse-1:
+  clickhouse-2:
+  redpanda-1:
+  redpanda-2:
+  redpanda-3:
+  postgres:
+  s3:

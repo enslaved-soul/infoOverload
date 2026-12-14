@@ -117,3 +117,38 @@ func Migrate(ctx context.Context, pool *pgxpool.Pool) error {
 	}
 	return nil
 }
+
+// Lock keys for work only one replica may do at a time.
+const (
+	StartupLock = 7_461_003 // first-start setup: the default project, the owner from ADMIN_EMAIL, moving old data
+	DemoLock    = 7_461_004 // continuing the public demo's data
+)
+
+// WithLock runs fn while holding a Postgres advisory lock, waiting for it if another replica holds it.
+func WithLock(ctx context.Context, pool *pgxpool.Pool, key int64, fn func() error) error {
+	conn, err := pool.Acquire(ctx)
+	if err != nil {
+		return err
+	}
+	defer conn.Release()
+	if _, err := conn.Exec(ctx, `SELECT pg_advisory_lock($1)`, key); err != nil {
+		return err
+	}
+	defer conn.Exec(context.Background(), `SELECT pg_advisory_unlock($1)`, key) //nolint:errcheck
+	return fn()
+}
+
+// TryLock runs fn only if the advisory lock is free; ran is false when another replica holds it.
+func TryLock(ctx context.Context, pool *pgxpool.Pool, key int64, fn func() error) (ran bool, err error) {
+	conn, err := pool.Acquire(ctx)
+	if err != nil {
+		return false, err
+	}
+	defer conn.Release()
+	var got bool
+	if err := conn.QueryRow(ctx, `SELECT pg_try_advisory_lock($1)`, key).Scan(&got); err != nil || !got {
+		return false, err
+	}
+	defer conn.Exec(context.Background(), `SELECT pg_advisory_unlock($1)`, key) //nolint:errcheck
+	return true, fn()
+}

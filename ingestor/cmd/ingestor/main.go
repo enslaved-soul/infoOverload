@@ -23,7 +23,11 @@ func main() {
 		log.Fatal(err)
 	}
 
-	publisher, err := queue.NewPublisher(cfg.KafkaBrokers, cfg.KafkaTopic)
+	auth, err := queue.AuthOpts(cfg.Kafka)
+	if err != nil {
+		log.Fatal(err)
+	}
+	publisher, err := queue.NewPublisher(cfg.KafkaBrokers, cfg.KafkaTopic, auth...)
 	if err != nil {
 		log.Fatal(err)
 	}

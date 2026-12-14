@@ -152,8 +152,8 @@ func (s *Store) CreateDeletion(ctx context.Context, d DataDeletion, userID strin
 		uid = userID
 	}
 	err := s.db.QueryRow(ctx, `
-		INSERT INTO data_deletions (id, project_id, from_ts, to_ts, events, estimated, status, requested_by, requester)
-		VALUES ($1, $2, $3, $4, $5, $6, 'running', $7, $8) RETURNING created_at`,
+		INSERT INTO data_deletions (id, project_id, from_ts, to_ts, events, estimated, status, requested_by, requester, heartbeat_at)
+		VALUES ($1, $2, $3, $4, $5, $6, 'running', $7, $8, now()) RETURNING created_at`,
 		d.ID, d.ProjectID, d.From, d.To, d.Events, d.Estimated, uid, d.Requester).Scan(&d.CreatedAt)
 	if errors.Is(notFound(err), ErrConflict) {
 		return d, ErrBusy
@@ -165,7 +165,11 @@ func (s *Store) CreateDeletion(ctx context.Context, d DataDeletion, userID strin
 const deletionCols = `id, project_id, from_ts, to_ts, events, estimated, status, error, requester, created_at, finished_at`
 
 func (s *Store) deletions(ctx context.Context, where string, args ...any) ([]DataDeletion, error) {
-	rows, err := s.db.Query(ctx, `SELECT `+deletionCols+` FROM data_deletions WHERE `+where, args...)
+	return s.queryDeletions(ctx, `SELECT `+deletionCols+` FROM data_deletions WHERE `+where, args...)
+}
+
+func (s *Store) queryDeletions(ctx context.Context, sql string, args ...any) ([]DataDeletion, error) {
+	rows, err := s.db.Query(ctx, sql, args...)
 	if err != nil {
 		return nil, err
 	}
@@ -203,10 +207,27 @@ func (s *Store) FinishDeletion(ctx context.Context, id string, failure error) er
 // while on a big table but not this long.
 const deletionTimeout = 6 * time.Hour
 
-// RunDeletion erases the data and records the outcome. It blocks; callers run it in the background.
+// RunDeletion erases the data and records the outcome. It blocks; callers run it in the background. While it
+// runs it refreshes the deletion's heartbeat, so other replicas leave it alone.
 func (s *Store) RunDeletion(d DataDeletion) {
 	ctx, cancel := context.WithTimeout(context.Background(), deletionTimeout)
 	defer cancel()
+	go func() {
+		t := time.NewTicker(heartbeatEvery)
+		defer t.Stop()
+		for {
+			select {
+			case <-ctx.Done():
+				return
+			case <-t.C:
+				hctx, hcancel := context.WithTimeout(ctx, 10*time.Second)
+				if _, err := s.db.Exec(hctx, `UPDATE data_deletions SET heartbeat_at = now() WHERE id = $1 AND status = 'running'`, d.ID); err != nil {
+					log.Printf("data deletion %s: heartbeat: %v", d.ID, err)
+				}
+				hcancel()
+			}
+		}
+	}()
 	err := s.EraseEvents(ctx, d.ProjectID, d.Scope())
 	if err != nil {
 		log.Printf("data deletion %s (project %s) failed: %v", d.ID, d.ProjectID, err)
@@ -218,17 +239,45 @@ func (s *Store) RunDeletion(d DataDeletion) {
 	}
 }
 
-// ResumeDeletions restarts deletions a restart interrupted. Running one again is harmless: it deletes
-// whatever still matches and rebuilds the same identity links.
+const (
+	heartbeatEvery = 30 * time.Second
+	// A deletion whose heartbeat is older than this lost its replica (stopped or crashed) and is picked up again.
+	heartbeatStale = 2 * time.Minute
+)
+
+// ResumeDeletions picks up deletions whose replica stopped while running them, now and then every minute, until
+// ctx ends. Claiming one refreshes its heartbeat in the same statement, so only one replica takes it. Running a
+// deletion again is harmless: it deletes whatever still matches and rebuilds the same identity links.
 func (s *Store) ResumeDeletions(ctx context.Context) {
-	ds, err := s.deletions(ctx, `status = 'running' ORDER BY created_at`)
-	if err != nil {
-		log.Printf("data deletions: could not look for interrupted ones: %v", err)
-		return
-	}
-	for _, d := range ds {
-		log.Printf("data deletion %s (project %s): resuming after a restart", d.ID, d.ProjectID)
-		go s.RunDeletion(d)
+	t := time.NewTicker(time.Minute)
+	defer t.Stop()
+	for {
+		for {
+			qctx, cancel := context.WithTimeout(ctx, 10*time.Second)
+			ds, err := s.queryDeletions(qctx, `
+				UPDATE data_deletions SET heartbeat_at = now()
+				WHERE id = (SELECT id FROM data_deletions WHERE status = 'running'
+				              AND (heartbeat_at IS NULL OR heartbeat_at < now() - make_interval(secs => $1))
+				            ORDER BY created_at LIMIT 1 FOR UPDATE SKIP LOCKED)
+				RETURNING `+deletionCols, heartbeatStale.Seconds())
+			cancel()
+			if err != nil {
+				if ctx.Err() == nil {
+					log.Printf("data deletions: could not look for interrupted ones: %v", err)
+				}
+				break
+			}
+			if len(ds) == 0 {
+				break
+			}
+			log.Printf("data deletion %s (project %s): resuming; the replica running it stopped", ds[0].ID, ds[0].ProjectID)
+			go s.RunDeletion(ds[0])
+		}
+		select {
+		case <-ctx.Done():
+			return
+		case <-t.C:
+		}
 	}
 }
 
@@ -323,17 +372,25 @@ func (s *Store) mutate(ctx context.Context, table, where string, args []any) err
 }
 
 // waitMutations waits until every mutation of a table created since `since` is done. One that keeps failing
-// is reported (ClickHouse retries it in the background regardless).
+// is reported (ClickHouse retries it in the background regardless). On a cluster it waits for every replica
+// that is up: the next step's subquery runs on each of them. A replica that is down applies the mutations
+// in order when it is back.
 func (s *Store) waitMutations(ctx context.Context, table string, since time.Time) error {
 	delay := 200 * time.Millisecond
 	failingSince := time.Time{}
+	from, db, settings := `system.mutations`, `currentDatabase()`, ``
+	args := []any{table, since.UTC().Truncate(time.Second)}
+	if s.cluster != "" {
+		from, db, settings = `clusterAllReplicas('`+s.cluster+`', system.mutations)`, `?`, ` SETTINGS skip_unavailable_shards = 1`
+		args = append([]any{s.chDB}, args...)
+	}
 	for {
 		var pending uint64
 		var reason string
 		if err := s.ch.QueryRow(ctx, `
 			SELECT countIf(NOT is_done), anyIf(latest_fail_reason, NOT is_done AND latest_fail_reason != '')
-			FROM system.mutations
-			WHERE database = currentDatabase() AND table = ? AND create_time >= ?`, table, since.UTC().Truncate(time.Second)).Scan(&pending, &reason); err != nil {
+			FROM `+from+`
+			WHERE database = `+db+` AND table = ? AND create_time >= ?`+settings, args...).Scan(&pending, &reason); err != nil {
 			return fmt.Errorf("checking progress on %s: %w", table, err)
 		}
 		if pending == 0 {

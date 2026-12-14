@@ -1,0 +1,25 @@
+<!-- ClickHouse servers in cluster mode: one shard, two replicas (add replicas by listing them here).
+     CLICKHOUSE_REPLICA names this server, CLICKHOUSE_HOST is how the others reach it, and
+     CLICKHOUSE_CLUSTER_SECRET lets the servers run queries on each other as the user who asked. -->
+<clickhouse>
+    <macros>
+        <shard>01</shard>
+        <replica from_env="CLICKHOUSE_REPLICA"/>
+    </macros>
+    <interserver_http_host from_env="CLICKHOUSE_HOST"/>
+    <zookeeper>
+        <node><host>keeper-1</host><port>9181</port></node>
+        <node><host>keeper-2</host><port>9181</port></node>
+        <node><host>keeper-3</host><port>9181</port></node>
+    </zookeeper>
+    <remote_servers>
+        <main>
+            <secret from_env="CLICKHOUSE_CLUSTER_SECRET"/>
+            <shard>
+                <internal_replication>true</internal_replication>
+                <replica><host>clickhouse-1</host><port>9000</port></replica>
+                <replica><host>clickhouse-2</host><port>9000</port></replica>
+            </shard>
+        </main>
+    </remote_servers>
+</clickhouse>

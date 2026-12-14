@@ -17,15 +17,17 @@ type Publisher struct {
 	topic  string
 }
 
-func NewPublisher(brokers []string, topic string) (*Publisher, error) {
-	client, err := kgo.NewClient(
+// extra carries the login and TLS options (AuthOpts). Acks from all in-sync replicas: with a replicated topic,
+// an event the API accepted survives losing a broker.
+func NewPublisher(brokers []string, topic string, extra ...kgo.Opt) (*Publisher, error) {
+	client, err := kgo.NewClient(append([]kgo.Opt{
 		kgo.SeedBrokers(brokers...),
 		kgo.DefaultProduceTopic(topic),
 		kgo.RequiredAcks(kgo.AllISRAcks()),
 		kgo.ProducerBatchCompression(kgo.SnappyCompression()),
 		kgo.RecordRetries(5),
-		kgo.ProduceRequestTimeout(10*time.Second),
-	)
+		kgo.ProduceRequestTimeout(10 * time.Second),
+	}, extra...)...)
 	if err != nil {
 		return nil, fmt.Errorf("kafka publisher: %w", err)
 	}

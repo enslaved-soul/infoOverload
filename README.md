@@ -260,10 +260,33 @@ Both services share port 443 and are told apart by hostname: the SDKs send event
 Operating notes:
 
 - Renew certificates by replacing the files and running `docker compose ... exec nginx nginx -s reload` (and the same for `dashboard`).
-- Back up the `clickhouse-data` volume. Redpanda is only a buffer: an event is safe once a worker has inserted it.
+- Backups run every day by themselves (see [Backups](#backups)); point them at an S3 bucket so they survive losing the machine.
 - Changing `CLICKHOUSE_PASSWORD` after the first start also needs `ALTER USER` inside ClickHouse; changing `ADMIN_SECRET` ends current demo visits (accounts are not affected).
-- This is still one node of ClickHouse and one of Redpanda (replication factor 1). A host failure means downtime until it is restored, not a replicated cluster.
+- This is one node of ClickHouse and one of Redpanda. A host failure means downtime until it is restored from a backup; for no single point of failure, see [Deploying at scale](#deploying-at-scale).
 - The query API is not published. To use it from another service, call it through the dashboard host (`https://app.example.com/api/v1/query`) with a read key.
+
+### Backups
+
+The `backup` service backs up both databases every day at `BACKUP_HOUR` (UTC): ClickHouse with its own `BACKUP` command, and Postgres with `pg_dump`. Redpanda is only a buffer in front of ClickHouse and isn't backed up. ClickHouse backups are incremental: a full one every `BACKUP_FULL_EVERY_DAYS` days, and in between only what changed since it. Backups older than `BACKUP_KEEP_DAYS` are deleted, but never the newest full backup or anything built on it. The Control panel shows when the last backup succeeded, and turns red if one fails or none has succeeded for a day and a half.
+
+| Env | Default | |
+|---|---|---|
+| `BACKUP_S3_BUCKET` | empty | An S3-compatible bucket: AWS S3, Cloudflare R2, Backblaze B2, MinIO, and so on. With `BACKUP_S3_ENDPOINT`, `BACKUP_S3_REGION`, `BACKUP_S3_ACCESS_KEY`, `BACKUP_S3_SECRET_KEY` and `BACKUP_S3_PREFIX`. |
+| `BACKUP_DIR` | `./backups` | Where backups go when no bucket is set: a folder on the same machine. It protects against mistakes, not against losing the machine. |
+| `BACKUP_HOUR`, `BACKUP_KEEP_DAYS`, `BACKUP_FULL_EVERY_DAYS` | 3, 14, 7 | |
+
+With a local folder, a backup is skipped (and reported as failing) when the disk lacks room for it plus 1 GB, so backups never fill the disk ClickHouse runs on.
+
+```sh
+B="docker compose --env-file .env.prod -f docker-compose.prod.yml"
+$B exec backup backup now                  # back up right away
+$B exec backup backup list                 # CHAIN/NAME of every backup
+$B stop worker query                       # restoring: stop the writers first (ingestion keeps queueing in Redpanda)
+$B exec backup backup restore latest --yes # or a CHAIN/NAME from the list; replaces all events and app data
+$B start worker query
+```
+
+A restore replaces every event in ClickHouse and all app data in Postgres with the backup's. Try one on a spare machine before you need it.
 
 ### Public read-only demo
 
@@ -279,6 +302,52 @@ docker compose exec query /query demo -days 30   # shorter history
 ```
 
 Running it again replaces the demo. The simulation is deterministic (every user and day has its own seeded random stream), so the same time window always produces the same events; when `DEMO_PROJECT_ID=p_demo`, the query service uses that to extend the demo to the present every 5 minutes, so a public demo never goes stale and never gets duplicates.
+
+## Deploying at scale
+
+The same images run on one machine and across many; only settings change. On a cluster there's no single point of failure: two or more ClickHouse replicas, three Redpanda (or Kafka) brokers, and as many copies of each app service as you like behind a load balancer.
+
+| | One machine | At scale |
+|---|---|---|
+| ingest-api, worker, query, dashboard | Compose, `INGEST_REPLICAS`/`WORKER_REPLICAS` | Any number of copies on several machines (or ECS, Kubernetes, Nomad) behind a load balancer. Workers beyond `KAFKA_PARTITIONS` sit idle. |
+| Kafka | One Redpanda container | Three or more brokers: self-hosted Redpanda, Redpanda Cloud, Amazon MSK, Confluent. Topic replication 3. |
+| ClickHouse | One server | Two or more replicas plus three ClickHouse Keeper nodes, or ClickHouse Cloud. |
+| Postgres | One container | Any managed Postgres with failover (RDS Multi-AZ, Cloud SQL, Neon) or your own primary and replica. |
+| Backups | `backup` service to a folder or a bucket | `backup` service to a bucket (required on a cluster) |
+
+Settings for a cluster, the same on every copy of every service:
+
+| Env | Service | |
+|---|---|---|
+| `CLICKHOUSE_ADDR` | worker, query | Every replica, comma-separated, in the same order everywhere. Each service uses the first that answers, so it reads what it just wrote, and moves to the next while one is down. |
+| `CLICKHOUSE_CLUSTER` | worker, query, backup | The cluster's name in the servers' `remote_servers` config. The database is then created on every replica as a `Replicated` database, and tables use replicated engines. Schema changes made while a replica is down skip it, and it catches up when it is back. `CLICKHOUSE_DB` must be a new database name, not `default`. |
+| `CLICKHOUSE_SECURE` | worker, query | `1` for TLS (hosted ClickHouse, port 9440). For the backup service, use `https://…:8443` in `CLICKHOUSE_HTTP`. |
+| `KAFKA_BROKERS` | ingest-api, worker | Every broker, comma-separated. |
+| `KAFKA_SASL_MECHANISM`, `KAFKA_USERNAME`, `KAFKA_PASSWORD` | ingest-api, worker | `PLAIN`, `SCRAM-SHA-256` or `SCRAM-SHA-512`. |
+| `KAFKA_TLS`, `KAFKA_TLS_CA_FILE` | ingest-api, worker | `1` for an encrypted connection; a CA bundle file for brokers with a private certificate. |
+| `KAFKA_REPLICAS` | compose | Copies of each message when the topic is created (3 on three brokers). Create it yourself on hosted Kafka: `events`, `KAFKA_PARTITIONS` partitions, replication 3. |
+
+Several query copies can run safely. Alerts, digests, retention and interrupted deletions are claimed in Postgres, so only one copy runs each. First-start setup and the demo's refresher take a lock. Give every query copy the same `ADMIN_PASSWORD` and `ADMIN_SECRET`: without them, each copy makes up its own setup code and demo signing key, and the copies reject each other's. The production compose file requires both already.
+
+On ClickHouse Cloud, leave `CLICKHOUSE_CLUSTER` empty: its tables are replicated already. Set `CLICKHOUSE_SECURE=1`, and rely on its own backups for events (keep the `backup` service for Postgres, or use your Postgres provider's).
+
+**Try it on one computer.** [`deploy/cluster/`](deploy/cluster/) runs the whole cluster locally:
+- 3 Keeper nodes and 2 ClickHouse replicas;
+- 3 Redpanda brokers with a SCRAM login;
+- 2 copies of every app service;
+- a local S3 server for backups.
+
+[`deploy/cluster/check.sh`](deploy/cluster/check.sh) then sends events while it stops a replica, stops a broker, restarts the workers and deletes data, and finally backs up, breaks and restores. After each step it checks that every event is on both replicas exactly once. The ClickHouse server and Keeper configs in [`deploy/cluster/clickhouse/`](deploy/cluster/clickhouse/) are the ones to start from on real machines.
+
+```sh
+docker compose -f deploy/cluster/docker-compose.cluster.yml up -d --build
+deploy/cluster/check.sh
+docker compose -f deploy/cluster/docker-compose.cluster.yml down -v
+```
+
+**Moving from one machine to a cluster.** Point the new cluster's services at a new database name with `CLICKHOUSE_CLUSTER` set and start them once, so the replicated tables exist. Then copy the events over with `INSERT INTO newdb.events SELECT * FROM remote('old-host:9000', default.events, 'default', '<password>')`, followed by the same for `identities` and `person_props`. Move Postgres with `pg_dump` and `pg_restore`.
+
+Sharding (splitting events across servers rather than copying them) isn't supported yet. One shard of replicas handles billions of events. When one server's disk or CPU is no longer enough, that is the next step.
 
 ## Publishing the SDKs to npm
 
@@ -300,6 +369,7 @@ npm publish -w @infooverload/react-native
 ## Known limits
 
 - API keys are stored as they are (not hashed) in Postgres, so they can be shown again in Settings; treat database backups as secrets.
+- On a ClickHouse cluster, a worker that retries a batch at the moment it switches to another replica can store a duplicate of an event the first replica hadn't copied over yet. A deletion made while a replica is down is applied there when it is back. If one deletion touched identity links, that replica may keep a few links the deletion removed elsewhere.
 - No email sending: invites and password resets are links an admin passes on. No single sign-on or two-factor sign-in yet.
 - Upgrading from a version without Postgres: on first start the query service copies projects, keys, dashboards and cohorts from ClickHouse into Postgres, checks the counts, then drops the old ClickHouse tables.
 - Existing ClickHouse parts predate the `event_id` index (new inserts are indexed); dedup is still correct, just slower on old data. Run `ALTER TABLE events MATERIALIZE INDEX idx_event_id` to backfill.

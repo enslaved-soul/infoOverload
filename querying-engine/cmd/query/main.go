@@ -6,6 +6,7 @@ import (
 	"encoding/hex"
 	"errors"
 	"flag"
+	"fmt"
 	"log"
 	"net/http"
 	"os"
@@ -39,7 +40,7 @@ func main() {
 		log.Fatal(err)
 	}
 
-	conn, err := store.Connect(cfg.ClickHouseAddr, cfg.ClickHouseDB, cfg.ClickHouseUser, cfg.ClickHousePassword)
+	conn, err := store.Open(cfg.ClickHouse)
 	if err != nil {
 		log.Fatal(err)
 	}
@@ -54,19 +55,9 @@ func main() {
 	if err := pg.Migrate(initCtx, db); err != nil {
 		log.Fatalf("postgres migrations: %v", err)
 	}
-	store := meta.New(db, conn)
+	store := meta.New(db, conn).WithCluster(cfg.ClickHouse.Cluster, cfg.ClickHouse.Database)
 	if err := store.EnsureClickHouse(initCtx); err != nil {
 		log.Fatalf("clickhouse schema: %v", err)
-	}
-	// Installs from before Postgres kept projects, keys, dashboards and cohorts in ClickHouse: move them over once.
-	if err := store.ImportFromClickHouse(initCtx); err != nil {
-		log.Fatalf("moving app data from ClickHouse to Postgres: %v", err)
-	}
-	if created, p, _, _, err := store.Bootstrap(initCtx); err != nil {
-		log.Fatalf("bootstrap: %v", err)
-	} else if created {
-		// Keys stay out of the logs (log shippers, shared terminals); they are shown in Settings.
-		log.Printf("created default project %s (%s) with a write key and a read key; see Settings → API keys", p.ID, p.Name)
 	}
 
 	setupCode := cfg.AdminPassword
@@ -75,24 +66,40 @@ func main() {
 		_, _ = rand.Read(b)
 		setupCode = hex.EncodeToString(b)
 	}
-	switch n, err := store.CountUsers(initCtx); {
-	case err != nil:
-		log.Fatalf("users: %v", err)
-	case n == 0 && cfg.AdminEmail != "" && cfg.AdminPassword != "":
-		hash, err := auth.HashPassword(cfg.AdminPassword)
-		if err != nil {
-			log.Fatal(err)
+	// Several replicas may start at once: one at a time does the first-start setup, the rest then find it done.
+	if err := pg.WithLock(initCtx, db, pg.StartupLock, func() error {
+		// Installs from before Postgres kept projects, keys, dashboards and cohorts in ClickHouse: move them over once.
+		if err := store.ImportFromClickHouse(initCtx); err != nil {
+			return fmt.Errorf("moving app data from ClickHouse to Postgres: %w", err)
 		}
-		if _, err := store.CreateFirstOwner(initCtx, auth.NewID("u_"), cfg.AdminEmail, "", hash); err != nil && !errors.Is(err, meta.ErrConflict) {
-			log.Fatalf("creating the owner from ADMIN_EMAIL: %v", err)
+		if created, p, _, _, err := store.Bootstrap(initCtx); err != nil {
+			return fmt.Errorf("bootstrap: %w", err)
+		} else if created {
+			// Keys stay out of the logs (log shippers, shared terminals); they are shown in Settings.
+			log.Printf("created default project %s (%s) with a write key and a read key; see Settings → API keys", p.ID, p.Name)
 		}
-		log.Printf("created the owner account %s (password: ADMIN_PASSWORD; change it after signing in)", cfg.AdminEmail)
-	case n == 0:
-		if cfg.AdminPassword == "" {
-			log.Printf("no accounts yet: open the dashboard and create the owner with setup code %s (set ADMIN_PASSWORD to choose it)", setupCode)
-		} else {
-			log.Print("no accounts yet: open the dashboard and create the owner account; the setup code is ADMIN_PASSWORD")
+		switch n, err := store.CountUsers(initCtx); {
+		case err != nil:
+			return fmt.Errorf("users: %w", err)
+		case n == 0 && cfg.AdminEmail != "" && cfg.AdminPassword != "":
+			hash, err := auth.HashPassword(cfg.AdminPassword)
+			if err != nil {
+				return err
+			}
+			if _, err := store.CreateFirstOwner(initCtx, auth.NewID("u_"), cfg.AdminEmail, "", hash); err != nil && !errors.Is(err, meta.ErrConflict) {
+				return fmt.Errorf("creating the owner from ADMIN_EMAIL: %w", err)
+			}
+			log.Printf("created the owner account %s (password: ADMIN_PASSWORD; change it after signing in)", cfg.AdminEmail)
+		case n == 0:
+			if cfg.AdminPassword == "" {
+				log.Printf("no accounts yet: open the dashboard and create the owner with setup code %s (set ADMIN_PASSWORD to choose it)", setupCode)
+			} else {
+				log.Print("no accounts yet: open the dashboard and create the owner account; the setup code is ADMIN_PASSWORD")
+			}
 		}
+		return nil
+	}); err != nil {
+		log.Fatal(err)
 	}
 	cancelInit()
 
@@ -133,14 +140,20 @@ func main() {
 	go handler.RunDigests(ctx)    // dashboards posted to Slack on a schedule
 
 	// When the built-in Demo project is the public demo, keep its data current: the simulation is continued
-	// from the newest stored event every few minutes, so charts never end in the past.
+	// from the newest stored event every few minutes, so charts never end in the past. With several replicas,
+	// one at a time does it (each continues from what the previous one stored).
 	if cfg.DemoProject == demo.ProjectID {
 		go func() {
 			t := time.NewTicker(5 * time.Minute)
 			defer t.Stop()
 			for {
 				tctx, cancel := context.WithTimeout(ctx, 2*time.Minute)
-				if n, err := seeder.TopUp(tctx, time.Now().UTC()); err != nil {
+				var n int
+				_, err := pg.TryLock(tctx, db, pg.DemoLock, func() (err error) {
+					n, err = seeder.TopUp(tctx, time.Now().UTC())
+					return err
+				})
+				if err != nil {
 					log.Printf("demo top-up: %v", err)
 				} else if n > 0 {
 					log.Printf("demo top-up: %d new events", n)

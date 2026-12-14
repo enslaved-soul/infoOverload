@@ -2,12 +2,14 @@ package store
 
 import (
 	"context"
+	"fmt"
 	"log"
 
 	"github.com/ClickHouse/clickhouse-go/v2/lib/driver"
 )
 
-// IdentitiesDDL is shared with the query service (which creates it too, so either can start first).
+// IdentitiesDDL is shared with the query service (which creates it too, so either can start first); %s is the
+// engine (see Engine).
 // One row per (project, anonymous id): the user it was last identified as. ReplacingMergeTree(ts) keeps the
 // latest mapping; readers still use argMax(user_id, ts) because merges are eventual.
 const IdentitiesDDL = `
@@ -16,14 +18,14 @@ const IdentitiesDDL = `
 		anon_id    String,
 		user_id    String,
 		ts         DateTime64(3, 'UTC')
-	) ENGINE = ReplacingMergeTree(ts)
+	) ENGINE = %s
 	ORDER BY (project_id, anon_id)`
 
 // ensureIdentities sets up identity stitching: whenever an event carries both an anonymous id and a user id
 // (every event after identify()), the materialized view records that the anonymous id belongs to that user.
 // Queries then attribute the same device's earlier anonymous events to the user, so one person counts once.
-func ensureIdentities(ctx context.Context, conn driver.Conn) error {
-	if err := conn.Exec(ctx, IdentitiesDDL); err != nil {
+func ensureIdentities(ctx context.Context, conn driver.Conn, replicated bool) error {
+	if err := conn.Exec(ctx, fmt.Sprintf(IdentitiesDDL, Engine("ReplacingMergeTree(ts)", replicated))); err != nil {
 		return err
 	}
 	var hadView uint64
@@ -63,7 +65,7 @@ const PersonPropsDDL = `
 		key        String,
 		value      String,
 		ts         DateTime64(3, 'UTC')
-	) ENGINE = ReplacingMergeTree(ts)
+	) ENGINE = %s
 	ORDER BY (project_id, person, key)`
 
 // personPropsSelect turns identify events into person_props rows. The person is the user id, or the anonymous id
@@ -74,8 +76,8 @@ const personPropsSelect = `
 	FROM events ARRAY JOIN JSONExtractKeysAndValuesRaw(props) AS kv
 	WHERE event_type = 'identify' AND (user_id != '' OR anon_id != '') AND length(kv.1) <= 64`
 
-func ensurePersonProps(ctx context.Context, conn driver.Conn) error {
-	if err := conn.Exec(ctx, PersonPropsDDL); err != nil {
+func ensurePersonProps(ctx context.Context, conn driver.Conn, replicated bool) error {
+	if err := conn.Exec(ctx, fmt.Sprintf(PersonPropsDDL, Engine("ReplacingMergeTree(ts)", replicated))); err != nil {
 		return err
 	}
 	var hadView uint64

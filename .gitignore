@@ -3,6 +3,8 @@ ingestor/thoughtProcess.txt
 
 
 deploy/certs/*.pem
+# Local backups (BACKUP_DIR)
+backups/
 
 node_modules
 dist

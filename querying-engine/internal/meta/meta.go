@@ -68,6 +68,11 @@ type Store struct {
 	db *pgxpool.Pool
 	ch driver.Conn
 
+	// cluster is the ClickHouse cluster's name when tables are replicated (CLICKHOUSE_CLUSTER), and chDB the
+	// database; see WithCluster.
+	cluster string
+	chDB    string
+
 	mu     sync.Mutex
 	cache  map[string]cachedKey
 	merges map[string]cachedMerges // project -> merged event names
@@ -84,19 +89,35 @@ func New(db *pgxpool.Pool, ch driver.Conn) *Store {
 	return &Store{db: db, ch: ch, cache: make(map[string]cachedKey), merges: make(map[string]cachedMerges), zones: make(map[string]cachedZone)}
 }
 
+// WithCluster says the events database is replicated across the named ClickHouse cluster.
+func (s *Store) WithCluster(cluster, database string) *Store {
+	s.cluster, s.chDB = cluster, database
+	return s
+}
+
+// Cluster is the ClickHouse cluster's name, or "" on a single server.
+func (s *Store) Cluster() string { return s.cluster }
+
+// ClickHouseDB is the events database's name (set with WithCluster).
+func (s *Store) ClickHouseDB() string { return s.chDB }
+
 // DB exposes the pool for health checks.
 func (s *Store) DB() *pgxpool.Pool { return s.db }
 
 // EnsureClickHouse creates the ClickHouse side tables queries read. The ingestor creates the same tables and the
 // materialized views that fill them; creating them here too means queries work whichever service starts first.
 func (s *Store) EnsureClickHouse(ctx context.Context) error {
+	engine := "ReplacingMergeTree(ts)"
+	if s.cluster != "" {
+		engine = "Replicated" + engine // inside a Replicated database the Keeper path and replica name are implied
+	}
 	for _, q := range []string{
 		`CREATE TABLE IF NOT EXISTS identities (
 			project_id LowCardinality(String), anon_id String, user_id String, ts DateTime64(3, 'UTC')
-		) ENGINE = ReplacingMergeTree(ts) ORDER BY (project_id, anon_id)`,
+		) ENGINE = ` + engine + ` ORDER BY (project_id, anon_id)`,
 		`CREATE TABLE IF NOT EXISTS person_props (
 			project_id LowCardinality(String), person String, key String, value String, ts DateTime64(3, 'UTC')
-		) ENGINE = ReplacingMergeTree(ts) ORDER BY (project_id, person, key)`,
+		) ENGINE = ` + engine + ` ORDER BY (project_id, person, key)`,
 	} {
 		if err := s.ch.Exec(ctx, q); err != nil {
 			return err
