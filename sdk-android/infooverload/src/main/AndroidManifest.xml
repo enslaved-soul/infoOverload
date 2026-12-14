@@ -1,0 +1,10 @@
+<?xml version="1.0" encoding="utf-8"?>
+<manifest xmlns:android="http://schemas.android.com/apk/res/android">
+
+    <!-- Sending events. -->
+    <uses-permission android:name="android.permission.INTERNET" />
+    <!-- Noticing when the network comes back, so stored events are sent at once. Optional: without it the SDK
+         detects outages from failed sends and probes on a timer. -->
+    <uses-permission android:name="android.permission.ACCESS_NETWORK_STATE" />
+
+</manifest>

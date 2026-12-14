@@ -1,0 +1,11 @@
+.build/
+.swiftpm/
+/Packages/
+*.xcodeproj/xcuserdata/
+*.xcodeproj/project.xcworkspace/xcuserdata/
+*.xcworkspace/xcuserdata/
+xcuserdata/
+DerivedData/
+*.xcresult
+Package.resolved
+.DS_Store
