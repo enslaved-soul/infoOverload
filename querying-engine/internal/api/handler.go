@@ -79,6 +79,9 @@ type Handler struct {
 	demoProject string
 	seeder      *demo.Seeder
 	tuning      tuningCache // control panel settings, cached
+	// Asking questions (ask.go): aiPrivate allows AI endpoints on private networks; aiClient makes the calls.
+	aiPrivate bool
+	aiClient  *http.Client
 }
 
 func NewHandler(conn driver.Conn, store *meta.Store, readKeys map[string]string, signer *auth.Signer, setupSecret string) *Handler {
@@ -121,6 +124,13 @@ func (h *Handler) Register(mux *http.ServeMux) {
 	mux.HandleFunc("GET /v1/events/count", h.handleCounts)
 	mux.HandleFunc("GET /v1/users/dau", h.handleDAU)
 	mux.HandleFunc("POST /v1/funnel", h.handleFunnel)
+	mux.HandleFunc("GET /v1/ai", h.signedIn(h.handleAIStatus))
+	mux.HandleFunc("POST /v1/ai/ask", h.handleAsk)
+	mux.HandleFunc("GET /v1/admin/ai/connections", h.aiManager(h.handleAIConnections))
+	mux.HandleFunc("POST /v1/admin/ai/connections", h.aiManager(h.handleCreateAIConnection))
+	mux.HandleFunc("PATCH /v1/admin/ai/connections/{id}", h.aiManager(h.handleUpdateAIConnection))
+	mux.HandleFunc("DELETE /v1/admin/ai/connections/{id}", h.aiManager(h.handleDeleteAIConnection))
+	mux.HandleFunc("POST /v1/admin/ai/connections/{id}/test", h.aiManager(h.handleTestAIConnection))
 	mux.HandleFunc("GET /v1/meta/events", h.handleMetaEvents)
 	mux.HandleFunc("GET /v1/meta/properties", h.handleMetaProperties)
 	mux.HandleFunc("GET /v1/meta/values", h.handleMetaValues)

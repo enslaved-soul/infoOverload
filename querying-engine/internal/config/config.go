@@ -33,6 +33,11 @@ type Config struct {
 	AppURL string
 	// AlertsAllowPrivate lets alert webhooks use plain HTTP and internal addresses (ALERT_WEBHOOK_ALLOW_PRIVATE=1).
 	AlertsAllowPrivate bool
+	// SecretsKey encrypts stored AI API keys (SECRETS_KEY; ADMIN_SECRET when empty).
+	SecretsKey string
+	// AIAllowPrivate lets AI connections use endpoints on private networks, e.g. a local Ollama
+	// (AI_ALLOW_PRIVATE_ENDPOINTS=1).
+	AIAllowPrivate bool
 }
 
 func Load() (Config, error) {
@@ -55,6 +60,8 @@ func Load() (Config, error) {
 		DemoProject:        strings.TrimSpace(os.Getenv("DEMO_PROJECT_ID")),
 		AppURL:             strings.TrimRight(strings.TrimSpace(os.Getenv("APP_URL")), "/"),
 		AlertsAllowPrivate: os.Getenv("ALERT_WEBHOOK_ALLOW_PRIVATE") == "1",
+		SecretsKey:         os.Getenv("SECRETS_KEY"),
+		AIAllowPrivate:     os.Getenv("AI_ALLOW_PRIVATE_ENDPOINTS") == "1",
 	}
 	if len(cfg.ClickHouse.Addrs) == 0 {
 		return Config{}, fmt.Errorf("CLICKHOUSE_ADDR must not be empty")

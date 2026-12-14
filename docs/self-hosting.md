@@ -133,6 +133,8 @@ With `DEMO_PROJECT_ID=p_demo`, the query service also extends the demo to the pr
 | `COOKIE_SECURE` | query | auto | `1` always sets `Secure` (the prod stack does), `0` never |
 | `APP_URL` | query | prod: `https://DASHBOARD_HOST` | Linked from alert and digest messages |
 | `ALERT_WEBHOOK_ALLOW_PRIVATE` | query | | `1` allows webhooks to internal addresses |
+| `SECRETS_KEY` | query | `ADMIN_SECRET` | Encrypts stored AI API keys. Changing the secret in use makes saved keys unreadable (they must be entered again); `gen-env.sh` generates a dedicated one. |
+| `AI_ALLOW_PRIVATE_ENDPOINTS` | query | dev: `1` | `1` lets AI connections use endpoints on a private network, such as Ollama next to the stack |
 | `RATE_LIMIT_*`, `TRUSTED_PROXIES` | nginx | see above | |
 | `INGESTOR_CORS_ORIGINS`, `QUERY_CORS_ORIGINS` | both APIs | `*` | The dashboard is same-origin and needs no CORS |
 | `DEV_BIND` | dev compose | `127.0.0.1` | Interface the local stack listens on |

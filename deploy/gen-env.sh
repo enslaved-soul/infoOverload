@@ -16,6 +16,7 @@ ch="$(rand 16)"
 pw="$(rand 12)"
 pg="$(rand 16)"
 secret="$(rand 32)"
+secrets_key="$(rand 32)"
 
 # Fill only the empty secret lines, keep everything else (and the comments) as in the example.
 sed -e "s|^DASHBOARD_HOST=\$|DASHBOARD_HOST=${DASHBOARD_HOST:-}|" \
@@ -23,6 +24,7 @@ sed -e "s|^DASHBOARD_HOST=\$|DASHBOARD_HOST=${DASHBOARD_HOST:-}|" \
     -e "s|^POSTGRES_PASSWORD=\$|POSTGRES_PASSWORD=$pg|" \
     -e "s|^ADMIN_PASSWORD=\$|ADMIN_PASSWORD=$pw|" \
     -e "s|^ADMIN_SECRET=\$|ADMIN_SECRET=$secret|" \
+    -e "s|^SECRETS_KEY=\$|SECRETS_KEY=$secrets_key|" \
     "$src" > "$dst"
 chmod 600 "$dst"
 

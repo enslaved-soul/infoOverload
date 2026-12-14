@@ -72,6 +72,7 @@ type Store struct {
 	// database; see WithCluster.
 	cluster string
 	chDB    string
+	secret  []byte // encrypts stored API keys (WithSecret)
 
 	mu     sync.Mutex
 	cache  map[string]cachedKey

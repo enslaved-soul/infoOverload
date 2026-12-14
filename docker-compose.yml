@@ -183,6 +183,10 @@ services:
       ADMIN_PASSWORD: ${ADMIN_PASSWORD:-admin}
       ADMIN_EMAIL: ${ADMIN_EMAIL:-}
       DEMO_PROJECT_ID: ${DEMO_PROJECT_ID:-}
+      # Ask AI: stored API keys are encrypted with this (the dev stack falls back to ADMIN_PASSWORD), and AI
+      # endpoints on this network (a local Ollama) are allowed.
+      SECRETS_KEY: ${SECRETS_KEY:-}
+      AI_ALLOW_PRIVATE_ENDPOINTS: ${AI_ALLOW_PRIVATE_ENDPOINTS:-1}
     ports:
       - "${DEV_BIND:-127.0.0.1}:8083:8083"
     depends_on:

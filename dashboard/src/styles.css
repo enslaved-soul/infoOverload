@@ -419,3 +419,25 @@ table.corr tr.muted td { color: var(--text-3); }
 ul.slow { list-style: none; margin: 0; padding: 0; font-size: 13px; }
 ul.slow li { padding: 6px 0; border-bottom: 1px solid var(--border); }
 ul.slow pre { white-space: pre-wrap; word-break: break-word; background: var(--surface-2); padding: 8px; border-radius: 6px; margin: 6px 0 0; max-height: 240px; overflow: auto; }
+
+/* Ask AI */
+.form-grid { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 0 16px; }
+.ask-start .ask-examples { display: flex; flex-wrap: wrap; gap: 8px; }
+.ask-start .ask-examples .btn { text-align: left; white-space: normal; height: auto; padding: 7px 12px; }
+.ask-turn { margin-bottom: 22px; }
+.ask-q { margin: 0 0 12px auto; max-width: min(640px, 92%); width: fit-content; background: var(--accent-soft); color: var(--text); border-radius: 12px 12px 4px 12px; padding: 9px 14px; white-space: pre-wrap; overflow-wrap: anywhere; }
+.ask-chart { margin-bottom: 12px; min-width: 0; }
+.ask-a p { margin: 0 0 10px; line-height: 1.6; overflow-wrap: anywhere; }
+.ask-a p:last-child, .ask-a ul:last-child { margin-bottom: 0; }
+.ask-a ul { margin: 0 0 10px; padding-left: 20px; line-height: 1.6; }
+.ask-status { display: flex; align-items: center; gap: 8px; color: var(--text-2); font-size: 13px; margin: 6px 0 12px; }
+.ask-meta { margin-top: 6px; }
+.ask-box { display: flex; flex-direction: column; gap: 8px; margin-top: 8px; box-shadow: 0 6px 24px -12px rgba(0, 0, 0, .25); }
+.ask-box textarea { width: 100%; resize: vertical; min-height: 52px; font: inherit; padding: 9px 11px; border: 1px solid var(--border); border-radius: 8px; background: var(--surface); color: var(--text); }
+.ask-box select { max-width: 100%; }
+.spinner { width: 13px; height: 13px; border-radius: 50%; border: 2px solid var(--border); border-top-color: var(--accent); animation: spin .8s linear infinite; flex: none; }
+@keyframes spin { to { transform: rotate(360deg); } }
+@media (prefers-reduced-motion: reduce) { .spinner { animation-duration: 2.4s; } }
+@media (max-width: 680px) { .form-grid { grid-template-columns: 1fr; } }
+/* On wide screens the question box stays in reach while reading a long answer. */
+@media (min-width: 900px) { .ask-box { position: sticky; bottom: 12px; z-index: 2; } }

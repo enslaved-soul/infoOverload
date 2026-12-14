@@ -28,35 +28,46 @@ type Notifier struct {
 
 func NewNotifier(allowPrivate bool) *Notifier {
 	n := &Notifier{AllowPrivate: allowPrivate}
-	dialer := &net.Dialer{Timeout: 5 * time.Second, Control: n.control}
-	n.client = &http.Client{
-		Timeout: 10 * time.Second,
-		Transport: &http.Transport{
-			Proxy:                 nil, // a proxy would dial for us and skip the address check
-			DialContext:           dialer.DialContext,
-			TLSHandshakeTimeout:   5 * time.Second,
-			ResponseHeaderTimeout: 10 * time.Second,
-			MaxIdleConns:          4,
-		},
-		CheckRedirect: func(*http.Request, []*http.Request) error { return errors.New("webhook redirects are not followed") },
-	}
+	n.client = GuardedClient(allowPrivate, 10*time.Second)
+	n.client.CheckRedirect = func(*http.Request, []*http.Request) error { return errors.New("webhook redirects are not followed") }
 	return n
 }
 
 var errBlocked = errors.New("webhook address is not public")
 
-func (n *Notifier) control(_, address string, _ syscall.RawConn) error {
-	if n.AllowPrivate {
+// GuardedClient is an HTTP client for addresses people type in: unless allowPrivate, it refuses to connect to
+// anything but public internet addresses (checked on the IP actually dialled, so DNS can't point it inward),
+// uses no proxy and follows no redirects. timeout 0 leaves the deadline to the request's context.
+func GuardedClient(allowPrivate bool, timeout time.Duration) *http.Client {
+	dialer := &net.Dialer{Timeout: 5 * time.Second, Control: dialControl(allowPrivate)}
+	return &http.Client{
+		Timeout: timeout,
+		Transport: &http.Transport{
+			Proxy:                 nil, // a proxy would dial for us and skip the address check
+			DialContext:           dialer.DialContext,
+			TLSHandshakeTimeout:   10 * time.Second,
+			ResponseHeaderTimeout: 3 * time.Minute,
+			MaxIdleConns:          8,
+		},
+		CheckRedirect: func(*http.Request, []*http.Request) error { return errors.New("redirects are not followed") },
+	}
+}
+
+// dialControl refuses connections to non-public IPs (unless allowPrivate).
+func dialControl(allowPrivate bool) func(string, string, syscall.RawConn) error {
+	return func(_, address string, _ syscall.RawConn) error {
+		if allowPrivate {
+			return nil
+		}
+		ap, err := netip.ParseAddrPort(address)
+		if err != nil {
+			return errBlocked
+		}
+		if !PublicAddr(ap.Addr()) {
+			return fmt.Errorf("%w (%s)", errBlocked, ap.Addr())
+		}
 		return nil
 	}
-	ap, err := netip.ParseAddrPort(address)
-	if err != nil {
-		return errBlocked
-	}
-	if !PublicAddr(ap.Addr()) {
-		return fmt.Errorf("%w (%s)", errBlocked, ap.Addr())
-	}
-	return nil
 }
 
 var cgnat = netip.MustParsePrefix("100.64.0.0/10")

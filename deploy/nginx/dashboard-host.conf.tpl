@@ -31,6 +31,21 @@ server {
         proxy_send_timeout 900s;
     }
 
+    # Answers to questions stream as server-sent events: pass each one on as it comes.
+    location = /api/v1/ai/ask {
+        resolver 127.0.0.11 ipv6=off valid=5s;
+        set $dashboard http://dashboard:80;
+        proxy_pass $dashboard;
+        proxy_http_version 1.1;
+        proxy_set_header Host $host;
+        proxy_set_header X-Forwarded-For $remote_addr;
+        proxy_set_header X-Forwarded-Proto https;
+        proxy_hide_header X-Content-Type-Options;
+        proxy_hide_header Referrer-Policy;
+        proxy_buffering off;
+        proxy_read_timeout 300s;
+    }
+
     location / {
         resolver 127.0.0.11 ipv6=off valid=5s;
         set $dashboard http://dashboard:80;

@@ -157,3 +157,19 @@ Cohorts are saved per project at `/v1/admin/projects/{id}/cohorts` and evaluated
 | `POST /v1/admin/projects/{id}/import[?dry_run=1]` | project admin | Import a file of past events (body = the file) |
 | `POST /v1/admin/projects/{id}/deletions/preview`, `POST /v1/admin/projects/{id}/deletions`, `GET` the same | project admin with **Can delete data** | Bulk deletion: `{ "from", "to", "events", "confirm": "<project name>" }` (`to` exclusive; omit any for no limit) |
 | `GET /v1/admin/system`, `PUT /v1/admin/system/settings`, `POST /v1/admin/system/actions` | owner, admin | Control panel |
+| `GET/POST /v1/admin/ai/connections`, `PATCH/DELETE /v1/admin/ai/connections/{id}`, `POST …/{id}/test` | owner, admin, or **Can manage AI** | AI connections: `{ "name", "provider": "anthropic" \| "openai", "model", "base_url", "api_key", "share_results", "is_default" }`. Keys are write-only. |
+
+## Ask AI
+
+`POST /v1/ai/ask` (signed-in people with access to the project, `X-Project-Id`) with `{ "question", "connection_id": "" (default), "history": [{ "question", "answer", "reports": [{ "title", "report" }] }] }` answers as server-sent events, one JSON object per `data:` line:
+
+| `type` | |
+|---|---|
+| `status` | Progress, e.g. "Running funnel: Sign-up to purchase" |
+| `note` | Text the model wrote alongside its tool calls |
+| `report` | A chart: `title`, the saved `report` definition (the dashboard's format), `from`, `to` and the full `result` |
+| `answer` | The written answer |
+| `error` | Why it stopped |
+| `done` | `input_tokens`, `output_tokens`, `connection`, `model` |
+
+`GET /v1/ai` lists the connections someone can pick and whether they may manage them.

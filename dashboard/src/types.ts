@@ -22,6 +22,8 @@ export interface User {
   last_login_at: string | null; disabled: boolean; projects: Membership[];
   /** May delete data in bulk (in projects they administer). Always true for owners, who grant it. */
   can_delete_data: boolean;
+  /** May manage AI connections (always true for owners and admins). */
+  can_manage_ai: boolean;
 }
 export interface Invite { id: string; kind: "invite" | "reset"; email: string; role: InstanceRole; projects: Membership[]; created_at: string; expires_at: string }
 export interface AuditEntry { id: number; at: string; user_id: string; user_email: string; action: string; target: string; detail: Record<string, unknown> }
@@ -312,3 +314,31 @@ export interface Alert {
   checked_at: string | null; next_check_at: string; created_at: string;
 }
 export interface AlertEvent { at: string; state: "firing" | "resolved" | "test"; value: number | null; baseline: number | null; delivered: boolean; error: string }
+
+// ---- asking questions (Ask AI) ----
+
+export type AIProvider = "anthropic" | "openai";
+/** An AI connection as managers see it. The API key itself never leaves the server: only a hint. */
+export interface AIConnection {
+  id: string; name: string; provider: AIProvider; model: string; base_url: string;
+  has_key: boolean; key_hint: string; share_results: boolean; is_default: boolean;
+  created_at: string; updated_at: string;
+  questions_30d: number; input_tokens_30d: number; output_tokens_30d: number;
+}
+export interface AIConnectionInput {
+  name?: string; provider?: AIProvider; model?: string; base_url?: string;
+  /** Omit to keep the stored key; "" removes it. */
+  api_key?: string; share_results?: boolean; is_default?: boolean;
+}
+export interface AIStatus { connections: { id: string; name: string; provider: AIProvider; model: string; is_default: boolean }[]; can_manage: boolean }
+/** One event of an answer as it streams in. */
+export type AskEvent =
+  | { type: "status"; text: string }
+  | { type: "note"; text: string }
+  | { type: "report"; title: string; report: unknown; from: string; to: string; result: unknown }
+  | { type: "answer"; text: string }
+  | { type: "error"; message: string }
+  | { type: "done"; input_tokens: number; output_tokens: number; connection: string; model: string };
+/** An earlier question, sent with follow-ups so they can build on it. */
+export interface AskTurn { question: string; answer: string; reports: { title: string; report: unknown }[] }
+

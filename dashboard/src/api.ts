@@ -1,5 +1,6 @@
 import {
   PROPERTY_MEASURES, type Alert, type AlertDefinition, type Annotation, type SystemInfo, type Tuning, type ImportReport, type Digest, type DigestInput, type Share, type SharedDashboard, type CorrelationResult, type AlertEvent, type DataDeletion, type DataScope, type DeletionPreview, type Definition, type ApiKey, type AuditEntry, type InstanceRole, type Invite, type Membership, type ProjectRole, type User, type Cohort, type CohortDef, type CohortPreview, type Dashboard, type DashboardItem, type EventInfo,
+  type AIConnection, type AIConnectionInput, type AIStatus, type AskEvent, type AskTurn,
   type EventSchema, type Filter, type PeopleQuery, type PeopleResult, type Person, type PersonEvent, type PersonProperty, type Project, type ProjectSettings, type Report,
 } from "./types";
 import { resolveISO } from "./range";
@@ -50,6 +51,37 @@ async function importEvents(project: string, file: Blob, dryRun: boolean, format
   return res.json();
 }
 
+/**
+ * Asks a question; the answer streams in as server-sent events (progress, charts, the answer), each handed to
+ * onEvent as it arrives. Resolves when the stream ends; abort with the signal.
+ */
+async function ask(project: string, body: { question: string; connection_id?: string; history: AskTurn[] }, onEvent: (e: AskEvent) => void, signal?: AbortSignal): Promise<void> {
+  const res = await fetch("/api/v1/ai/ask", {
+    method: "POST", credentials: "same-origin", signal, body: JSON.stringify(body),
+    headers: { "X-Requested-With": "infooverload", "X-Project-Id": project, "Content-Type": "application/json" },
+  });
+  if (res.status === 401) onUnauthorized();
+  if (!res.ok || !res.body) throw new ApiError(res.status, (await res.text()).trim() || res.statusText);
+  const reader = res.body.getReader();
+  const decoder = new TextDecoder();
+  let buf = "";
+  for (;;) {
+    const { value, done } = await reader.read();
+    if (done) break;
+    buf += decoder.decode(value, { stream: true });
+    let cut: number;
+    while ((cut = buf.indexOf("\n\n")) >= 0) {
+      const chunk = buf.slice(0, cut);
+      buf = buf.slice(cut + 2);
+      for (const line of chunk.split("\n")) {
+        if (line.startsWith("data: ")) {
+          try { onEvent(JSON.parse(line.slice(6)) as AskEvent); } catch { /* a malformed event is skipped */ }
+        }
+      }
+    }
+  }
+}
+
 export const api = {
   authConfig: () => call<{ demo: boolean; setup_required: boolean }>("GET", "/v1/auth/config"),
   me: () => call<Me>("GET", "/v1/auth/me"),
@@ -65,7 +97,7 @@ export const api = {
   users: () => call<{ users: User[]; invites: Invite[] }>("GET", "/v1/admin/users"),
   invite: (email: string, role: InstanceRole, projects: Membership[]) => call<{ invite: Invite; token: string }>("POST", "/v1/admin/invites", { email, role, projects }),
   deleteInvite: (id: string) => call<void>("DELETE", `/v1/admin/invites/${id}`),
-  updateUser: (id: string, patch: { role?: InstanceRole; disabled?: boolean; name?: string; can_delete_data?: boolean }) => call<User>("PATCH", `/v1/admin/users/${id}`, patch),
+  updateUser: (id: string, patch: { role?: InstanceRole; disabled?: boolean; name?: string; can_delete_data?: boolean; can_manage_ai?: boolean }) => call<User>("PATCH", `/v1/admin/users/${id}`, patch),
   deleteUser: (id: string) => call<void>("DELETE", `/v1/admin/users/${id}`),
   setMembership: (userId: string, projectId: string, role: ProjectRole | "") => call<void>("PUT", `/v1/admin/users/${userId}/projects/${projectId}`, { role }),
   resetLink: (id: string) => call<{ token: string; expires_at: string }>("POST", `/v1/admin/users/${id}/reset`),
@@ -130,6 +162,13 @@ export const api = {
     call<{ result: CorrelationResult }>("POST", "/v1/query", { ...toQueryBody(report), type: "funnel_correlation", group_by: "", correlate_from: from, correlate_to: to }, project)
       .then((r) => r.result),
   importEvents,
+  aiStatus: () => call<AIStatus>("GET", "/v1/ai"),
+  aiConnections: () => call<{ connections: AIConnection[]; allow_private_endpoints: boolean }>("GET", "/v1/admin/ai/connections"),
+  createAIConnection: (b: AIConnectionInput) => call<AIConnection>("POST", "/v1/admin/ai/connections", b),
+  updateAIConnection: (id: string, b: AIConnectionInput) => call<AIConnection>("PATCH", `/v1/admin/ai/connections/${id}`, b),
+  deleteAIConnection: (id: string) => call<void>("DELETE", `/v1/admin/ai/connections/${id}`),
+  testAIConnection: (id: string) => call<{ ok: boolean; reply?: string; ms?: number; error?: string }>("POST", `/v1/admin/ai/connections/${id}/test`),
+  ask,
   system: () => call<SystemInfo>("GET", "/v1/admin/system"),
   updateTuning: (patch: Record<string, unknown>) => call<Tuning>("PUT", "/v1/admin/system/settings", patch),
   systemAction: (body: Record<string, string>) => call<void>("POST", "/v1/admin/system/actions", body),

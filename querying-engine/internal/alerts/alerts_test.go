@@ -126,16 +126,16 @@ func TestWebhookAddresses(t *testing.T) {
 // The address check runs on the IP actually dialled, so a public-looking hostname that resolves to an
 // internal address (DNS rebinding) is refused too.
 func TestWebhookDialCheck(t *testing.T) {
-	n := NewNotifier(false)
+	control := dialControl(false)
 	for _, addr := range []string{"127.0.0.1:443", "169.254.169.254:80", "10.1.2.3:443", "[::1]:443", "[::ffff:10.0.0.1]:443"} {
-		if err := n.control("tcp4", addr, nil); !errors.Is(err, errBlocked) {
+		if err := control("tcp4", addr, nil); !errors.Is(err, errBlocked) {
 			t.Errorf("dial %s allowed: %v", addr, err)
 		}
 	}
-	if err := n.control("tcp4", "93.184.216.34:443", nil); err != nil {
+	if err := control("tcp4", "93.184.216.34:443", nil); err != nil {
 		t.Errorf("public address refused: %v", err)
 	}
-	if err := NewNotifier(true).control("tcp4", "10.1.2.3:443", nil); err != nil {
+	if err := dialControl(true)("tcp4", "10.1.2.3:443", nil); err != nil {
 		t.Errorf("ALERT_WEBHOOK_ALLOW_PRIVATE ignored: %v", err)
 	}
 }

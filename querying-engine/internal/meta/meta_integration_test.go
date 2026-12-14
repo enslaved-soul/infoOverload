@@ -126,7 +126,7 @@ func TestIntegrationAccounts(t *testing.T) {
 	}
 	_ = s.CreateSession(ctx, mia.ID, "s3", "", "")
 	disabled := true
-	if err := s.UpdateUser(ctx, mia.ID, nil, nil, &disabled, nil); err != nil {
+	if err := s.UpdateUser(ctx, mia.ID, UserPatch{Disabled: &disabled}); err != nil {
 		t.Fatal(err)
 	}
 	if _, err := s.SessionUser(ctx, "s3"); !errors.Is(err, ErrNotFound) {
@@ -229,7 +229,7 @@ func TestIntegrationLinksAreRevoked(t *testing.T) {
 
 	// Promoting the member voids the reset link the admin made for them (it would now open an admin account).
 	promoted := RoleAdmin
-	if err := s.UpdateUser(ctx, member.ID, &promoted, nil, nil, nil); err != nil {
+	if err := s.UpdateUser(ctx, member.ID, UserPatch{Role: &promoted}); err != nil {
 		t.Fatal(err)
 	}
 	if open("r2") {
@@ -238,7 +238,7 @@ func TestIntegrationLinksAreRevoked(t *testing.T) {
 	// Renaming is not a role change: links stay.
 	reset("i_r3", "r3", member, owner.ID)
 	name := "Mem"
-	if err := s.UpdateUser(ctx, member.ID, nil, &name, nil, nil); err != nil || !open("r3") {
+	if err := s.UpdateUser(ctx, member.ID, UserPatch{Name: &name}); err != nil || !open("r3") {
 		t.Fatalf("rename: err=%v, link open=%v", err, open("r3"))
 	}
 
@@ -256,7 +256,7 @@ func TestIntegrationLinksAreRevoked(t *testing.T) {
 		t.Fatal("a link made by someone else was revoked")
 	}
 	disabled := true
-	if err := s.UpdateUser(ctx, member.ID, nil, nil, &disabled, nil); err != nil || open("r3") {
+	if err := s.UpdateUser(ctx, member.ID, UserPatch{Disabled: &disabled}); err != nil || open("r3") {
 		t.Fatalf("disable: err=%v, reset link open=%v", err, open("r3"))
 	}
 	if err := s.DeleteUser(ctx, "u_nobody"); !errors.Is(err, ErrNotFound) {

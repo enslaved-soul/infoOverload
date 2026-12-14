@@ -4,6 +4,7 @@ What each part of infoOverload does and how it computes its numbers. For the HTT
 
 - [Data model](#data-model)
 - [Reports](#reports)
+- [Ask AI](#ask-ai)
 - [People and cohorts](#people-and-cohorts)
 - [Dashboards, sharing and alerts](#dashboards-sharing-and-alerts)
 - [Managing data](#managing-data)
@@ -55,6 +56,40 @@ Definitions follow Mixpanel and Amplitude, so the numbers mean what product team
 Each row shows the conversion rate with and without the event or value, their ratio (how many times more likely converting was), and whether the difference is significant (two-proportion z-test, p < 0.05). Only values at least 10 people (and 1%) had are compared, and it looks at single events and values, not combinations. It shows association, not cause.
 
 **Ranges.** Ranges in the dashboard are presets (today, yesterday, last 7 or 30 days, 3 or 6 months) or custom: the last N hours, days, weeks or months; between two dates; or since a date. A range covers at most two years. Charts group by minute, hour, day, week or month.
+
+## Ask AI
+
+Ask a question in plain language ("which traffic source brings the most sign-ups?") and get charts with a short written answer. A follow-up ("break that down by plan") builds on the previous answer, and **Open in Insights** loads any chart into the report builder to check or adjust it.
+
+**How it works.**
+- The model never queries the database. It calls tools that look up the project's event and property names and run the same reports Insights runs: trends, funnels, retention, active users, lifecycle, frequency, sessions, flows and A/B tests.
+- The server runs each report as the person asking: read-only, scoped to their project, with the usual memory and time limits. It shows each chart as it finishes.
+- Tool calls are schema-checked (strict tools on Claude), and a question is capped at 6 reports and 16 tool calls.
+- Event names and property values are passed to the model as data, never as instructions, and no tool can change anything.
+
+**Connections** (Ask AI → Connections). A connection is a provider, a model and an API key, used for everyone in the installation and billed to that key:
+
+| Provider | |
+|---|---|
+| Anthropic | Claude models through the Messages API (`claude-opus-5-5` by default, or `claude-sonnet-5-5` and `claude-haiku-5-5` for lower cost). Prompt caching cuts the cost of follow-ups, and on models that support it a declined request is retried on a fallback model. |
+| OpenAI-compatible | Any chat-completions endpoint: OpenAI, Google Gemini, OpenRouter, Groq, Mistral, Azure OpenAI, or a local model through Ollama or vLLM (which needs `AI_ALLOW_PRIVATE_ENDPOINTS=1` on the server). |
+
+Who manages connections: owners and admins, and members an admin allows (**Can manage AI** on the Team page).
+
+How keys are protected:
+- They're encrypted at rest (AES-256-GCM, with a key derived from `SECRETS_KEY` or `ADMIN_SECRET`).
+- They're never returned to the browser. The dashboard shows only a hint such as `sk-ant-…9f3c`, and the activity log records changes with that hint.
+- Changing a connection's provider or endpoint requires entering the key again, so a saved key can't be redirected to another server.
+- Custom endpoints must be public HTTPS addresses unless the server operator allows private ones.
+
+**What the provider receives:**
+- the question and earlier questions in the conversation;
+- the project's event names, descriptions and person-property names with a few example values;
+- the reports' results, summarised.
+
+Turn off **Share report numbers with the model** and it only chooses and runs reports: the numbers stay on the server, and the answer describes the charts instead. API keys, accounts and raw events are never sent.
+
+**Who can ask:** anyone signed in with access to the project, up to 60 questions per hour each. The public demo can't ask, so it never spends your key. Each question is recorded with its token usage (not its text), and the Connections tab shows usage per connection for the last 30 days.
 
 ## People and cohorts
 

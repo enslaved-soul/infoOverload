@@ -56,6 +56,16 @@ func main() {
 		log.Fatalf("postgres migrations: %v", err)
 	}
 	store := meta.New(db, conn).WithCluster(cfg.ClickHouse.Cluster, cfg.ClickHouse.Database)
+	// Stored AI API keys are encrypted with SECRETS_KEY, or ADMIN_SECRET; the dev stack falls back to the setup code.
+	switch {
+	case cfg.SecretsKey != "":
+		store.WithSecret(cfg.SecretsKey)
+	case cfg.AdminSecret != "":
+		store.WithSecret(cfg.AdminSecret)
+	case cfg.AdminPassword != "":
+		log.Print("AI keys are encrypted with ADMIN_PASSWORD because neither SECRETS_KEY nor ADMIN_SECRET is set; set one in production")
+		store.WithSecret(cfg.AdminPassword)
+	}
 	if err := store.EnsureClickHouse(initCtx); err != nil {
 		log.Fatalf("clickhouse schema: %v", err)
 	}
@@ -116,7 +126,7 @@ func main() {
 	}
 
 	handler := api.NewHandler(conn, store, cfg.ReadKeys, auth.NewSigner(cfg.AdminSecret), setupCode).
-		WithDemoProject(cfg.DemoProject).WithSeeder(seeder).WithCookieSecure(cfg.CookieSecure).WithQueryMemory(cfg.QueryMaxMemory)
+		WithDemoProject(cfg.DemoProject).WithSeeder(seeder).WithCookieSecure(cfg.CookieSecure).WithQueryMemory(cfg.QueryMaxMemory).WithAI(cfg.AIAllowPrivate)
 	if cfg.DemoProject != "" {
 		log.Printf("public read-only demo enabled for project %s", cfg.DemoProject)
 	}

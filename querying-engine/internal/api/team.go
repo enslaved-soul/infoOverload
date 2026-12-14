@@ -161,6 +161,8 @@ func (h *Handler) handleUpdateUser(w http.ResponseWriter, r *http.Request, p *pr
 		Disabled *bool   `json:"disabled"`
 		// Only owners grant or take away the right to delete data in bulk.
 		CanDeleteData *bool `json:"can_delete_data"`
+		// Owners and admins (everyone who reaches this endpoint) choose who else may manage AI connections.
+		CanManageAI *bool `json:"can_manage_ai"`
 	}
 	if !decode(w, r, &b) {
 		return
@@ -201,7 +203,7 @@ func (h *Handler) handleUpdateUser(w http.ResponseWriter, r *http.Request, p *pr
 	}
 	ctx, cancel := h.adminCtx(r)
 	defer cancel()
-	if err := h.meta.UpdateUser(ctx, u.ID, b.Role, b.Name, b.Disabled, b.CanDeleteData); err != nil {
+	if err := h.meta.UpdateUser(ctx, u.ID, meta.UserPatch{Role: b.Role, Name: b.Name, Disabled: b.Disabled, CanDeleteData: b.CanDeleteData, CanManageAI: b.CanManageAI}); err != nil {
 		h.adminFail(w, err)
 		return
 	}
@@ -214,6 +216,9 @@ func (h *Handler) handleUpdateUser(w http.ResponseWriter, r *http.Request, p *pr
 	}
 	if b.CanDeleteData != nil {
 		detail["can_delete_data"] = *b.CanDeleteData
+	}
+	if b.CanManageAI != nil {
+		detail["can_manage_ai"] = *b.CanManageAI
 	}
 	h.audit(ctx, p, "user.updated", u.Email, detail)
 	nu, err := h.meta.User(ctx, u.ID)

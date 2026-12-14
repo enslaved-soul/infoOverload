@@ -154,7 +154,8 @@ export function Team({ me, projects, toast }: { me: User; projects: Project[]; t
                       <tr className={u.disabled ? "disabled" : undefined}>
                         <td><div className="who"><b>{u.name || u.email}</b>{u.name && <span className="muted small">{u.email}</span>}</div>
                           {u.id === me.id && <span className="chip">you</span>}{u.disabled && <span className="chip">disabled</span>}
-                          {u.can_delete_data && u.role !== "owner" && <span className="chip" title="May delete data in projects they administer">can delete data</span>}</td>
+                          {u.can_delete_data && u.role !== "owner" && <span className="chip" title="May delete data in projects they administer">can delete data</span>}
+                          {u.can_manage_ai && u.role === "member" && <span className="chip" title="May add, change and remove AI connections and their API keys">can manage AI</span>}</td>
                         <td>
                           <select value={u.role} disabled={!canManage(u)} aria-label={`Role of ${u.email}`}
                             onChange={(e) => act(() => api.updateUser(u.id, { role: e.target.value as InstanceRole }), `Updated ${u.email}`)}>
@@ -188,6 +189,13 @@ export function Team({ me, projects, toast }: { me: User; projects: Project[]; t
                                 <input type="checkbox" checked={u.can_delete_data}
                                   onChange={(e) => act(() => api.updateUser(u.id, { can_delete_data: e.target.checked }), e.target.checked ? `${u.email} can now delete data` : `${u.email} can no longer delete data`)} />
                                 Can delete data <span className="muted small">(in projects they administer: everything, a time range or some events; owners always can)</span>
+                              </label>
+                            )}
+                            {u.role === "member" && (
+                              <label className="check" style={{ marginTop: 10 }}>
+                                <input type="checkbox" checked={u.can_manage_ai}
+                                  onChange={(e) => act(() => api.updateUser(u.id, { can_manage_ai: e.target.checked }), e.target.checked ? `${u.email} can now manage AI connections` : `${u.email} can no longer manage AI connections`)} />
+                                Can manage AI <span className="muted small">(add, change and remove the AI connections and their API keys used for “Ask AI”; owners and admins always can)</span>
                               </label>
                             )}
                             <div className="row wrap" style={{ marginTop: 10 }}>

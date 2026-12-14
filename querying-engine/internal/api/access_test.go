@@ -80,6 +80,13 @@ func TestDemoVisitorCannotChangeAnything(t *testing.T) {
 		{"GET", "/v1/admin/projects/p_demo/deletions", 403}, // bulk deletion: signed-in people only
 		{"POST", "/v1/admin/projects/p_demo/deletions/preview", 403},
 		{"POST", "/v1/admin/projects/p_demo/deletions", 403},
+		{"GET", "/v1/ai", 401},                   // AI: signed-in people only, so a demo never spends the key
+		{"POST", "/v1/ai/ask", 403},              // (403: demo passes are read-only)
+		{"GET", "/v1/admin/ai/connections", 401}, // managing AI: owners, admins, and people they allowed
+		{"POST", "/v1/admin/ai/connections", 401},
+		{"PATCH", "/v1/admin/ai/connections/ai_1", 401},
+		{"DELETE", "/v1/admin/ai/connections/ai_1", 401},
+		{"POST", "/v1/admin/ai/connections/ai_1/test", 401},
 	} {
 		if rec := serve(h, tc.method, tc.path, demo, xrw); rec.Code != tc.want {
 			t.Errorf("%s %s as demo visitor = %d (%s), want %d", tc.method, tc.path, rec.Code, strings.TrimSpace(rec.Body.String()), tc.want)
