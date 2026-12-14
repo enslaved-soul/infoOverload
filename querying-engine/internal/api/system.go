@@ -61,9 +61,10 @@ type tableInfo struct {
 type diskInfo struct {
 	Replica string `json:"replica,omitempty"` // on a cluster: whose disk
 	Name    string `json:"name"`
-	Free  uint64 `json:"free"`
-	Total uint64 `json:"total"`
+	Free    uint64 `json:"free"`
+	Total   uint64 `json:"total"`
 }
+
 // replicaInfo is one ClickHouse replica's health (cluster mode).
 type replicaInfo struct {
 	Replica  string `json:"replica"`
@@ -255,7 +256,7 @@ func (h *Handler) skipDown() string {
 	return ""
 }
 
-// replicaName is the SQL for the answering server's replica name ('' on one server).
+// replicaName is the SQL for the answering server's replica name (” on one server).
 func (h *Handler) replicaName() string {
 	if h.meta.Cluster() != "" {
 		return "getMacro('replica')"
