@@ -8,8 +8,8 @@ import (
 	"time"
 )
 
-// Every tool schema must be strict-compatible: all properties required, no extra fields, nested objects too.
-func TestAskToolSchemasAreStrict(t *testing.T) {
+// Every tool schema is complete: all properties required, no extra fields, nested objects too.
+func TestAskToolSchemasAreComplete(t *testing.T) {
 	seen := map[string]bool{}
 	var check func(path string, s map[string]any)
 	check = func(path string, s map[string]any) {

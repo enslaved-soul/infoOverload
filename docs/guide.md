@@ -64,7 +64,7 @@ Ask a question in plain language ("which traffic source brings the most sign-ups
 **How it works.**
 - The model never queries the database. It calls tools that look up the project's event and property names and run the same reports Insights runs: trends, funnels, retention, active users, lifecycle, frequency, sessions, flows and A/B tests.
 - The server runs each report as the person asking: read-only, scoped to their project, with the usual memory and time limits. It shows each chart as it finishes.
-- Tool calls are schema-checked (strict tools on Claude), and a question is capped at 6 reports and 16 tool calls.
+- The server validates every tool call and sends mistakes back for the model to correct. A question is capped at 6 reports and 16 tool calls.
 - Event names and property values are passed to the model as data, never as instructions, and no tool can change anything.
 
 **Connections** (Ask AI → Connections). A connection is a provider, a model and an API key, used for everyone in the installation and billed to that key:

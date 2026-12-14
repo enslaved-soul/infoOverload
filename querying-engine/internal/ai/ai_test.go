@@ -19,7 +19,7 @@ var testTools = []Tool{{
 	},
 }}
 
-// The Anthropic request carries strict tools, a cached system prompt and (on models that have it) the default
+// The Anthropic request carries the tools (not strict: see newAnthropic), a cached system prompt and (on models that have it) the default
 // refusal fallback; tool calls come back parsed, and the next request replays the whole conversation.
 func TestAnthropicChat(t *testing.T) {
 	// Credentials in the server's own environment must never be used for a connection.
@@ -75,8 +75,8 @@ func TestAnthropicChat(t *testing.T) {
 		t.Errorf("cache breakpoint should be on the last system block: %v", sys)
 	}
 	tool := b["tools"].([]any)[0].(map[string]any)
-	if tool["strict"] != true || tool["input_schema"].(map[string]any)["additionalProperties"] != false {
-		t.Errorf("tool not strict: %v", tool)
+	if _, strict := tool["strict"]; strict || tool["input_schema"].(map[string]any)["additionalProperties"] != false {
+		t.Errorf("tool should carry its schema without strict mode (too large to compile): %v", tool)
 	}
 	if _, ok := b["tool_choice"]; ok {
 		t.Error("tool_choice should be left at auto")

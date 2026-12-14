@@ -42,10 +42,11 @@ func newAnthropic(cfg Config, hc *http.Client, system []string, tools []Tool, us
 	for i, t := range tools {
 		props, _ := t.Schema["properties"].(map[string]any)
 		req, _ := t.Schema["required"].([]string)
+		// Not strict: Anthropic compiles strict schemas into a grammar with a size limit, which a dozen report tools
+		// exceed. The server validates every input instead and sends mistakes back for the model to correct.
 		ts[i] = anthropic.BetaToolUnionParam{OfTool: &anthropic.BetaToolParam{
 			Name:        t.Name,
 			Description: anthropic.String(t.Description),
-			Strict:      anthropic.Bool(true), // inputs always match the schema
 			InputSchema: anthropic.BetaToolInputSchemaParam{
 				Properties:  props,
 				Required:    req,

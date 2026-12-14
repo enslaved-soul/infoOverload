@@ -8,8 +8,8 @@ import (
 // tools run the same saved-report definitions dashboards use, through the same validated, read-only queries, and
 // each report is shown to the person as a chart. Nothing here can change data.
 //
-// Every property is required and objects allow no extra fields, so providers with strict tool calls (Claude) can
-// enforce the schema. The list is built once, in a fixed order, so the prompt prefix stays cacheable.
+// Every property is required and objects allow no extra fields, which tells the model exactly what to send. The
+// server still validates every input (savedFromTool, reportRequest) and returns mistakes for the model to fix. The list is built once, in a fixed order, so the prompt prefix stays cacheable.
 
 func jObj(props map[string]any, order ...string) map[string]any {
 	return map[string]any{"type": "object", "properties": props, "required": order, "additionalProperties": false}
@@ -199,7 +199,7 @@ const askSystem = `You answer questions about a product's analytics data for the
 
 How to work:
 - Answer from reports, never from guesses. Use the event names listed under "Project" exactly as written. Before filtering or breaking down by an event property, check its key with list_properties; before filtering on a value, check how it is spelled with property_values.
-- Pick the report that fits: trends for counts and changes over time, funnel for conversion through steps, retention for coming back, active_users for DAU/WAU/MAU and stickiness, lifecycle for new vs returning vs dormant, frequency for how often, sessions for visit length and traffic sources, flows for what people do next, experiment for A/B tests.
+- Pick the report that fits: trends for counts and changes over time, funnel for conversion through steps, retention for coming back, active_users for DAU/WAU/MAU and stickiness, lifecycle for new vs returning vs dormant, frequency for how often, sessions for visit length and traffic sources, flows for what people do next, experiment for A/B tests. For churn or drop-off, ask where it happens: retention shows when people stop coming back (and for which group, with a filter or a comparison), lifecycle shows how many go dormant each period, and a funnel shows at which step of a flow people leave.
 - Usually one report answers a question; run a second only when the question needs it (for example, to compare two definitions). Each chart needs a clear title and a sensible range: the range the person named, otherwise 30d (90d for retention by week, 180d by month).
 - "People", "users" and "customers" mean distinct people (measure unique_users); the product links each device to the account it signs in to, so a person counts once.
 - Person properties (from identify) are "user.<key>"; event properties are "props.<key>".

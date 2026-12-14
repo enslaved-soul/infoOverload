@@ -677,7 +677,7 @@ func (a *askRun) tool(ctx context.Context, c ai.ToolCall) (string, bool) {
 var reportTools = []string{"trends", "funnel", "retention", "active_users", "lifecycle", "frequency", "sessions", "flows", "experiment"}
 
 // savedFromTool turns a report tool's input into a saved report (the dashboard's format), with defaults for
-// anything a provider without strict tool calls left out. It also returns the title and the events it names.
+// anything the model left out. It also returns the title and the events it names.
 func savedFromTool(name string, input json.RawMessage) (map[string]any, string, []string, error) {
 	var in struct {
 		Title       string         `json:"title"`
@@ -710,7 +710,7 @@ func savedFromTool(name string, input json.RawMessage) (map[string]any, string, 
 		Control     string         `json:"control"`
 	}
 	if err := json.Unmarshal(input, &in); err != nil {
-		return nil, "", nil, errors.New("the tool input isn't valid JSON for this report")
+		return nil, "", nil, fmt.Errorf("the input doesn't match this tool's schema (%v); send every field with the type the schema gives", err)
 	}
 	or := func(v, d string) string {
 		if strings.TrimSpace(v) == "" {

@@ -36,7 +36,8 @@ type Config struct {
 }
 
 // Tool is a function the model may call. Schema is a JSON Schema object for its input; every property is
-// required and additionalProperties is false, so providers that support strict tool calls can enforce it.
+// required and additionalProperties is false. Providers aren't asked to enforce it (strict mode has size limits);
+// the caller validates every input.
 type Tool struct {
 	Name        string
 	Description string
