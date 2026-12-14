@@ -4,9 +4,9 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>infoOverload</title>
-<meta name="description" content="A self-hosted product analytics engine: web and React Native SDKs, a Kafka-backed ingestion pipeline, ClickHouse storage, and a dashboard for trends, funnels, retention, cohorts and active users.">
+<meta name="description" content="Open-source, self-hosted product analytics: trends, funnels, retention, cohorts and A/B tests over raw events in ClickHouse, with web, React Native, Node and Python SDKs. Runs on one server or a replicated cluster.">
 <meta property="og:title" content="infoOverload">
-<meta property="og:description" content="Self-hosted product analytics, from SDK to dashboard. Live demo included.">
+<meta property="og:description" content="Open-source product analytics on infrastructure you own. Live demo, no sign-up.">
 <meta property="og:url" content="https://infooverload.in/">
 <meta property="og:image" content="https://infooverload.in/img/overview-light.webp">
 <link rel="icon" href="data:image/svg+xml,<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'><rect x='4' y='15' width='6.5' height='13' rx='3.25' fill='%2300b894'/><rect x='12.75' y='9' width='6.5' height='19' rx='3.25' fill='%23f47230'/><rect x='21.5' y='3' width='6.5' height='25' rx='3.25' fill='%23257de0'/></svg>">
@@ -59,6 +59,10 @@ h1 span { color: var(--text-3); }
 .button { display: inline-block; background: var(--accent); color: var(--accent-ink); text-decoration: none; font-weight: 600; font-size: 16px; padding: 11px 20px; border-radius: 9px; box-shadow: 0 1px 0 rgba(255,255,255,.15) inset, 0 6px 20px -8px var(--accent); transition: transform .15s ease, filter .15s ease; }
 .button:hover { filter: brightness(1.08); transform: translateY(-1px); }
 .actions small { color: var(--text-3); font-size: 14px; }
+.hero p.trust { margin: 16px 0 0; font-size: 14px; color: var(--text-3); }
+.reports dd b { color: var(--text); font-weight: 600; }
+.prose .scroll + p { margin-top: 18px; }
+p.note { color: var(--text-2); font-size: 15.5px; margin: 16px 0 0; max-width: 68ch; }
 
 /* screenshot in a window frame, on a soft glow */
 .shot { position: relative; margin: 0; }
@@ -181,6 +185,7 @@ footer .grow { flex: 1; }
       <a class="wide-only" href="#reports">Reports</a>
       <a class="wide-only" href="#how-it-works">How it works</a>
       <a class="wide-only" href="#performance">Performance</a>
+      <a class="wide-only" href="#scale">Scaling</a>
       <a class="gh-link" href="https://github.com/enslaved-soul/infoOverload"><svg viewBox="0 0 16 16" aria-hidden="true" class="gh"><path fill="currentColor" d="M8 0C3.58 0 0 3.58 0 8c0 3.54 2.29 6.53 5.47 7.59.4.07.55-.17.55-.38 0-.19-.01-.82-.01-1.49-2.01.37-2.53-.49-2.69-.94-.09-.23-.48-.94-.82-1.13-.28-.15-.68-.52-.01-.53.63-.01 1.08.58 1.23.82.72 1.21 1.87.87 2.33.66.07-.52.28-.87.51-1.07-1.78-.2-3.64-.89-3.64-3.95 0-.87.31-1.59.82-2.15-.08-.2-.36-1.02.08-2.12 0 0 .67-.21 2.2.82.64-.18 1.32-.27 2-.27.68 0 1.36.09 2 .27 1.53-1.04 2.2-.82 2.2-.82.44 1.1.16 1.92.08 2.12.51.56.82 1.27.82 2.15 0 3.07-1.87 3.75-3.65 3.95.29.25.54.73.54 1.48 0 1.07-.01 1.93-.01 2.2 0 .21.15.46.55.38A8.013 8.013 0 0016 8c0-4.42-3.58-8-8-8z"/></svg><span class="wide-only-text">GitHub</span></a>
       <a class="cta" href="https://app.infooverload.in/">Live demo</a>
     </nav>
@@ -191,15 +196,16 @@ footer .grow { flex: 1; }
   <div class="container">
     <div class="hero">
       <div>
-        <span class="label">Self-hosted product analytics</span>
-        <h1>Know what people do in your product. <span>On your own server.</span></h1>
+        <span class="label">Open-source alternative to Mixpanel and Amplitude</span>
+        <h1>Product analytics, <span>on infrastructure you own.</span></h1>
       </div>
       <div>
-        <p>infoOverload collects events from web and mobile apps and answers the questions a product team asks every week: how many people are active, where they drop out of a funnel, who comes back, and which groups behave differently. It is open source; the demo is read-only and needs no account.</p>
+        <p>Funnels, retention, cohorts and A/B tests over your raw events, stored in ClickHouse and fed by a Kafka-compatible pipeline that never drops an accepted event. One Docker Compose file runs it on a single server; the same images run as a replicated cluster.</p>
         <div class="actions">
           <a class="button" href="https://app.infooverload.in/">Open the live demo</a>
           <a class="secondary" href="https://github.com/enslaved-soul/infoOverload"><svg viewBox="0 0 16 16" aria-hidden="true" class="gh"><path fill="currentColor" d="M8 0C3.58 0 0 3.58 0 8c0 3.54 2.29 6.53 5.47 7.59.4.07.55-.17.55-.38 0-.19-.01-.82-.01-1.49-2.01.37-2.53-.49-2.69-.94-.09-.23-.48-.94-.82-1.13-.28-.15-.68-.52-.01-.53.63-.01 1.08.58 1.23.82.72 1.21 1.87.87 2.33.66.07-.52.28-.87.51-1.07-1.78-.2-3.64-.89-3.64-3.95 0-.87.31-1.59.82-2.15-.08-.2-.36-1.02.08-2.12 0 0 .67-.21 2.2.82.64-.18 1.32-.27 2-.27.68 0 1.36.09 2 .27 1.53-1.04 2.2-.82 2.2-.82.44 1.1.16 1.92.08 2.12.51.56.82 1.27.82 2.15 0 3.07-1.87 3.75-3.65 3.95.29.25.54.73.54 1.48 0 1.07-.01 1.93-.01 2.2 0 .21.15.46.55.38A8.013 8.013 0 0016 8c0-4.42-3.58-8-8-8z"/></svg>Source on GitHub</a>
         </div>
+        <p class="trust">MIT licensed · self-hosted · read-only demo, no sign&#8209;up</p>
       </div>
     </div>
 
@@ -211,25 +217,25 @@ footer .grow { flex: 1; }
           <img src="img/overview-light.webp" width="2560" height="1640" alt="The Overview board: active users, average DAU, WAU, MAU, stickiness and new users with change against the previous period, and charts of daily, weekly and monthly active users.">
         </picture>
       </div>
-      <figcaption>The Overview board in the demo: KPIs with change against the previous period, people counted after identity stitching.</figcaption>
+      <figcaption>The Overview board needs no setup: active users, stickiness and new users, with change against the previous period.</figcaption>
     </figure>
 
     <section id="reports" class="split">
-      <header><div class="sticky"><span class="label">Reports</span><h2>The questions product teams ask</h2><p>Defined the way Mixpanel and Amplitude define them, so the numbers mean what people expect.</p></div></header>
+      <header><div class="sticky"><span class="label">Reports</span><h2>Answers to the questions product teams ask</h2><p>Metrics follow Mixpanel and Amplitude definitions, and integration tests check them against hand-computed values. Every report filters and breaks down by event properties, person properties or cohort, and exports to CSV.</p></div></header>
       <div>
         <dl class="reports">
-          <div><dt>Trends</dt><dd>Up to five metrics per chart: counts, unique people, events per person, sessions, or the sum, average and percentiles of a property. Combine them with formulas such as <code>B / A * 100</code> and compare with the previous period. Rank every value of a breakdown: which video is watched most, which page brings sign-ups.</dd></div>
-          <div><dt>Funnels</dt><dd>People who completed steps in order within a window, where they dropped off, how long each step took, how conversion changes over time, and a breakdown by any event or person property.</dd></div>
-          <div><dt>Retention</dt><dd>People grouped by the first time they ever did something, and the share who came back each following day, week or month.</dd></div>
-          <div><dt>Active users</dt><dd>Daily actives, rolling 7- and 30-day actives, stickiness and new users, with your own definition of what counts as active.</dd></div>
-          <div><dt>Flows</dt><dd>What people do right after (or right before) any event, drawn as paths: the most common next steps in the same session and where people stop.</dd></div>
-          <div><dt>Lifecycle and frequency</dt><dd>Whether growth comes from new people or from keeping existing ones (new, returning, resurrected, dormant), and how many days a week your core users really come back.</dd></div>
-          <div><dt>Sessions and sources</dt><dd>Session length, bounce rate, entry and exit pages, and where visits come from: the web SDK records utm tags and the referring site, for the visit and the first visit ever.</dd></div>
-          <div><dt>A/B tests</dt><dd>Conversion per variant with confidence intervals, lift against the control and whether the difference is significant.</dd></div>
-          <div><dt>Alerts</dt><dd>A Slack message (or any webhook) when signups drop 30% below a normal day, or a number crosses a line. Sent when it starts and when it ends.</dd></div>
-          <div><dt>People</dt><dd>Search anyone and see their profile and every session. Click a funnel step to see who dropped off. Properties are whatever your app sends with <code>identify()</code>.</dd></div>
-          <div><dt>Cohorts</dt><dd>Groups defined by behaviour, like “bought twice in 60 days” or “active this month but not this week”, usable as a filter in every report.</dd></div>
-          <div><dt>Dashboards</dt><dd>An overview board that works with no setup, plus your own boards of saved reports and an explorer for every event and property, with descriptions, hidden test events and merged misspellings. Every report exports to CSV.</dd></div>
+          <div><dt>Trends</dt><dd><b>How is usage changing?</b> Up to five metrics per chart (counts, unique people, per-person rates, sums and percentiles of a property), formulas like <code>B / A * 100</code>, period-over-period comparison, and a ranking of every breakdown value.</dd></div>
+          <div><dt>Funnels</dt><dd><b>Where do people drop out?</b> Ordered steps within a conversion window, with time between steps, conversion over time, exclusion steps, and the list of people behind every number.</dd></div>
+          <div><dt>Funnel correlation</dt><dd><b>What do converters do differently?</b> Events and properties that are over- or under-represented among people who converted, with how many times more likely converting was and a significance test.</dd></div>
+          <div><dt>Retention</dt><dd><b>Who comes back?</b> Cohorts by first occurrence, and the share returning each day, week or month after.</dd></div>
+          <div><dt>Active users</dt><dd><b>How big and how engaged is the user base?</b> DAU, rolling WAU and MAU, stickiness and new users, with your own definition of active.</dd></div>
+          <div><dt>Lifecycle and frequency</dt><dd><b>Is growth new people or kept people?</b> New, returning, resurrected and dormant users per period, the quick ratio, and how many days a week your core users show up.</dd></div>
+          <div><dt>Flows</dt><dd><b>What happens next?</b> The most common paths after or before any event, within a session or a day.</dd></div>
+          <div><dt>Sessions and sources</dt><dd><b>Where do visits come from?</b> Session length, bounce rate, entry and exit pages, and UTM and referrer attribution for each visit and the first visit ever.</dd></div>
+          <div><dt>A/B tests</dt><dd><b>Did the variant win?</b> Conversion per variant with 95% Wilson intervals, lift against the control, and a two-proportion z-test.</dd></div>
+          <div><dt>People and cohorts</dt><dd><b>Who exactly?</b> Profiles with full event history, and cohorts like “bought twice in 60 days” or “dropped off at checkout”, usable as a filter in every report.</dd></div>
+          <div><dt>Alerts and digests</dt><dd><b>Tell me when it moves.</b> Threshold alerts, and anomaly alerts against the usual value for that hour or day, plus scheduled dashboard digests, to Slack or any webhook.</dd></div>
+          <div><dt>Dashboards and sharing</dt><dd><b>Share it with the team.</b> Boards of saved reports, chart annotations, and read-only links that can run only that board's cards.</dd></div>
         </dl>
       </div>
     </section>
@@ -242,22 +248,22 @@ footer .grow { flex: 1; }
           <img src="img/funnel-light.webp" width="2560" height="1640" loading="lazy" alt="A three-step funnel from signup to checkout_started to purchase, converting 10.4% within 14 days, broken down by web, iOS and Android.">
         </picture>
       </div>
-      <figcaption>From sign-up to purchase within 14 days, broken down by platform, built in Insights.</figcaption>
+      <figcaption>Sign-up to purchase within 14 days, broken down by platform.</figcaption>
     </figure>
 
     <section id="how-it-works" class="split">
-      <header><div class="sticky"><span class="label">Architecture</span><h2>How it works</h2><p>Ingestion and querying are separate paths. Writes go through a durable queue, so a slow or restarting database never makes an app wait or lose events.</p></div></header>
+      <header><div class="sticky"><span class="label">Architecture</span><h2>How it works</h2><p>Writes and reads take separate paths. Ingestion goes through a durable queue, so a slow or restarting database never makes clients wait or lose events.</p></div></header>
       <div class="prose">
         <div class="diagram">
           <svg viewBox="0 0 860 196" role="img" aria-label="SDKs send events to an nginx gateway, then to ingest API replicas, then to Redpanda. Workers read from Redpanda and insert into ClickHouse. The query API reads ClickHouse and serves the dashboard.">
             <defs><marker id="a" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="6" markerHeight="6" orient="auto"><path d="M0 0L10 5L0 10z" fill="#868a91"/></marker></defs>
-            <rect x="2" y="18" width="128" height="58" rx="9"/><text x="66" y="43" text-anchor="middle">SDK</text><text class="sub" x="66" y="61" text-anchor="middle">web, React Native</text>
+            <rect x="2" y="18" width="128" height="58" rx="9"/><text x="66" y="43" text-anchor="middle">SDKs</text><text class="sub" x="66" y="61" text-anchor="middle">web, mobile, server</text>
             <rect x="176" y="18" width="128" height="58" rx="9"/><text x="240" y="43" text-anchor="middle">nginx</text><text class="sub" x="240" y="61" text-anchor="middle">TLS, rate limits</text>
-            <rect x="350" y="18" width="128" height="58" rx="9"/><text x="414" y="43" text-anchor="middle">Ingest API</text><text class="sub" x="414" y="61" text-anchor="middle">Go, 2 replicas</text>
-            <rect class="store" x="524" y="18" width="128" height="58" rx="9"/><text x="588" y="43" text-anchor="middle">Redpanda</text><text class="sub" x="588" y="61" text-anchor="middle">durable queue</text>
+            <rect x="350" y="18" width="128" height="58" rx="9"/><text x="414" y="43" text-anchor="middle">Ingest API</text><text class="sub" x="414" y="61" text-anchor="middle">Go, stateless</text>
+            <rect class="store" x="524" y="18" width="128" height="58" rx="9"/><text x="588" y="43" text-anchor="middle">Redpanda</text><text class="sub" x="588" y="61" text-anchor="middle">Kafka API, durable</text>
             <rect x="698" y="18" width="128" height="58" rx="9"/><text x="762" y="43" text-anchor="middle">Workers</text><text class="sub" x="762" y="61" text-anchor="middle">batch, dedupe</text>
             <rect class="store" x="698" y="124" width="128" height="58" rx="9"/><text x="762" y="149" text-anchor="middle">ClickHouse</text><text class="sub" x="762" y="167" text-anchor="middle">event storage</text>
-            <rect x="524" y="124" width="128" height="58" rx="9"/><text x="588" y="149" text-anchor="middle">Query API</text><text class="sub" x="588" y="167" text-anchor="middle">SQL compiler</text>
+            <rect x="524" y="124" width="128" height="58" rx="9"/><text x="588" y="149" text-anchor="middle">Query API</text><text class="sub" x="588" y="167" text-anchor="middle">report → SQL</text>
             <rect x="350" y="124" width="128" height="58" rx="9"/><text x="414" y="149" text-anchor="middle">Dashboard</text><text class="sub" x="414" y="167" text-anchor="middle">React</text>
             <path class="l" d="M130 47H174" marker-end="url(#a)"/><path class="l" d="M304 47H348" marker-end="url(#a)"/><path class="l" d="M478 47H522" marker-end="url(#a)"/><path class="l" d="M652 47H696" marker-end="url(#a)"/>
             <path class="l" d="M762 76V122" marker-end="url(#a)"/><path class="l" d="M698 153H654" marker-end="url(#a)"/><path class="l" d="M524 153H480" marker-end="url(#a)"/>
@@ -266,80 +272,96 @@ footer .grow { flex: 1; }
           </svg>
         </div>
         <ol class="flow-list">
-          <li><strong>The SDK batches events in memory</strong> and sends them every few seconds. Offline, it stores them on the device and sends them with their original timestamps once the network is back.</li>
-          <li><strong>nginx</strong> terminates TLS, limits requests per IP and per write key, and spreads load over the ingest replicas.</li>
-          <li><strong>The ingest API</strong> checks the write key and publishes to Redpanda, keyed by project. It never waits on the database.</li>
-          <li><strong>Workers</strong> insert into ClickHouse in batches and commit the Kafka offset only after the insert succeeds; retried events are dropped by event id.</li>
-          <li><strong>The query API</strong> compiles each report to ClickHouse SQL. Property names and values are bound parameters; formulas run in Go on the results.</li>
-          <li><strong>Identity stitching</strong>: a materialized view links each anonymous device to the account it signs in to, so one person counts once.</li>
+          <li><strong>SDKs batch in memory</strong> and flush every few seconds. Offline, they persist the queue on the device and resend with original timestamps.</li>
+          <li><strong>nginx</strong> terminates TLS, rate-limits per IP and per write key, and balances across ingest replicas.</li>
+          <li><strong>The ingest API</strong> validates the write key and publishes to Redpanda, keyed by project. It acknowledges only once the write is durable.</li>
+          <li><strong>Workers</strong> insert into ClickHouse in batches and commit offsets after the insert, so delivery is at-least-once. Duplicates are dropped by event id.</li>
+          <li><strong>The query API</strong> compiles each report to parameterized ClickHouse SQL. Formulas run in Go on the results, so no user input reaches SQL as text.</li>
+          <li><strong>Identity stitching</strong>: a materialized view links each anonymous device to the account it signs in to, and every report counts people, not devices.</li>
         </ol>
-        <h3>Counting people, not devices</h3>
-        <p>A visitor who browses anonymously and then signs in is one person. Every report resolves events to people through the identity links, so funnels across sign-up work and active-user counts are not inflated by devices.</p>
       </div>
     </section>
 
     <section id="performance" class="split">
-      <header><div class="sticky"><span class="label">Performance</span><h2>Measured on a small server</h2><p>k6 against the live deployment: one AWS t3.medium (2 vCPU, 4 GB) running every component. Ingestion was stepped up toward 100,000 requests/s until it stopped keeping up, while dashboard queries ran alongside.</p></div></header>
+      <header><div class="sticky"><span class="label">Performance</span><h2>Benchmarked on a 2&#8209;vCPU server</h2><p>k6 against the live deployment: one AWS t3.medium (2 vCPU, 4 GB) running every component. Ingestion was stepped up until it saturated, with dashboard queries running alongside.</p></div></header>
       <div>
         <div class="numbers">
-          <div><b>~20,000/s</b><span>events with the SDKs' default batching, p95 56 ms</span></div>
-          <div><b>~10,000</b><span>people active at the same moment, on one 2-vCPU server</span></div>
-          <div><b>0</b><span>of 5.7 million events lost or duplicated, overload included</span></div>
+          <div><b>~20,000/s</b><span>events ingested with default SDK batching, p95 56 ms</span></div>
+          <div><b>~10,000</b><span>people sending at once, roughly an app with 100k–1M DAU</span></div>
+          <div><b>0</b><span>of 5.7 million accepted events lost or duplicated, overload included</span></div>
         </div>
-        <p class="prose" style="margin:0 0 16px"><span style="color:var(--text-2)">The SDKs batch: one request carries up to 20 events and goes out at most every 5 seconds per active user. The server handles about 2,000 requests/s, so the real limit is people sending at once, not event volume. As a rough guide, that fits an app with 100,000 to 1 million daily active users.</span></p>
         <div class="scroll">
           <table>
             <thead><tr><th>Ingestion test (45 s per step)</th><th>Result</th></tr></thead>
             <tbody>
               <tr><td>Batches of 20, 1,000 requests/s (20,000 events/s)</td><td>All accepted; p50 32 ms, p95 56 ms, p99 99 ms; dashboard queries all succeeded</td></tr>
-              <tr><td>Batches of 20, 1,500 requests/s</td><td>Past capacity: about 23,000 events/s delivered, 98% of requests accepted, 96% of queries succeeded</td></tr>
+              <tr><td>Batches of 20, 1,500 requests/s</td><td>Past capacity: ~23,000 events/s delivered, 98% of requests accepted, 96% of queries succeeded</td></tr>
               <tr><td>Single events, 2,000 requests/s</td><td>All accepted; p50 32 ms, p95 72 ms; queries all succeeded</td></tr>
-              <tr><td>Single events, 3,000 requests/s</td><td>Past capacity: about 1,950 requests/s delivered, 96% accepted</td></tr>
+              <tr><td>Single events, 3,000 requests/s</td><td>Past capacity: ~1,950 requests/s delivered, 96% accepted</td></tr>
               <tr><td>End-to-end check after all runs</td><td>5,728,734 events accepted, 5,728,734 stored, no duplicates</td></tr>
-              <tr><td>Reports over 357,000 events, 5 concurrent users</td><td>p95: trends 87 to 161 ms, funnel 226 ms, retention 559 ms</td></tr>
-              <tr><td>Burst above the rate limit</td><td>Excess requests answered 429 with <code>Retry-After</code>; no server errors</td></tr>
+              <tr><td>Reports over 357,000 events, 5 concurrent users</td><td>p95: trends 87–161 ms, funnel 226 ms, retention 559 ms</td></tr>
+              <tr><td>Burst above the rate limit</td><td>Excess answered <code>429</code> with <code>Retry-After</code>; no server errors</td></tr>
             </tbody>
           </table>
         </div>
-        <p class="prose" style="margin-top:16px"><span style="color:var(--text-2)">The limit is CPU: at capacity the two cores are saturated by TLS, the Go services and Kafka. Past it, the system slows down and turns away some requests (which the SDKs retry) rather than losing accepted events. More throughput means a larger instance or more ingest machines. Report numbers are tested for correctness too: integration tests load hand-built users into a real ClickHouse and compare every metric with values worked out by hand.</span></p>
+        <p class="note">The limit is CPU: at capacity, TLS, the Go services and the broker saturate both cores. Past it, the gateway sheds load with <code>429</code>s, which the SDKs retry, and accepted events are never dropped. The SDKs send at most one request per user every 5 seconds, so concurrent senders, not event volume, set the ceiling.</p>
+      </div>
+    </section>
+
+    <section id="scale" class="split">
+      <header><div class="sticky"><span class="label">Scaling</span><h2>One server to a cluster, by configuration</h2><p>The same images run both ways. A cluster removes every single point of failure; backups run either way.</p></div></header>
+      <div class="prose">
+        <div class="scroll">
+          <table>
+            <thead><tr><th>Component</th><th>One server → cluster</th></tr></thead>
+            <tbody>
+              <tr><td>Ingest, workers, query, dashboard</td><td>Compose replicas → stateless replicas behind a load balancer</td></tr>
+              <tr><td>Queue</td><td>One Redpanda broker → three brokers with replication factor 3 (Redpanda, MSK or Confluent, with SASL and TLS)</td></tr>
+              <tr><td>ClickHouse</td><td>One server → replicas coordinated by ClickHouse Keeper, or ClickHouse Cloud</td></tr>
+              <tr><td>Postgres</td><td>One container → managed Postgres with failover</td></tr>
+              <tr><td>Backups</td><td>Daily incremental ClickHouse backups and Postgres dumps to any S3-compatible bucket, with status in the control panel</td></tr>
+            </tbody>
+          </table>
+        </div>
+        <p>The repository includes a local cluster (three brokers, two ClickHouse replicas, three Keeper nodes) and a script that stops replicas and brokers mid-ingest, then verifies every event landed on every replica exactly once.</p>
       </div>
     </section>
 
     <section id="sdk" class="split">
-      <header><div class="sticky"><span class="label">SDK</span><h2>Sending events</h2><p>On npm for the browser and React Native (iOS and Android).</p></div></header>
+      <header><div class="sticky"><span class="label">SDKs</span><h2>Instrument any app</h2><p>Browser, React Native (iOS and Android), Node.js and Python, or plain HTTP.</p></div></header>
       <div class="prose">
 <pre><code><span class="k">import</span> { init, track, identify } <span class="k">from</span> <span class="s">"@infooverload/web"</span>;
 
-init({ writeKey: <span class="s">"wk_..."</span>, endpoint: <span class="s">"https://analytics.infooverload.in"</span> });
+init({ writeKey: <span class="s">"wk_..."</span>, endpoint: <span class="s">"https://analytics.example.com"</span> });
 
-track(<span class="s">"checkout_started"</span>, { items: 3, value: 49.9 });
-identify(<span class="s">"user-42"</span>);  <span class="c">// earlier anonymous events now count for user-42</span></code></pre>
-        <p><code>track()</code> only appends to an in-memory queue, so it costs about a microsecond and never blocks the app. Every event carries a unique id, so retries after a network failure cannot double count.</p>
-        <p><a href="https://www.npmjs.com/package/@infooverload/web">@infooverload/web</a> · <a href="https://www.npmjs.com/package/@infooverload/react-native">@infooverload/react-native</a></p>
+track(<span class="s">"checkout_started"</span>, { items: <span class="n">3</span>, value: <span class="n">49.9</span> });
+identify(<span class="s">"user-42"</span>, { plan: <span class="s">"pro"</span> });  <span class="c">// earlier anonymous events now belong to user-42</span></code></pre>
+        <p><code>track()</code> appends to an in-memory queue: about a microsecond, never blocking. Every event carries a unique id, so retries after a network failure can't double count. Server SDKs take explicit user ids and timestamps for backfills, and <code>flush()</code> for serverless functions.</p>
+        <p><a href="https://www.npmjs.com/package/@infooverload/web">@infooverload/web</a> · <a href="https://www.npmjs.com/package/@infooverload/react-native">@infooverload/react-native</a> · <a href="https://github.com/enslaved-soul/infoOverload/tree/main/sdk-node">@infooverload/node</a> · <a href="https://github.com/enslaved-soul/infoOverload/tree/main/sdk-python">infooverload (Python)</a></p>
       </div>
     </section>
 
     <section id="running" class="split">
-      <header><div class="sticky"><span class="label">Self-hosting</span><h2>Running it</h2><p>One Docker Compose file. Go, ClickHouse, Redpanda, nginx, React with TypeScript.</p></div></header>
+      <header><div class="sticky"><span class="label">Self-hosting</span><h2>Running it</h2><p>Go, ClickHouse, Redpanda, Postgres, nginx, and React with TypeScript, in one Docker Compose file.</p></div></header>
       <div class="prose">
 <pre><code>git clone https://github.com/enslaved-soul/infoOverload.git && cd infoOverload
 
-<span class="c"># on your machine: http://localhost:3000, password "admin"</span>
+<span class="c"># locally: http://localhost:3000, setup code "admin"</span>
 docker compose up -d --build
 
-<span class="c"># or on a fresh Ubuntu VM with DNS pointed at it, with HTTPS</span>
+<span class="c"># production on a fresh Ubuntu VM: HTTPS, secrets, backups</span>
 sudo DASHBOARD_DOMAIN=app.example.com ./deploy/vm-setup.sh analytics.example.com
 
-<span class="c"># optional: a demo project with 90 days of simulated activity</span>
+<span class="c"># optional: 90 days of simulated activity to explore</span>
 docker compose exec query /query demo</code></pre>
-        <p>The setup script installs Docker, gets a Let’s Encrypt certificate, generates secrets and starts the stack. The demo project comes from a built-in simulation, so anyone can explore every report before sending their own data. Configuration, the query API and the SDK options are documented in the <a href="https://github.com/enslaved-soul/infoOverload#readme">README</a>.</p>
+        <p>The setup script installs Docker, provisions a Let’s Encrypt certificate with renewal, generates secrets and starts the hardened production stack. Configuration, the query API and cluster deployment are documented on <a href="https://github.com/enslaved-soul/infoOverload#readme">GitHub</a>.</p>
       </div>
     </section>
 
     <div class="closing">
       <div>
-        <h2>See it with data</h2>
-        <p>An overview board, saved cohorts, a growth dashboard, and every report type to build your own.</p>
+        <h2>See it with real-looking data</h2>
+        <p>The demo has 90 days of simulated activity from 17,000 people, saved cohorts and a growth dashboard.</p>
       </div>
       <div class="actions">
         <a class="secondary" href="https://github.com/enslaved-soul/infoOverload"><svg viewBox="0 0 16 16" aria-hidden="true" class="gh"><path fill="currentColor" d="M8 0C3.58 0 0 3.58 0 8c0 3.54 2.29 6.53 5.47 7.59.4.07.55-.17.55-.38 0-.19-.01-.82-.01-1.49-2.01.37-2.53-.49-2.69-.94-.09-.23-.48-.94-.82-1.13-.28-.15-.68-.52-.01-.53.63-.01 1.08.58 1.23.82.72 1.21 1.87.87 2.33.66.07-.52.28-.87.51-1.07-1.78-.2-3.64-.89-3.64-3.95 0-.87.31-1.59.82-2.15-.08-.2-.36-1.02.08-2.12 0 0 .67-.21 2.2.82.64-.18 1.32-.27 2-.27.68 0 1.36.09 2 .27 1.53-1.04 2.2-.82 2.2-.82.44 1.1.16 1.92.08 2.12.51.56.82 1.27.82 2.15 0 3.07-1.87 3.75-3.65 3.95.29.25.54.73.54 1.48 0 1.07-.01 1.93-.01 2.2 0 .21.15.46.55.38A8.013 8.013 0 0016 8c0-4.42-3.58-8-8-8z"/></svg>Source on GitHub</a>

@@ -1,0 +1,157 @@
+# Product guide
+
+What each part of infoOverload does and how it computes its numbers. For the HTTP interface behind every screen, see the [Query API](query-api.md).
+
+- [Data model](#data-model)
+- [Reports](#reports)
+- [People and cohorts](#people-and-cohorts)
+- [Dashboards, sharing and alerts](#dashboards-sharing-and-alerts)
+- [Managing data](#managing-data)
+- [Accounts, roles and security](#accounts-roles-and-security)
+- [Control panel](#control-panel)
+
+## Data model
+
+**Projects and keys.** A project is an isolated dataset with its own time zone and settings. SDKs send with a *write key* (send-only, safe to ship in an app). Scripts read with a *read key* (query-only). Both are managed in **Settings → API keys**, and a revoked key stops working within about 10 seconds.
+
+**Events.** `track(name, props)` records an event; `props` is free-form JSON. Every event also carries:
+- `event_id`: unique, used for deduplication;
+- `anon_id`: a random id per device or browser;
+- `user_id`: set after `identify`;
+- `session_id`;
+- platform, app version, OS version and device model.
+
+**People and identity stitching.** A person is their `user_id` if they have one, otherwise their `anon_id`. When `identify(userId)` is called on a device, a ClickHouse materialized view records that the device's `anon_id` belongs to that user, and every report resolves events through those links. A visitor who browses anonymously and then signs up therefore counts as one person, and a funnel across sign-up works. Unique users, funnels, retention, active users and cohorts all count people this way.
+
+**Person properties.** `identify(userId, traits)` and `setUserProperties(props)` describe a person with keys you choose (`{ plan: "pro", company: "Acme", seats: 12 }`); `null` clears a key. The latest value of each key is kept per person, and every report can filter or break down by it as `user.<key>`. Nothing is predefined: the dashboard lists whatever keys your app has sent.
+
+**Time zones.** Each project has one (Settings → Project settings; UTC by default). Days, weeks and hours in every report, alert, digest and date picker start at that zone's midnight, whatever the viewer's own time zone. Half-hour offsets and daylight-saving changes are handled.
+
+**Traffic sources.** The web SDK adds the landing page's `utm_source`, `utm_medium`, `utm_campaign`, `utm_term` and `utm_content` tags, and its `referring_domain`, to every event in that session. It also adds `initial_utm_*` and `initial_referring_domain` (the device's first visit ever) to every event. `init({ attribution: false })` turns this off. The React Native SDK does the same from deep links; see [its docs](../sdk-react-native/README.md#deep-links-and-traffic-sources).
+
+## Reports
+
+Definitions follow Mixpanel and Amplitude, so the numbers mean what product teams expect. Every report can be filtered and broken down by event properties, person properties, platform or cohort, and exported to CSV.
+
+| Report | What it answers |
+|---|---|
+| **Trends** | Up to five metrics per chart: event counts, unique people, events per person, sessions, or the sum, average, median and percentiles of a numeric property. Combine metrics with formulas (`B / A * 100`), compare with the previous period, and rank every value of a breakdown (which video is watched most, which page drives sign-ups). |
+| **Funnels** | People who completed steps in order within a time window. Shows drop-off per step, time between steps (median and p90), conversion over time, exclusion steps, and the people behind each number. |
+| **Funnel correlation** | What converters did differently: see below. |
+| **Retention** | People grouped by the first time they did something, and the share who came back in each following day, week or month. |
+| **Active users** | DAU, rolling WAU and MAU, stickiness (DAU/MAU) and new users, with your own definition of "active". |
+| **Flows** | The most common paths after (or before) an event, within a session or a day, drawn as paths. |
+| **Lifecycle** | Whether growth comes from new people or from keeping existing ones: new, returning, resurrected and dormant per period, and the quick ratio. |
+| **Frequency** | How many days (or times) people did something in a range: how often your core users really come back. |
+| **Sessions and sources** | Session count and length, bounce rate, entry and exit pages, and traffic by source. |
+| **A/B tests** | Conversion per variant with 95% confidence intervals, lift against the control, and a significance test. It's a fixed-horizon test: checking repeatedly while a test runs makes a false "win" more likely. |
+
+**Overview** is a starter board that needs no setup (any event counts as activity): active-user KPIs with change against the previous period, DAU/WAU/MAU, new users, stickiness, top events, people by platform and new-user retention.
+
+**Funnel correlation.** Pick two steps of a funnel and **Compare**. People who went on from the first step to the second are compared with those who didn't, on two things:
+- the other events they did in between (until converting, or the end of the window);
+- the properties of the step they started from, plus platform and app version.
+
+Each row shows the conversion rate with and without the event or value, their ratio (how many times more likely converting was), and whether the difference is significant (two-proportion z-test, p < 0.05). Only values at least 10 people (and 1%) had are compared, and it looks at single events and values, not combinations. It shows association, not cause.
+
+**Ranges.** Ranges in the dashboard are presets (today, yesterday, last 7 or 30 days, 3 or 6 months) or custom: the last N hours, days, weeks or months; between two dates; or since a date. A range covers at most two years. Charts group by minute, hour, day, week or month.
+
+## People and cohorts
+
+**People.** Search anyone and open their profile: properties, first and last seen, linked devices, sessions and every event. Click any funnel step to see who reached it or dropped off there.
+
+**Cohorts** are groups defined by behaviour or properties, such as "bought twice in 60 days", "active this month but not this week", "on the pro plan", or "dropped off at checkout". They're evaluated at query time, so membership is always current, and every report can filter by them. You can save a cohort straight from a funnel's drop-off list.
+
+## Dashboards, sharing and alerts
+
+**Dashboards.** Save any report from Insights to a board.
+
+**Chart notes.** Mark a date ("v2.3 shipped", "spring campaign") with **+ Add note** under any time chart (editors). Notes appear as a dashed line on every time chart in the project, including dashboards and share links.
+
+**Share links** (Dashboards → **Share**, editors). A read-only link shows one dashboard to anyone who has it, without signing in. Viewers can change the time range but can only run that dashboard's saved cards: the server runs each card by its id, so the link can't be turned into other queries. Only a SHA-256 hash of the token is stored. The link works until it's revoked and records when it was last opened.
+
+**Digests** (project admins). These post each card's headline number, with the change against the previous period, to Slack or any webhook, daily or weekly at an hour in the project's time zone.
+
+**Alerts** (project admins). An alert watches an event's count, or its distinct people, each hour or day. It fires when the value crosses a threshold, or moves by a percentage against the usual value. The usual value is the same hour on each of the previous 7 days, or the previous 7 days' average. Each window is checked once it closes (plus 5 minutes for late events). The webhook is called when the alert starts firing and when it resolves, not on every check.
+
+Slack incoming webhooks work as they are (as do Mattermost and Google Chat); anything else receives the same JSON with an `alert` object. **Send test** posts one now, and each alert keeps its last 100 messages.
+
+Webhook URLs for alerts and digests must be public `https` addresses. The server refuses loopback, private, link-local (including cloud metadata) and other internal addresses, checks the address it actually connects to, and doesn't follow redirects. `ALERT_WEBHOOK_ALLOW_PRIVATE=1` lifts this for a receiver on your own network. URLs are stored as secrets and shown only by host.
+
+## Managing data
+
+**Event definitions** (Events page, editors). The Events page lists every event with its volume, people, platforms and properties (type, coverage, example values). From there you can:
+- add descriptions;
+- hide test or junk events from the pickers (their data stays);
+- merge a misspelled or renamed event into another (`Sign Up` into `signup`). Every report then reads the old name as the new one, past events included, and unmerging restores it. Merges can't chain or loop.
+
+**Import** (Settings → Import past events, project admins). Upload history with no age limit, up to 200 MB per file. Accepted formats:
+- newline-delimited JSON, in the SDK format or a Mixpanel export;
+- a JSON array;
+- CSV with `event` and `time` columns plus `user_id` and/or `anon_id`. Other columns become properties: numbers and booleans are typed, and values with leading zeros stay text.
+
+**Check file** validates without storing anything and lists the rows it can't use. Events whose id is already stored are skipped, and rows without an id get one derived from their content, so importing the same file twice is idempotent.
+
+**Project settings** (project admins).
+
+| Setting | |
+|---|---|
+| Time zone | See [Data model](#data-model). |
+| Keep data for N days | Deletes older events once a day. It deletes data, so it needs **Can delete data**. |
+| Pause ingestion | The gateway keeps answering `202`, so SDKs don't queue events to resend, but drops them. |
+| Blocked events | Names dropped on arrival (`X-Events-Blocked` in the response). |
+
+Ingestion rules reach the gateway within about 10 seconds.
+
+**Bulk deletion** (Settings → Delete data). This deletes all of a project's events, a date range, some events, or some events within a range. It's restricted to owners, and to admins an owner has granted **Can delete data** on the Team page. Preview what matches, then confirm by typing the project name.
+
+It runs in the background, one at a time per project, and resumes if the service restarts. Event names merged into a chosen one are included. Identity links and person properties are rebuilt from the remaining events, so reports, People and cohorts stay consistent. Events that arrive after the deletion starts, including late ones from offline devices, are kept. Deletions are ClickHouse mutations that rewrite every affected part, so a range deletion on a very large project can take a while. While identity links are being rebuilt, people whose only links were in the deleted range briefly count as separate devices.
+
+**Deleting one person** (privacy requests, project admins). **Delete this person's data** on a profile removes their events, linked device ids and properties, and records it in the activity log.
+
+## Accounts, roles and security
+
+People sign in with an email and password. The first account (the owner) is created in the dashboard with the setup code `ADMIN_PASSWORD`, or at start with `ADMIN_EMAIL`. After that, owners and admins invite people from **Team**. An invite is a one-time link (valid 7 days) that the inviter passes on, and the invited person chooses their own password. Nothing is sent by email.
+
+| Role | Can |
+|---|---|
+| Owner | Everything, in every project, including managing other owners. There is always at least one. |
+| Admin | Everything in every project, and the team, except changing owners. |
+| Member | Only the projects they are added to, with a role in each: |
+| · project viewer | Read reports, dashboards, cohorts and people |
+| · project editor | Also save and change dashboards, cohorts, notes, definitions and share links |
+| · project admin | Also manage the project's settings, API keys, alerts, digests and import |
+
+Security:
+- **Passwords** are hashed with argon2id (19 MiB, 2 passes).
+- **Sign-in** takes the same time whether or not the email exists, waits after a wrong password, and is limited to 10 attempts per minute per IP.
+- **Sessions** are random tokens in `HttpOnly`, `SameSite=Lax` cookies (`Secure` over HTTPS). Only their SHA-256 hash is stored, so the database holds nothing usable.
+- **Ending sessions:** sessions last 14 days. Sign-out, **Sign out everywhere**, a password change or reset, or an admin disabling the account ends them immediately.
+- **CSRF:** every state-changing request from the dashboard must carry `X-Requested-With`.
+- **Password resets** are one-time links (valid 24 hours) created by an admin. Using one signs out the person's other sessions.
+- **Activity log:** **Team** shows sign-ins and failed attempts, invites, role and access changes, key and project changes, and data deletions.
+- **Public demo:** a separate signed, read-only pass for one project. Every write and admin endpoint refuses it.
+
+## Control panel
+
+For owners and admins, one page shows how the installation is doing:
+- events stored and per hour;
+- disk free (on every ClickHouse replica in a cluster);
+- ClickHouse, replica and Postgres health;
+- backup status;
+- table sizes and usage per project;
+- alerts, digests, share links and deletions, including failing ones;
+- the day's report latency (median, p95, and the 10 slowest queries with their SQL).
+
+Settings here apply without a restart and default to the environment:
+- memory per report;
+- report time limit (5–110 s);
+- the oldest event the SDKs may send;
+- switches for alerts, digests and the public demo.
+
+Maintenance actions:
+- compact people data (`OPTIMIZE … FINAL` on identity links and person properties);
+- build the event-id index for older data;
+- for owners, stop a running ClickHouse mutation.
+
+Every change is recorded in the activity log.
