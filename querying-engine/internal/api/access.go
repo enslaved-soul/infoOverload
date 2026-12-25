@@ -209,7 +209,7 @@ func (h *Handler) Protect(next http.Handler) http.Handler {
 func (h *Handler) Routes() http.Handler {
 	mux := http.NewServeMux()
 	h.Register(mux)
-	return h.Protect(mux)
+	return h.Protect(h.clearAfterAdminWrites(mux))
 }
 
 func (h *Handler) audit(ctx context.Context, p *principal, action, target string, detail map[string]any) {

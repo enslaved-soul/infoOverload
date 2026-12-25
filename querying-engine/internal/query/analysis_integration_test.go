@@ -99,7 +99,7 @@ func setupAnalysis(t *testing.T) (*Q, time.Time, time.Time) {
 	}
 	t.Cleanup(func() {
 		ctx := context.Background()
-		for _, tbl := range []string{"events", "identities", "person_props"} {
+		for _, tbl := range []string{"events", "identities", "person_props", "first_seen"} {
 			_ = conn.Exec(ctx, "ALTER TABLE "+tbl+" DELETE WHERE project_id = ?", project)
 		}
 	})
@@ -108,33 +108,35 @@ func setupAnalysis(t *testing.T) (*Q, time.Time, time.Time) {
 
 func TestIntegrationLifecycle(t *testing.T) {
 	q, from, to := setupAnalysis(t)
-	r, err := q.Lifecycle(context.Background(), LifecycleSpec{Events: []string{"app_open"}, Period: "day"}, from, to)
-	if err != nil {
-		t.Fatal(err)
-	}
-	want := [][4]uint64{ // new, returning, resurrected, dormant
-		{2, 0, 0, 0}, // D0: P1 and P3 are new (P2's last visit was D-3, not D-1)
-		{0, 2, 1, 0}, // D1: P1, P3 return; P2 comes back after a gap (last seen D-3)
-		{0, 0, 0, 3}, // D2: nobody; all three were active the day before
-		{0, 0, 1, 0}, // D3: P1 comes back
-	}
-	if len(r.Points) != len(want) {
-		t.Fatalf("%d points, want %d", len(r.Points), len(want))
-	}
-	for i, p := range r.Points {
-		got := [4]uint64{p.New, p.Returning, p.Resurrected, p.Dormant}
-		if got != want[i] {
-			t.Errorf("D%d = %v, want %v", i, got, want[i])
+	bothFirstTimePaths(t, q, func(t *testing.T) {
+		r, err := q.Lifecycle(context.Background(), LifecycleSpec{Events: []string{"app_open"}, Period: "day"}, from, to)
+		if err != nil {
+			t.Fatal(err)
 		}
-	}
-	if r.QuickRatio == nil || math.Abs(*r.QuickRatio-4.0/3) > 1e-9 {
-		t.Errorf("quick ratio = %v, want 4/3", r.QuickRatio)
-	}
-	// By week everything lands in one or two weeks; just check it runs and adds up.
-	w, err := q.Lifecycle(context.Background(), LifecycleSpec{Events: []string{"app_open"}, Period: "week"}, from, to)
-	if err != nil || len(w.Points) == 0 {
-		t.Fatalf("weekly: %v, %+v", err, w)
-	}
+		want := [][4]uint64{ // new, returning, resurrected, dormant
+			{2, 0, 0, 0}, // D0: P1 and P3 are new (P2's last visit was D-3, not D-1)
+			{0, 2, 1, 0}, // D1: P1, P3 return; P2 comes back after a gap (last seen D-3)
+			{0, 0, 0, 3}, // D2: nobody; all three were active the day before
+			{0, 0, 1, 0}, // D3: P1 comes back
+		}
+		if len(r.Points) != len(want) {
+			t.Fatalf("%d points, want %d", len(r.Points), len(want))
+		}
+		for i, p := range r.Points {
+			got := [4]uint64{p.New, p.Returning, p.Resurrected, p.Dormant}
+			if got != want[i] {
+				t.Errorf("D%d = %v, want %v", i, got, want[i])
+			}
+		}
+		if r.QuickRatio == nil || math.Abs(*r.QuickRatio-4.0/3) > 1e-9 {
+			t.Errorf("quick ratio = %v, want 4/3", r.QuickRatio)
+		}
+		// By week everything lands in one or two weeks; just check it runs and adds up.
+		w, err := q.Lifecycle(context.Background(), LifecycleSpec{Events: []string{"app_open"}, Period: "week"}, from, to)
+		if err != nil || len(w.Points) == 0 {
+			t.Fatalf("weekly: %v, %+v", err, w)
+		}
+	})
 }
 
 func TestIntegrationFrequency(t *testing.T) {
@@ -275,6 +277,16 @@ func TestIntegrationMergedEvents(t *testing.T) {
 	if n := count(); n != 2 {
 		t.Fatalf("after merging: %v, want 2", n)
 	}
+	// First times follow merges too: P1's first video_play (D0) and P2's first "Video Play" (D1) both count.
+	bothFirstTimePaths(t, q, func(t *testing.T) {
+		a, err := q.Active(context.Background(), ActiveSpec{Events: []string{"video_play"}}, from, to)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if a.Summary.NewUsers != 2 {
+			t.Errorf("new video players = %d, want 2", a.Summary.NewUsers)
+		}
+	})
 	// A breakdown by event name shows the merged name only.
 	r, err := q.Trends(context.Background(), TrendsSpec{Series: []Metric{{}}, GroupBy: "event_name", Leaderboard: true}, from, to)
 	if err != nil {

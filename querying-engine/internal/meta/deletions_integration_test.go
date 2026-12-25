@@ -30,7 +30,7 @@ func TestIntegrationDataDeletion(t *testing.T) {
 		t.Skipf("no ClickHouse at %s", chAddr)
 	}
 	var views uint64
-	if err := ch.QueryRow(ctx, `SELECT count() FROM system.tables WHERE database = currentDatabase() AND name IN ('identities_mv', 'person_props_mv')`).Scan(&views); err != nil || views != 2 {
+	if err := ch.QueryRow(ctx, `SELECT count() FROM system.tables WHERE database = currentDatabase() AND name IN ('identities_mv', 'person_props_mv', 'first_seen_mv')`).Scan(&views); err != nil || views != 3 {
 		t.Skip("the ingestor's materialized views are not set up in this ClickHouse")
 	}
 	s.ch = ch
@@ -99,7 +99,7 @@ func TestIntegrationDataDeletion(t *testing.T) {
 	}
 	// Collapse every person's and device's older versions, as background merges eventually do: the rebuild must
 	// not rely on them.
-	for _, tbl := range []string{"identities", "person_props"} {
+	for _, tbl := range []string{"identities", "person_props", "first_seen"} {
 		if err := ch.Exec(ctx, "OPTIMIZE TABLE "+tbl+" FINAL"); err != nil {
 			t.Fatal(err)
 		}
@@ -110,6 +110,30 @@ func TestIntegrationDataDeletion(t *testing.T) {
 	if events() != 11 || linked("a4") != 1 || plan() != "pro" {
 		t.Fatalf("setup: %d events, a4 linked %d, plan %q", events(), linked("a4"), plan())
 	}
+	// first times per (event, id): "" is any event. A zero time: no row.
+	type ft struct {
+		event, id string
+		want      time.Time
+	}
+	checkFirst := func(step string, cases ...ft) {
+		t.Helper()
+		for _, c := range cases {
+			var n uint64
+			var got time.Time
+			if err := ch.QueryRow(ctx, `SELECT count(), min(ts) FROM first_seen WHERE project_id = ? AND event_name = ? AND id = ?`, p.ID, c.event, c.id).Scan(&n, &got); err != nil {
+				t.Fatal(err)
+			}
+			if n == 0 {
+				got = time.Time{}
+			}
+			if !got.Equal(c.want) {
+				t.Errorf("%s: first %q of %s = %v, want %v", step, c.event, c.id, got, c.want)
+			}
+		}
+	}
+	none := time.Time{}
+	checkFirst("setup", ft{"", "u1", d1}, ft{"page_view", "u1", d1}, ft{"signup", "u1", d2}, ft{"", "a2", d1}, ft{"", "u2", d2},
+		ft{"page_view", "u2", d3}, ft{"", "a3", d2}, ft{"", "u4", d2})
 
 	// 1. page_view on day 2: u1's, a3's and a4's. Person properties are untouched; a4 loses its only link.
 	from, to := day(d2)
@@ -133,6 +157,7 @@ func TestIntegrationDataDeletion(t *testing.T) {
 	if v := plan(); v != "pro" {
 		t.Errorf("plan = %q, want pro (identify events were not deleted)", v)
 	}
+	checkFirst("day-2 page views", ft{"page_view", "u1", d1}, ft{"", "u1", d1}, ft{"", "a3", none}, ft{"", "u4", none}, ft{"page_view", "u4", none})
 
 	// 2. Day 2's identify events: u1's later identify goes, so their plan is the earlier one again (rebuilt from
 	// day 1, whose row was merged away). a2 stays linked through its day-3 event.
@@ -145,6 +170,8 @@ func TestIntegrationDataDeletion(t *testing.T) {
 	if v := plan(); v != "free" {
 		t.Errorf("plan = %q, want free", v)
 	}
+	// u2's identify was their first event; their next is the day-3 page view.
+	checkFirst("day-2 identifies", ft{"identify", "u1", d1}, ft{"identify", "u2", none}, ft{"", "u2", d3}, ft{"signup", "u1", d2})
 
 	// 3. The rest of day 2 (signup).
 	if err := s.EraseEvents(ctx, p.ID, DataScope{From: from, To: to}); err != nil {
@@ -159,6 +186,7 @@ func TestIntegrationDataDeletion(t *testing.T) {
 	if linked("a2") != 1 || linked("a1") != 1 {
 		t.Errorf("links after day 2: a1 %d, a2 %d; want 1, 1", linked("a1"), linked("a2"))
 	}
+	checkFirst("day 2", ft{"signup", "u1", none}, ft{"", "u1", d1}, ft{"", "u2", d3})
 
 	// 4. Everything: the project is empty, with no links or properties left.
 	if err := s.EraseEvents(ctx, p.ID, DataScope{}); err != nil {
@@ -166,6 +194,9 @@ func TestIntegrationDataDeletion(t *testing.T) {
 	}
 	if n, l, pp := events(), count(`SELECT count() FROM identities WHERE project_id = ?`), count(`SELECT count() FROM person_props WHERE project_id = ?`); n+l+pp != 0 {
 		t.Errorf("after deleting everything: %d events, %d links, %d properties", n, l, pp)
+	}
+	if n := count(`SELECT count() FROM first_seen WHERE project_id = ?`); n != 0 {
+		t.Errorf("after deleting everything: %d first times", n)
 	}
 
 	// Records: one running deletion per project.

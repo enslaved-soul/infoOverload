@@ -52,17 +52,30 @@ func (q *Q) Retention(ctx context.Context, s RetentionSpec, from, to time.Time) 
 	}
 
 	startOpts := srcOpts{from: from, to: to, events: eventList(s.StartEvent), filters: s.Filters}
+	var cohortSub string
+	var startArgs []any
 	if s.Mode == "first_time" {
-		startOpts.from = time.Time{} // look at all history to find the true first time
+		// The true first time, from all history.
+		first, args, err := q.firstTimes(ctx, startOpts)
+		if err != nil {
+			return nil, err
+		}
+		cohortSub = fmt.Sprintf(`
+			SELECT person AS uid, first_ts, %s AS cohort
+			FROM %s
+			WHERE first_ts >= ? AND first_ts < ?`, replaceTs(bucket, "first_ts"), first)
+		startArgs = args
+	} else {
+		startSrc, args, err := q.source(ctx, startOpts)
+		if err != nil {
+			return nil, err
+		}
+		cohortSub = fmt.Sprintf(`
+			SELECT person AS uid, min(ts) AS first_ts, %s AS cohort
+			FROM %s GROUP BY uid
+			HAVING first_ts >= ? AND first_ts < ?`, replaceTs(bucket, "min(ts)"), startSrc)
+		startArgs = args
 	}
-	startSrc, startArgs, err := q.source(ctx, startOpts)
-	if err != nil {
-		return nil, err
-	}
-	cohortSub := fmt.Sprintf(`
-		SELECT person AS uid, min(ts) AS first_ts, %s AS cohort
-		FROM %s GROUP BY uid
-		HAVING first_ts >= ? AND first_ts < ?`, replaceTs(bucket, "min(ts)"), startSrc)
 	cohortArgs := append(append([]any{}, startArgs...), from, to)
 
 	sizes := map[int64]uint64{}

@@ -37,7 +37,7 @@ func EnsureSchema(conn driver.Conn, replicated bool) error {
 			device_model LowCardinality(String),
 			props        String
 		) ENGINE = `+Engine("MergeTree", replicated)+`
-		PARTITION BY toDate(ts)
+		PARTITION BY toYYYYMM(ts)
 		ORDER BY (project_id, event_name, ts)
 	`); err != nil {
 		return err
@@ -61,6 +61,12 @@ func EnsureSchema(conn driver.Conn, replicated bool) error {
 		return err
 	}
 	if err := ensureGroupProps(ctx, conn, replicated); err != nil {
+		return err
+	}
+	// The one-time backfill reads every stored event, which can take a while on a big install.
+	fctx, fcancel := context.WithTimeout(context.Background(), 30*time.Minute)
+	defer fcancel()
+	if err := ensureFirstSeen(fctx, conn, replicated); err != nil {
 		return err
 	}
 

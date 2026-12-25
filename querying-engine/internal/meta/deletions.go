@@ -312,7 +312,7 @@ func (s *Store) EraseEvents(ctx context.Context, projectID string, sc DataScope)
 		return err
 	}
 	if sc.Everything() {
-		for _, t := range []string{"identities", "person_props", "group_props"} {
+		for _, t := range []string{"identities", "person_props", "group_props", "first_seen"} {
 			if err := s.mutate(ctx, t, "project_id = ?", []any{projectID}); err != nil {
 				return err
 			}
@@ -340,6 +340,25 @@ func (s *Store) EraseEvents(ctx context.Context, projectID string, sc DataScope)
 		sargs = twice
 	}
 	if err := s.mutate(ctx, "identities", stale, sargs); err != nil {
+		return err
+	}
+
+	// first_seen keeps a minimum, which only goes down as rows are added: for every id whose first time fell in
+	// the range, insert the first time from the events that remain, then delete rows in the range that no remaining
+	// event accounts for.
+	if err := s.ch.Exec(ctx, `INSERT INTO first_seen `+fmt.Sprintf(firstSeenSelect, `
+		WHERE project_id = ? AND if(user_id != '', user_id, anon_id) IN (SELECT id FROM first_seen WHERE project_id = ?`+r+`)`),
+		append([]any{projectID, projectID}, rargs...)...); err != nil {
+		return fmt.Errorf("rebuilding first times: %w", err)
+	}
+	stale, sargs = "project_id = ?"+r, pr
+	if partial {
+		stale += ` AND (event_name, anon, id, ts) NOT IN (
+			SELECT name, user_id = '', if(user_id != '', user_id, anon_id), ts
+			FROM events ARRAY JOIN [toString(event_name), ''] AS name WHERE project_id = ?` + r + `)`
+		sargs = twice
+	}
+	if err := s.mutate(ctx, "first_seen", stale, sargs); err != nil {
 		return err
 	}
 

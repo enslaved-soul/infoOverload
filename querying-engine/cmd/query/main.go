@@ -113,6 +113,17 @@ func main() {
 	}
 	cancelInit()
 
+	// Older installs partition events by day; move them to monthly partitions once. Under the startup lock and
+	// before serving, so nothing in this service writes or deletes events meanwhile (workers keep inserting; the
+	// migration catches up with them). On failure the old layout stays and reports work as before.
+	migrateCtx, cancelMigrate := context.WithTimeout(context.Background(), 30*time.Minute)
+	if err := pg.WithLock(migrateCtx, db, pg.StartupLock, func() error {
+		return store.MigrateEventPartitions(migrateCtx)
+	}); err != nil {
+		log.Printf("events: moving to monthly partitions failed (keeping the current layout): %v", err)
+	}
+	cancelMigrate()
+
 	seeder := &demo.Seeder{Conn: conn, Meta: store}
 	if demoCmd {
 		ctx, cancel := context.WithTimeout(context.Background(), 15*time.Minute)

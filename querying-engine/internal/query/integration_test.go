@@ -89,12 +89,34 @@ func setup(t *testing.T) (*Q, time.Time, time.Time) {
 		ctx := context.Background()
 		_ = conn.Exec(ctx, "ALTER TABLE events DELETE WHERE project_id = ?", project)
 		_ = conn.Exec(ctx, "ALTER TABLE identities DELETE WHERE project_id = ?", project)
+		_ = conn.Exec(ctx, "ALTER TABLE first_seen DELETE WHERE project_id = ?", project)
 	})
 	// The report range: the 7 calendar days ending now.
 	return &Q{Conn: conn, Project: project, Now: now}, today.AddDate(0, 0, -6), now
 }
 
 func near(a, b float64) bool { return math.Abs(a-b) < 1e-9 }
+
+// bothFirstTimePaths runs a test computing first times from events and again from first_seen (filled by the
+// worker's materialized view, when this ClickHouse has it): both must give the same answers.
+func bothFirstTimePaths(t *testing.T, q *Q, run func(t *testing.T)) {
+	t.Helper()
+	var views uint64
+	_ = q.Conn.QueryRow(context.Background(), `SELECT count() FROM system.tables WHERE database = currentDatabase() AND name = 'first_seen_mv'`).Scan(&views)
+	for _, fast := range []bool{false, true} {
+		name := "from events"
+		if fast {
+			name = "from first_seen"
+		}
+		t.Run(name, func(t *testing.T) {
+			if fast && views == 0 {
+				t.Skip("the worker's first_seen view is not set up in this ClickHouse")
+			}
+			q.FirstSeen = fast
+			run(t)
+		})
+	}
+}
 
 func TestIntegrationIdentityStitchingAndTrends(t *testing.T) {
 	q, from, to := setup(t)
@@ -164,64 +186,68 @@ func TestIntegrationFunnelNeedsStitching(t *testing.T) {
 
 func TestIntegrationActiveUsers(t *testing.T) {
 	q, from, to := setup(t)
-	res, err := q.Active(context.Background(), ActiveSpec{Compare: true}, from, to)
-	if err != nil {
-		t.Fatal(err)
-	}
-	if len(res.Points) != 7 {
-		t.Fatalf("%d days, want 7", len(res.Points))
-	}
-	day := func(ago int) ActivePoint { return res.Points[len(res.Points)-1-ago] }
-	if p := day(1); p.DAU != 4 { // P1 (u1), P2, P3 (a4), P4 all active on D1
-		t.Errorf("DAU D1 = %d, want 4", p.DAU)
-	}
-	if p := day(0); p.DAU != 1 || p.WAU != 4 || p.MAU != 4 { // only P4 today; the week and month hold everyone
-		t.Errorf("today DAU/WAU/MAU = %d/%d/%d, want 1/4/4", p.DAU, p.WAU, p.MAU)
-	}
-	if p := day(0); !near(p.Stickiness, 0.25) {
-		t.Errorf("stickiness today = %v, want 0.25", p.Stickiness)
-	}
-	// First event ever: P1 D3, P2 D2, P4 D1 are inside the range; P3's first was D10, before it.
-	if res.Summary.NewUsers != 3 || day(3).NewUsers != 1 || day(2).NewUsers != 1 || day(1).NewUsers != 1 {
-		t.Errorf("new users: total %d, D3 %d, D2 %d, D1 %d; want 3,1,1,1", res.Summary.NewUsers, day(3).NewUsers, day(2).NewUsers, day(1).NewUsers)
-	}
-	if res.Summary.ActiveUsers != 4 {
-		t.Errorf("active people in range = %d, want 4", res.Summary.ActiveUsers)
-	}
-	if res.Previous == nil || res.Previous.ActiveUsers != 1 { // the 7 days before: only P3 (D10)
-		t.Errorf("previous period = %+v, want 1 active person", res.Previous)
-	}
+	bothFirstTimePaths(t, q, func(t *testing.T) {
+		res, err := q.Active(context.Background(), ActiveSpec{Compare: true}, from, to)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if len(res.Points) != 7 {
+			t.Fatalf("%d days, want 7", len(res.Points))
+		}
+		day := func(ago int) ActivePoint { return res.Points[len(res.Points)-1-ago] }
+		if p := day(1); p.DAU != 4 { // P1 (u1), P2, P3 (a4), P4 all active on D1
+			t.Errorf("DAU D1 = %d, want 4", p.DAU)
+		}
+		if p := day(0); p.DAU != 1 || p.WAU != 4 || p.MAU != 4 { // only P4 today; the week and month hold everyone
+			t.Errorf("today DAU/WAU/MAU = %d/%d/%d, want 1/4/4", p.DAU, p.WAU, p.MAU)
+		}
+		if p := day(0); !near(p.Stickiness, 0.25) {
+			t.Errorf("stickiness today = %v, want 0.25", p.Stickiness)
+		}
+		// First event ever: P1 D3, P2 D2, P4 D1 are inside the range; P3's first was D10, before it.
+		if res.Summary.NewUsers != 3 || day(3).NewUsers != 1 || day(2).NewUsers != 1 || day(1).NewUsers != 1 {
+			t.Errorf("new users: total %d, D3 %d, D2 %d, D1 %d; want 3,1,1,1", res.Summary.NewUsers, day(3).NewUsers, day(2).NewUsers, day(1).NewUsers)
+		}
+		if res.Summary.ActiveUsers != 4 {
+			t.Errorf("active people in range = %d, want 4", res.Summary.ActiveUsers)
+		}
+		if res.Previous == nil || res.Previous.ActiveUsers != 1 { // the 7 days before: only P3 (D10)
+			t.Errorf("previous period = %+v, want 1 active person", res.Previous)
+		}
+	})
 }
 
 func TestIntegrationRetentionFirstTimeVsRecurring(t *testing.T) {
 	q, from, to := setup(t)
-	ctx := context.Background()
-	size := func(cs []RetentionCohort) (n uint64) {
-		for _, c := range cs {
-			n += c.Size
+	bothFirstTimePaths(t, q, func(t *testing.T) {
+		ctx := context.Background()
+		size := func(cs []RetentionCohort) (n uint64) {
+			for _, c := range cs {
+				n += c.Size
+			}
+			return
 		}
-		return
-	}
-	first, err := q.Retention(ctx, RetentionSpec{StartEvent: "app_opened", ReturnEvent: "app_opened", Periods: 5}, from, to)
-	if err != nil {
-		t.Fatal(err)
-	}
-	recurring, err := q.Retention(ctx, RetentionSpec{StartEvent: "app_opened", ReturnEvent: "app_opened", Periods: 5, Mode: "recurring"}, from, to)
-	if err != nil {
-		t.Fatal(err)
-	}
-	// first_time leaves out P3, whose first open was D10; recurring counts P3's D1 open.
-	if size(first) != 3 || size(recurring) != 4 {
-		t.Errorf("cohort sizes first_time=%d recurring=%d, want 3 and 4", size(first), size(recurring))
-	}
-	// P1's cohort is D3 (anonymous open); P1 came back on D1 (as u1), which is period 2.
-	for _, c := range first {
-		if c.Cohort.Equal(to.Truncate(24*time.Hour).AddDate(0, 0, -3)) {
-			if c.Size != 1 || c.Retained[2] == nil || *c.Retained[2] != 1 {
-				t.Errorf("D3 cohort = size %d, retained %v; want P1 back in period 2", c.Size, c.Retained)
+		first, err := q.Retention(ctx, RetentionSpec{StartEvent: "app_opened", ReturnEvent: "app_opened", Periods: 5}, from, to)
+		if err != nil {
+			t.Fatal(err)
+		}
+		recurring, err := q.Retention(ctx, RetentionSpec{StartEvent: "app_opened", ReturnEvent: "app_opened", Periods: 5, Mode: "recurring"}, from, to)
+		if err != nil {
+			t.Fatal(err)
+		}
+		// first_time leaves out P3, whose first open was D10; recurring counts P3's D1 open.
+		if size(first) != 3 || size(recurring) != 4 {
+			t.Errorf("cohort sizes first_time=%d recurring=%d, want 3 and 4", size(first), size(recurring))
+		}
+		// P1's cohort is D3 (anonymous open); P1 came back on D1 (as u1), which is period 2.
+		for _, c := range first {
+			if c.Cohort.Equal(to.Truncate(24*time.Hour).AddDate(0, 0, -3)) {
+				if c.Size != 1 || c.Retained[2] == nil || *c.Retained[2] != 1 {
+					t.Errorf("D3 cohort = size %d, retained %v; want P1 back in period 2", c.Size, c.Retained)
+				}
 			}
 		}
-	}
+	})
 }
 
 func TestIntegrationCohorts(t *testing.T) {
@@ -241,15 +267,17 @@ func TestIntegrationCohorts(t *testing.T) {
 		{"bought or new", CohortDef{Match: "any", Conditions: []CohortCondition{{Type: "did", Event: "purchase", Days: 30}, {Type: "first_seen", Days: 3}}}, 3}, // u1, u4, a2
 		{"new in exactly the last 3 days", CohortDef{Conditions: []CohortCondition{{Type: "first_seen", Days: 3}}}, 2},                                          // a2, u4
 	}
-	for _, c := range cases {
-		p, err := q.PreviewCohort(ctx, c.def)
-		if err != nil {
-			t.Fatalf("%s: %v", c.name, err)
+	bothFirstTimePaths(t, q, func(t *testing.T) {
+		for _, c := range cases {
+			p, err := q.PreviewCohort(ctx, c.def)
+			if err != nil {
+				t.Fatalf("%s: %v", c.name, err)
+			}
+			if p.Size != c.want {
+				t.Errorf("%s: %d people %v, want %d", c.name, p.Size, p.Sample, c.want)
+			}
 		}
-		if p.Size != c.want {
-			t.Errorf("%s: %d people %v, want %d", c.name, p.Size, p.Sample, c.want)
-		}
-	}
+	})
 
 	// A cohort used as a filter: unique openers who never bought = P2, P3.
 	q.Cohort = func(_ context.Context, id string) (*CohortDef, error) {

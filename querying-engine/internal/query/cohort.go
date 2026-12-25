@@ -180,11 +180,11 @@ func (q *Q) cohortSQL(ctx context.Context, d CohortDef) (string, []any, error) {
 			args = append(args, subArgs...)
 		case "first_seen":
 			// First event ever (all time), not just inside the window.
-			all, allArgs, err := q.source(ctx, srcOpts{})
+			firsts, allArgs, err := q.firstTimes(ctx, srcOpts{})
 			if err != nil {
 				return "", nil, err
 			}
-			conds = append(conds, fmt.Sprintf("person IN (SELECT person FROM %s GROUP BY person HAVING min(ts) >= ?)", all))
+			conds = append(conds, fmt.Sprintf("person IN (SELECT person FROM %s WHERE first_ts >= ?)", firsts))
 			args = append(append(args, allArgs...), since)
 		}
 	}

@@ -30,15 +30,15 @@ type LifecycleResult struct {
 	QuickRatio *float64 `json:"quick_ratio,omitempty"`
 }
 
-// lifecycleSQL is the period of an event (ts), of a person's first event (min(ts)), and the period after and
+// lifecycleSQL is the period of an event (ts), of a person's first event (first_ts), and the period after and
 // before a period value (x, p).
 type lifecycleSQL struct{ bucket, first, next, prev string }
 
 // Periods are calendar dates in the project's time zone (%[1]s is the zone literal).
 var lifecyclePeriods = map[string]lifecycleSQL{
-	"day":   {"toDate(ts, %[1]s)", "toDate(min(ts), %[1]s)", "x + 1", "p - 1"},
-	"week":  {"toMonday(ts, %[1]s)", "toMonday(min(ts), %[1]s)", "x + 7", "p - 7"},
-	"month": {"toStartOfMonth(ts, %[1]s)", "toStartOfMonth(min(ts), %[1]s)", "addMonths(x, 1)", "addMonths(p, -1)"},
+	"day":   {"toDate(ts, %[1]s)", "toDate(first_ts, %[1]s)", "x + 1", "p - 1"},
+	"week":  {"toMonday(ts, %[1]s)", "toMonday(first_ts, %[1]s)", "x + 7", "p - 7"},
+	"month": {"toStartOfMonth(ts, %[1]s)", "toStartOfMonth(first_ts, %[1]s)", "addMonths(x, 1)", "addMonths(p, -1)"},
 }
 
 func (q *Q) Lifecycle(ctx context.Context, s LifecycleSpec, from, to time.Time) (*LifecycleResult, error) {
@@ -66,7 +66,7 @@ func (q *Q) Lifecycle(ctx context.Context, s LifecycleSpec, from, to time.Time) 
 		return nil, err
 	}
 	// First-ever activity needs all history (the same definition of "active": events and filters).
-	hist, hargs, err := q.source(ctx, srcOpts{to: to, events: s.Events, filters: s.Filters})
+	hist, hargs, err := q.firstTimes(ctx, srcOpts{to: to, events: s.Events, filters: s.Filters})
 	if err != nil {
 		return nil, err
 	}
@@ -81,7 +81,7 @@ func (q *Q) Lifecycle(ctx context.Context, s LifecycleSpec, from, to time.Time) 
 			FROM (
 				SELECT a.ps AS ps, f.fp AS fp
 				FROM (SELECT person, groupUniqArray(%[2]s) AS ps FROM %[3]s GROUP BY person) AS a
-				INNER JOIN (SELECT person, %[4]s AS fp FROM %[5]s GROUP BY person) AS f ON a.person = f.person
+				INNER JOIN (SELECT person, %[4]s AS fp FROM %[5]s) AS f ON a.person = f.person
 			)
 			ARRAY JOIN arrayDistinct(arrayConcat(ps, arrayMap(x -> %[6]s, ps))) AS p
 		)

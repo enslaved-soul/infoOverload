@@ -80,6 +80,7 @@ type Handler struct {
 	demoProject string
 	seeder      *demo.Seeder
 	tuning      tuningCache // control panel settings, cached
+	results     resultCache // report results, for a minute (resultcache.go)
 	// Asking questions (ask.go): aiPrivate allows AI endpoints on private networks; aiClient makes the calls.
 	aiPrivate bool
 	aiClient  *http.Client
@@ -293,7 +294,9 @@ type queryRequest struct {
 func (h *Handler) NewQ(ctx context.Context, projectID string) *query.Q {
 	var merges map[string]string
 	loc := time.UTC
+	firstSeen := false
 	if h.meta != nil {
+		firstSeen = h.meta.FirstSeenReady(ctx)
 		var err error
 		if merges, err = h.meta.Merges(ctx, projectID); err != nil {
 			log.Printf("event merges for %s: %v (reporting without them)", projectID, err)
@@ -303,10 +306,11 @@ func (h *Handler) NewQ(ctx context.Context, projectID string) *query.Q {
 		}
 	}
 	return &query.Q{
-		Conn:    h.conn,
-		Project: projectID,
-		Merges:  merges,
-		Loc:     loc,
+		Conn:      h.conn,
+		Project:   projectID,
+		Merges:    merges,
+		Loc:       loc,
+		FirstSeen: firstSeen,
 		Cohort: func(ctx context.Context, id string) (*query.CohortDef, error) {
 			c, err := h.meta.Cohort(ctx, projectID, id)
 			if err != nil {
@@ -352,7 +356,21 @@ func (h *Handler) handleQuery(w http.ResponseWriter, r *http.Request) {
 	writeJSON(w, map[string]any{"type": body.Type, "from": from, "to": to, "result": result})
 }
 
-func (h *Handler) runQuery(ctx context.Context, q *query.Q, body queryRequest, from, to time.Time) (result any, err error) {
+// runQuery runs a report, reusing the result of the same report from the last minute (see resultCache). The range
+// is taken to the minute, so a dashboard reopened within the minute asks for the same thing.
+func (h *Handler) runQuery(ctx context.Context, q *query.Q, body queryRequest, from, to time.Time) (any, error) {
+	from, to = from.Truncate(time.Minute), to.Truncate(time.Minute)
+	if !to.After(from) {
+		return h.execQuery(ctx, q, body, from, to)
+	}
+	key, err := resultKey(q.Project, q.Merges, q.Loc.String(), body, from, to)
+	if err != nil {
+		return nil, err
+	}
+	return h.results.get(ctx, key, func() (any, error) { return h.execQuery(ctx, q, body, from, to) })
+}
+
+func (h *Handler) execQuery(ctx context.Context, q *query.Q, body queryRequest, from, to time.Time) (result any, err error) {
 	if body.Unit != "" && !query.ValidGroupType(body.Unit) {
 		return nil, fmt.Errorf("%w: unknown group type %q", query.ErrInvalid, body.Unit)
 	}

@@ -166,6 +166,25 @@ func (s *Store) DeletePerson(ctx context.Context, projectID, person string) (int
 	if err := rows.Err(); err != nil {
 		return 0, err
 	}
+	// Other users who signed in on one of these devices lose those events too, so their first times are redone.
+	others := []string{}
+	orows, err := s.ch.Query(ctx, `SELECT DISTINCT user_id FROM events
+		WHERE project_id = ? AND anon_id IN ? AND user_id != '' AND user_id != ?`, projectID, anon, person)
+	if err != nil {
+		return 0, err
+	}
+	for orows.Next() {
+		var u string
+		if err := orows.Scan(&u); err != nil {
+			orows.Close()
+			return 0, err
+		}
+		others = append(others, u)
+	}
+	orows.Close()
+	if err := orows.Err(); err != nil {
+		return 0, err
+	}
 	for _, stmt := range []struct {
 		sql  string
 		args []any
@@ -173,8 +192,14 @@ func (s *Store) DeletePerson(ctx context.Context, projectID, person string) (int
 		{`ALTER TABLE events DELETE WHERE project_id = ? AND (user_id = ? OR anon_id IN ?)`, []any{projectID, person, anon}},
 		{`ALTER TABLE identities DELETE WHERE project_id = ? AND (user_id = ? OR anon_id IN ?)`, []any{projectID, person, anon}},
 		{`ALTER TABLE person_props DELETE WHERE project_id = ? AND person IN ?`, []any{projectID, anon}},
+		{`ALTER TABLE first_seen DELETE WHERE project_id = ? AND (id IN ? OR (anon = 0 AND id IN ?))`, []any{projectID, anon, others}},
 	} {
 		if err := s.ch.Exec(ctx, stmt.sql+` SETTINGS mutations_sync = 1`, stmt.args...); err != nil {
+			return 0, err
+		}
+	}
+	if len(others) > 0 {
+		if err := s.ch.Exec(ctx, `INSERT INTO first_seen `+fmt.Sprintf(firstSeenSelect, ` WHERE project_id = ? AND user_id IN ?`), projectID, others); err != nil {
 			return 0, err
 		}
 	}

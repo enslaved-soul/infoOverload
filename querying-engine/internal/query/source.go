@@ -25,6 +25,9 @@ type Q struct {
 	// Unit counts groups of this type instead of people ("company": unique companies, funnels and retention of
 	// companies). Every report counts the source's person column, so this is the only switch. "" = people.
 	Unit string
+	// FirstSeen says the first_seen table is complete (see firstTimes). False: first times are computed from
+	// events, which reads a project's whole history.
+	FirstSeen bool
 }
 
 func (q *Q) loc() *time.Location {
@@ -232,6 +235,42 @@ func (q *Q) source(ctx context.Context, o srcOpts) (string, []any, error) {
 		)%s WHERE 1%s
 	)`, nameExpr, who, identities, strings.Join(inner, " AND "), join, where)
 	return sql, append(append(args, joinArgs...), whereArgs...), nil
+}
+
+// firstTimes returns a subquery of (person, first_ts): when each person first did one of o.events (any event when
+// empty), over all of the project's history. o.from is ignored; o.to and o.filters narrow the events as in source.
+//
+// Without filters, and counting people, it reads first_seen (filled by a materialized view on events): one row per
+// id and event instead of every event ever stored. Anonymous ids are mapped to their user exactly as source does,
+// so the result is the same. An upper bound (o.to) can be dropped there: a first time at or after it is excluded
+// by every caller anyway, and the earliest event before it is then the true first time. Otherwise it groups the
+// events themselves.
+func (q *Q) firstTimes(ctx context.Context, o srcOpts) (string, []any, error) {
+	o.from = time.Time{}
+	if !q.FirstSeen || q.Unit != "" || len(o.filters) > 0 || len(o.fields) > 0 || o.person != "" {
+		src, args, err := q.source(ctx, o)
+		if err != nil {
+			return "", nil, err
+		}
+		return "(SELECT person, min(ts) AS first_ts FROM " + src + " GROUP BY person)", args, nil
+	}
+	args := []any{q.Project, q.Project}
+	names := "f.event_name = ''"
+	if events := q.expandEvents(o.events); len(events) > 0 {
+		names = "f.event_name IN (" + strings.TrimSuffix(strings.Repeat("?, ", len(events)), ", ") + ")"
+		for _, e := range events {
+			args = append(args, e)
+		}
+	}
+	return `(
+		SELECT if(f.anon = 0, f.id, if(m.uid != '', m.uid, f.id)) AS person, min(f.ts) AS first_ts
+		FROM first_seen AS f
+		LEFT JOIN (
+			SELECT anon_id AS aid, argMax(user_id, ts) AS uid FROM identities WHERE project_id = ? GROUP BY anon_id
+		) AS m ON f.id = m.aid
+		WHERE f.project_id = ? AND ` + names + `
+		GROUP BY person
+	)`, args, nil
 }
 
 // filterSQL is whereClause plus cohort membership filters ({field: "cohort", op: "in"|"not_in", value: id}).

@@ -105,13 +105,13 @@ func (q *Q) active(ctx context.Context, s ActiveSpec, from, to time.Time) (*Acti
 	}
 
 	// New people: first qualifying event ever (all time), landing on each day of the range.
-	all, aargs, err := q.source(ctx, srcOpts{events: s.Events, filters: s.Filters})
+	firsts, aargs, err := q.firstTimes(ctx, srcOpts{events: s.Events, filters: s.Filters})
 	if err != nil {
 		return nil, err
 	}
 	nrows, err := q.Conn.Query(ctx, `
-		SELECT `+q.dateSQL("f")+` AS d, count() FROM (SELECT person, min(ts) AS f FROM `+all+` GROUP BY person)
-		WHERE f >= ? AND f < ? GROUP BY d`, append(aargs, from, to)...)
+		SELECT `+q.dateSQL("first_ts")+` AS d, count() FROM `+firsts+`
+		WHERE first_ts >= ? AND first_ts < ? GROUP BY d`, append(aargs, from, to)...)
 	if err != nil {
 		return nil, err
 	}

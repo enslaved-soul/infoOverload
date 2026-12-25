@@ -78,6 +78,9 @@ type Store struct {
 	cache  map[string]cachedKey
 	merges map[string]cachedMerges // project -> merged event names
 	zones  map[string]cachedZone   // project -> time zone
+
+	firstSeen        bool      // first_seen is backfilled (it stays so); see FirstSeenReady
+	firstSeenChecked time.Time // last check while it wasn't
 }
 
 type cachedKey struct {
@@ -123,6 +126,11 @@ func (s *Store) EnsureClickHouse(ctx context.Context) error {
 			project_id LowCardinality(String), group_type LowCardinality(String), group_key String, key String, value String,
 			ts DateTime64(3, 'UTC')
 		) ENGINE = ` + engine + ` ORDER BY (project_id, group_type, group_key, key)`,
+		// Filled by the worker's first_seen_mv (ingestor/internal/store/firstseen.go); same DDL.
+		`CREATE TABLE IF NOT EXISTS first_seen (
+			project_id LowCardinality(String), event_name LowCardinality(String), anon UInt8, id String,
+			ts SimpleAggregateFunction(min, DateTime64(3, 'UTC'))
+		) ENGINE = ` + strings.Replace(engine, "ReplacingMergeTree(ts)", "AggregatingMergeTree", 1) + ` ORDER BY (project_id, event_name, anon, id)`,
 	} {
 		if err := s.ch.Exec(ctx, q); err != nil {
 			return err
@@ -305,6 +313,7 @@ func (s *Store) ClearProjectContent(ctx context.Context, id string) error {
 		`ALTER TABLE identities DELETE WHERE project_id = ? SETTINGS mutations_sync = 1`,
 		`ALTER TABLE person_props DELETE WHERE project_id = ? SETTINGS mutations_sync = 1`,
 		`ALTER TABLE group_props DELETE WHERE project_id = ? SETTINGS mutations_sync = 1`,
+		`ALTER TABLE first_seen DELETE WHERE project_id = ? SETTINGS mutations_sync = 1`,
 	} {
 		if err := s.ch.Exec(ctx, q, id); err != nil {
 			return err

@@ -13,7 +13,9 @@ In the production stack the query service isn't exposed directly. Call it throug
 
 ## Time ranges and granularity
 
-`from` and `to` are RFC 3339 timestamps or `YYYY-MM-DD` dates (UTC). A report covers at most two years.
+`from` and `to` are RFC 3339 timestamps or `YYYY-MM-DD` dates (UTC). A report covers at most two years. Both are rounded down to the minute.
+
+The same report asked for again within a minute returns the same result without querying again, so events can take up to a minute to appear in a report. Identical requests that arrive together run once. Changes made through the admin API, such as deleting data, editing cohorts or merging events, clear these results.
 
 `granularity` is `minute`, `hour`, `day`, `week` or `month`, up to 1,500 points per series: a day by the minute, two months by the hour, four years by the day. Events are stored with millisecond precision. Buckets start at midnight in the project's time zone.
 
