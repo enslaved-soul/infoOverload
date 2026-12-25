@@ -47,6 +47,34 @@ func TestGenerateIsDeterministicAndSplittable(t *testing.T) {
 		if !e.TS.After(from) || e.TS.After(to) {
 			t.Fatalf("event outside the window: %v", e.TS)
 		}
+		// ClickHouse keeps milliseconds. A finer time would be stored rounded down, and the next top-up, which
+		// starts after the newest stored time, would emit that event again.
+		if e.TS.Nanosecond()%int(time.Millisecond) != 0 {
+			t.Fatalf("event %s at %v is finer than a millisecond", e.ID, e.TS)
+		}
+	}
+
+	// The live demo continues from the newest stored event, read back from ClickHouse at millisecond precision.
+	// Several consecutive top-ups must not emit any event twice.
+	seen := map[string]bool{}
+	last := from
+	for _, upTo := range []time.Time{mid.Add(-3 * time.Hour), mid, mid.Add(5 * time.Minute), to} {
+		var newest time.Time
+		for _, e := range collect(m, last, upTo) {
+			if seen[e.ID] {
+				t.Fatalf("event %s (%v) emitted again by the top-up from %v", e.ID, e.TS, last)
+			}
+			seen[e.ID] = true
+			if e.TS.After(newest) {
+				newest = e.TS
+			}
+		}
+		if !newest.IsZero() {
+			last = newest.Truncate(time.Millisecond)
+		}
+	}
+	if len(seen) != len(a) {
+		t.Errorf("top-ups emitted %d events, one pass %d", len(seen), len(a))
 	}
 }
 

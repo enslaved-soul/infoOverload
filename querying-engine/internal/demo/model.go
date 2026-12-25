@@ -181,7 +181,7 @@ func (m Model) profile(idx, joinDay int) profile {
 	if p.signs = r.Float64() < m.SignupRate; p.signs {
 		// Most people sign up in their first visit or day; a long tail takes up to a week.
 		delay := math.Min(r.ExpFloat64()*0.9, 7) * float64(day)
-		p.signupAt = p.joinAt.Add(time.Duration(delay)).Add(2 * time.Minute)
+		p.signupAt = p.joinAt.Add(time.Duration(delay)).Add(2 * time.Minute).Truncate(time.Millisecond) // as stored
 	}
 	// Engagement: most people drift away within a couple of weeks; about 1 in 11 become regulars.
 	p.tau = math.Exp(math.Log(3.5) + 0.8*r.NormFloat64())
@@ -289,6 +289,9 @@ type out struct {
 
 func (o *out) add(ts time.Time, typ, name, session string, props string) {
 	o.seq++
+	// As ClickHouse stores it. The live demo continues after the newest stored time, so an event kept finer than
+	// that would be emitted again by the next top-up.
+	ts = ts.Truncate(time.Millisecond)
 	if !ts.After(o.from) || ts.After(o.to) {
 		return // outside the requested window; ids stay stable because seq still advances
 	}
